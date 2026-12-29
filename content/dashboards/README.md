@@ -5,6 +5,8 @@ Mỗi trang một tệp `<id>.yaml` trong thư mục này, nhúng vào binary (A
 ```yaml
 id: dang-nhap                      # trùng tên tệp
 name: Đăng nhập
+author: siem-go
+license: MIT                       # bắt buộc với trang đi kèm (F-22)
 refresh: 60s                       # tuỳ chọn, tối thiểu 60s
 vars:
   - {name: may, label: máy, field: device.hostname}
@@ -14,6 +16,8 @@ panels:
     query: class_uid=3002 status_id=2 device.hostname=$may | stats count()
     size: {w: 3, h: 2}             # lưới 12 cột
 ```
+
+`TestBuiltinDashboards` chạy mọi ô trên dữ liệu `loggen` và đòi ô nào cũng có số, nên thêm trang hay ô mới thì chạy bài đó. Câu gom có nhiều nhóm thì kết thúc bằng `head`, không thì bảng quá 1.000 dòng và ô báo "chưa đủ".
 
 `$tên` chỉ được đứng một mình ở vế phải của `=`, là một điều kiện AND của bộ lọc. Biến để trống thì điều kiện đó bỏ.
 

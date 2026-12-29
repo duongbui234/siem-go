@@ -78,6 +78,8 @@ type PanelSpec struct {
 type pageFile struct {
 	ID      string      `yaml:"id"`
 	Name    string      `yaml:"name"`
+	Author  string      `yaml:"author"`  // ai viết trang; không hiện trên web
+	License string      `yaml:"license"` // mã SPDX; trang trong content/ buộc phải có (F-22)
 	Refresh string      `yaml:"refresh"`
 	Vars    []varFile   `yaml:"vars"`
 	Panels  []panelFile `yaml:"panels"`

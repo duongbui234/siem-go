@@ -1,0 +1,40 @@
+# Trang mở đầu ca trực: có log không, từ đâu, loại gì, và địa chỉ nào ồn nhất.
+id: tong-quan
+name: Tổng quan
+author: siem-go
+license: MIT
+refresh: 60s
+panels:
+  - title: Sự kiện
+    viz: number
+    query: '* | stats count()'
+    size: {w: 3, h: 2}
+  - title: Nguồn đang gửi
+    viz: number
+    query: '* | stats dc(source_id)'
+    size: {w: 3, h: 2}
+  - title: Địa chỉ nguồn khác nhau
+    viz: number
+    query: 'src_endpoint.ip=* | stats dc(src_endpoint.ip)'
+    size: {w: 3, h: 2}
+  - title: Tỉ lệ đăng nhập hỏng
+    viz: number
+    query: 'class_uid=3002 | stats count(eval(status_id=2)) as hong, count() as tong'
+    of: tong
+    size: {w: 3, h: 2}
+  - title: Sự kiện theo giờ, theo nguồn
+    viz: line
+    query: '* | timechart span=1h count() by source_id limit=7'
+    size: {w: 12, h: 3}
+  - title: 'Theo lớp sự kiện (3002 đăng nhập, 4002 web, 4001 mạng, 1007 tiến trình, 0 chưa phân lớp)'
+    viz: bar
+    query: '* | stats count() by class_uid | sort -count'
+    size: {w: 6, h: 3}
+  - title: Địa chỉ nguồn gửi nhiều nhất
+    viz: table
+    query: 'src_endpoint.ip=* | top 10 src_endpoint.ip'
+    size: {w: 6, h: 3}
+  - title: Theo quốc gia của địa chỉ nguồn
+    viz: map
+    query: 'src_endpoint.location.country=* | stats count() by src_endpoint.location.country | sort -count'
+    size: {w: 12, h: 4}

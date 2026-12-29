@@ -1,0 +1,47 @@
+# Đăng nhập trên mọi hệ (SSH, sudo, Windows, web của siem-go): đang bị thử ở đâu, tài khoản nào, và ai đã vào được.
+id: dang-nhap
+name: Đăng nhập
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: may, label: máy, field: device.hostname}
+  - {name: ai, label: người, field: user.name}
+panels:
+  - title: Đăng nhập hỏng
+    viz: number
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai | stats count()'
+    size: {w: 3, h: 2}
+  - title: Đăng nhập được
+    viz: number
+    query: 'class_uid=3002 status_id=1 device.hostname=$may user.name=$ai | stats count()'
+    size: {w: 3, h: 2}
+  - title: Tỉ lệ hỏng
+    viz: number
+    query: 'class_uid=3002 device.hostname=$may user.name=$ai | stats count(eval(status_id=2)) as hong, count() as tong'
+    of: tong
+    size: {w: 3, h: 2}
+  - title: Địa chỉ đăng nhập hỏng
+    viz: number
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai src_endpoint.ip=* | stats dc(src_endpoint.ip)'
+    size: {w: 3, h: 2}
+  - title: Lần hỏng theo giờ
+    viz: line
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai | timechart span=1h count()'
+    size: {w: 12, h: 3}
+  - title: Địa chỉ hỏng nhiều nhất
+    viz: bar
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai src_endpoint.ip=* | stats count() by src_endpoint.ip | sort -count | head 20'
+    size: {w: 6, h: 3}
+  - title: Tài khoản bị thử nhiều nhất
+    viz: table
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai user.name=* | top 10 user.name'
+    size: {w: 6, h: 3}
+  - title: Đăng nhập được, theo tài khoản và địa chỉ
+    viz: table
+    query: 'class_uid=3002 status_id=1 device.hostname=$may user.name=$ai src_endpoint.ip=* | stats count() by user.name, src_endpoint.ip | sort -count | head 50'
+    size: {w: 12, h: 3}
+  - title: Lần hỏng theo quốc gia
+    viz: map
+    query: 'class_uid=3002 status_id=2 device.hostname=$may user.name=$ai src_endpoint.location.country=* | stats count() by src_endpoint.location.country | sort -count'
+    size: {w: 12, h: 4}

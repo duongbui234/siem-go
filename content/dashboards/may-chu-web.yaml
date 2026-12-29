@@ -1,0 +1,43 @@
+# Máy chủ web, từ access log (parser nginx, apache): lượng yêu cầu, lỗi, ai gọi nhiều, đường dẫn nào không có.
+id: may-chu-web
+name: Máy chủ web
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: may, label: máy, field: device.hostname}
+panels:
+  - title: Yêu cầu
+    viz: number
+    query: 'class_uid=4002 device.hostname=$may | stats count()'
+    size: {w: 3, h: 2}
+  - title: Tỉ lệ máy chủ trả lỗi (5xx)
+    viz: number
+    query: 'class_uid=4002 device.hostname=$may | stats count(eval(http_response.code>=500)) as loi, count() as tong'
+    of: tong
+    size: {w: 3, h: 2}
+  - title: Tỉ lệ bị từ chối (401, 403)
+    viz: number
+    query: 'class_uid=4002 device.hostname=$may | stats count(eval(http_response.code=401 OR http_response.code=403)) as tu_choi, count() as tong'
+    of: tong
+    size: {w: 3, h: 2}
+  - title: Địa chỉ gọi khác nhau
+    viz: number
+    query: 'class_uid=4002 device.hostname=$may src_endpoint.ip=* | stats dc(src_endpoint.ip)'
+    size: {w: 3, h: 2}
+  - title: Yêu cầu theo giờ, theo mã trả lời
+    viz: line
+    query: 'class_uid=4002 device.hostname=$may | timechart span=1h count() by http_response.code limit=7'
+    size: {w: 12, h: 3}
+  - title: Địa chỉ gọi nhiều nhất
+    viz: bar
+    query: 'class_uid=4002 device.hostname=$may src_endpoint.ip=* | stats count() by src_endpoint.ip | sort -count | head 20'
+    size: {w: 6, h: 3}
+  - title: Đường dẫn trả 404 nhiều nhất
+    viz: table
+    query: 'class_uid=4002 http_response.code=404 device.hostname=$may | top 10 http_request.url.url_string'
+    size: {w: 6, h: 3}
+  - title: Yêu cầu theo quốc gia
+    viz: map
+    query: 'class_uid=4002 device.hostname=$may src_endpoint.location.country=* | stats count() by src_endpoint.location.country | sort -count'
+    size: {w: 12, h: 4}

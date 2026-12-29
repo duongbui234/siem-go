@@ -1,0 +1,33 @@
+# Sức khoẻ của dữ liệu: nguồn nào đang gửi bao nhiêu, parser nào đọc, dòng nào đọc không được. Nguồn im lặng hẳn thì xem
+# trang Sức khoẻ: câu tìm chỉ thấy sự kiện đã tới.
+id: nguon-log
+name: Nguồn log
+author: siem-go
+license: MIT
+refresh: 60s
+panels:
+  - title: Nguồn đang gửi
+    viz: number
+    query: '* | stats dc(source_id)'
+    size: {w: 4, h: 2}
+  - title: Sự kiện
+    viz: number
+    query: '* | stats count()'
+    size: {w: 4, h: 2}
+  - title: Tỉ lệ dòng đọc không được
+    viz: number
+    query: '* | stats count(eval(parse_error!="")) as hong, count() as tong'
+    of: tong
+    size: {w: 4, h: 2}
+  - title: Sự kiện theo giờ, theo nguồn
+    viz: line
+    query: '* | timechart span=1h count() by source_id limit=7'
+    size: {w: 12, h: 3}
+  - title: Theo nguồn và parser
+    viz: table
+    query: '* | stats count() by source_id, parser | sort -count | head 50'
+    size: {w: 6, h: 3}
+  - title: Dòng đọc không được, theo nguồn và lỗi
+    viz: table
+    query: 'parse_error=* | stats count() by source_id, parse_error | sort -count | head 50'
+    size: {w: 6, h: 3}

@@ -62,13 +62,35 @@ func TestDrawPanel_Problems(t *testing.T) {
 		{"bản đồ NaN", panel(api.DashboardMap, "", []string{"a", "b"}, []string{"VN", "NaN"}), "phải là số"},
 		{"đường không có time", panel(api.DashboardLine, "", []string{"a", "b"}, []string{"x", "1"}), "timechart"},
 		{"đường quá nhiều", panel(api.DashboardLine, "", wide), "9 đường"},
-		{"đường không ô nào", panel(api.DashboardLine, "", []string{"time", "count"}), "Không có ô"},
 		{"đường giờ hỏng", panel(api.DashboardLine, "", []string{"time", "count"}, []string{"hôm qua", "1"}), "time"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := drawPanel(c.panel, time.UTC); !strings.Contains(got.Problem, c.want) {
 				t.Errorf("Problem = %q, muốn chứa %q", got.Problem, c.want)
+			}
+		})
+	}
+}
+
+// TestDrawPanel_Empty: ô không có gì để vẽ nói vì sao, không để trống và không báo nhầm là trang viết sai.
+func TestDrawPanel_Empty(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		panel api.DashboardPanel
+		want  string
+	}{
+		"cột":                  {panel(api.DashboardBar, "", []string{"ip", "count"}), noMatch},
+		"bảng":                 {panel(api.DashboardTable, "", []string{"ip", "count"}), noMatch},
+		"bản đồ":               {panel(api.DashboardMap, "", []string{"nước", "count"}), noCountry},
+		"đường không ô nào":    {panel(api.DashboardLine, "", []string{"time", "count"}), noMatch},
+		"đường by không đường": {panel(api.DashboardLine, "", []string{"time"}, []string{"2026-12-30T01:00:00Z"}), noMatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := drawPanel(c.panel, time.UTC)
+			if got != (chart{Empty: c.want}) {
+				t.Errorf("drawPanel = %+v, muốn chỉ Empty %q", got, c.want)
 			}
 		})
 	}

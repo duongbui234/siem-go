@@ -2,6 +2,9 @@
 {{- with .Problem}}
 <p class="bad">{{.}}</p>
 {{- end}}
+{{- with .Empty}}
+<p class="asof">{{.}}</p>
+{{- end}}
 {{- with .Number}}
 <svg class="chart number" viewBox="0 0 230 64" preserveAspectRatio="xMinYMid meet" role="img" aria-label="{{.Value}} {{.Sample}}">
 <text class="big" x="0" y="40">{{.Value}}</text>
@@ -72,9 +75,6 @@
 {{- end}}
 </tbody>
 </table></div>
-{{- if not .Rows}}
-<p>Không có dòng nào.</p>
-{{- end}}
 {{- with .More}}
 <p class="asof">Còn {{.}} dòng nữa không hiện.</p>
 {{- end}}

@@ -1,0 +1,248 @@
+//go:build integration
+
+package dashboard_test
+
+// Bài thử của nội dung đi kèm (ticket 23): bốn trang trong content/dashboards chạy trên dữ liệu của loggen, đã qua parser
+// đi kèm và nằm trong ClickHouse thật, qua đúng đường đọc mà api dùng. Một câu gõ sai trường, một phép gom kho không
+// làm được, hay một parser đổi tên trường đều lộ ở đây chứ không phải lúc người trực mở trang.
+
+import (
+	"context"
+	"encoding/binary"
+	"log/slog"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/duongbui234/siem-go/content"
+	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/dashboard"
+	"github.com/duongbui234/siem-go/internal/loggen"
+	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/testkit"
+	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/search"
+	"github.com/duongbui234/siem-go/internal/sink/row"
+	"github.com/duongbui234/siem-go/internal/storage"
+	"github.com/duongbui234/siem-go/internal/storage/chquery"
+	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
+)
+
+// noAudit là sổ kiểm toán bỏ đi: bài này thử câu của trang, việc kiểm toán đã có bài riêng.
+type noAudit struct{}
+
+// Record không làm gì.
+func (noAudit) Record(context.Context, audit.Entry) error { return nil }
+
+// feed là một loại nguồn của loggen và cách một người cài khai nó: mỗi loại log một nguồn, với parser hợp nó. Sysmon của
+// loggen là JSON trong syslog, còn parser Sysmon đi kèm đọc XML, nên nó đi qua parser header như một nguồn chưa có parser
+// riêng; tường lửa (CEF) cũng vậy.
+type feed struct {
+	source loggen.Source
+	name   string
+	parser string
+}
+
+// feeds là bốn loại log loggen sinh.
+var feeds = []feed{
+	{loggen.SSHD{}, "bastion", "sshd"},
+	{loggen.Nginx{}, "web", "nginx"},
+	{loggen.Sysmon{}, "may-tram", "syslog5424"},
+	{loggen.Firewall{}, "tuong-lua", "syslog5424"},
+}
+
+// loggenRows sinh dữ liệu như loggen đã chạy 23 giờ qua: nhiễu nền của bốn nguồn cộng ba đợt của mỗi kịch bản tấn công,
+// cùng một hạt giống nên lần nào cũng như nhau (chỉ giờ là tính từ now). Dòng đi qua parser đi kèm như normalizer chạy,
+// rồi thành dòng của kho.
+//
+// Trả thêm tên một máy bastion và một máy web có trong dữ liệu, cho phép thử biến của trang.
+func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web string) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(23, 1)) //nolint:gosec // G404: dữ liệu thử, cần lặp lại được
+	var records []loggen.Record
+	const noise = 6000
+	step := 23 * time.Hour / noise
+	for i := range noise {
+		at := now.Add(-23*time.Hour + time.Duration(i)*step)
+		records = append(records, feeds[i%len(feeds)].source.Next(at, rng))
+	}
+	for _, hoursAgo := range []time.Duration{20, 9, 2} {
+		for _, s := range loggen.DefaultScenarios() {
+			records = append(records, s.Build(now.Add(-hoursAgo*time.Hour), rng)...)
+		}
+	}
+	lines := map[loggen.Kind][][]byte{}
+	var encoder loggen.RFC5424
+	for _, r := range records {
+		lines[r.Kind] = append(lines[r.Kind], encoder.Encode(nil, r))
+		switch {
+		case r.Kind == loggen.KindSSHD && bastion == "":
+			bastion = r.Host
+		case r.Kind == loggen.KindNginx && web == "":
+			web = r.Host
+		}
+	}
+	var n uint64
+	for _, f := range feeds {
+		tried, err := normalize.TrialShipped(t.Context(), f.parser, f.name, time.UTC, now, lines[f.source.Kind()])
+		if err != nil {
+			t.Fatalf("parser %s: %v", f.parser, err)
+		}
+		for _, line := range tried {
+			ev := line.Event
+			if ev == nil {
+				continue
+			}
+			// Lượt thử cho mọi dòng cùng một mã sự kiện và một bản cài giả; kho bỏ trùng theo mã nên mỗi dòng cần mã riêng.
+			n++
+			id := make([]byte, 16)
+			binary.BigEndian.PutUint64(id[8:], n)
+			ev.EventId, ev.InstallId = id, testkit.InstallID[:]
+			ev.ExpiresAt = timestamppb.New(now.Add(30 * 24 * time.Hour))
+			value, err := proto.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := row.Decode(value, row.Position{Offset: int64(n)}, testkit.InstallGate()) //nolint:gosec // G115: vài nghìn
+			if err != nil {
+				t.Fatalf("event-sink không nhận dòng của %s: %v", f.name, err)
+			}
+			rows = append(rows, r)
+		}
+	}
+	return rows, bastion, web
+}
+
+// hasNumbers báo ô có số để vẽ. Đếm dòng chưa đủ: ô số trên kho rỗng vẫn trả một dòng "0", và timechart không khớp gì
+// vẫn trả đủ các ô giờ toàn 0. Vì vậy ô số cần con số đầu khác 0, ô đường cần ít nhất một điểm khác 0.
+func hasNumbers(p dashboard.Panel) bool {
+	zero := func(v string) bool { return strings.Trim(v, "0") == "" }
+	switch p.Spec.Viz {
+	case dashboard.VizNumber:
+		return len(p.Rows) == 1 && !zero(p.Rows[0][0])
+	case dashboard.VizLine:
+		return slices.ContainsFunc(p.Rows, func(r []string) bool {
+			return slices.ContainsFunc(r[1:], func(v string) bool { return !zero(v) })
+		})
+	case dashboard.VizBar, dashboard.VizTable, dashboard.VizMap:
+		return len(p.Rows) > 0
+	}
+	return false
+}
+
+// mayBeEmpty là những ô mà trên dữ liệu này không có số là đúng, kèm vì sao. Ô ngoài danh sách phải có số (hasNumbers):
+// nhờ vậy một câu lặng lẽ không khớp gì làm bài đỏ.
+var mayBeEmpty = map[string]string{
+	"tong-quan/Theo quốc gia của địa chỉ nguồn": "bài không nạp tệp GeoIP, nên không sự kiện nào có nước",
+	"dang-nhap/Lần hỏng theo quốc gia":          "như trên",
+	"may-chu-web/Yêu cầu theo quốc gia":         "như trên",
+}
+
+// TestBuiltinDashboards: mỗi ô của bốn trang đi kèm chạy xong trên dữ liệu loggen, không lỗi, và có số trừ những ô nêu
+// trong mayBeEmpty; điền biến thì trang vẫn chạy.
+func TestBuiltinDashboards(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	rows, bastion, web := loggenRows(t, now)
+
+	db := chtest.Database(t)
+	ins, err := chquery.OpenInserter(chtest.Config(db, "siem_writer"))
+	if err != nil {
+		t.Fatalf("OpenInserter: %v", err)
+	}
+	defer func() { _ = ins.Close() }()
+	if err := ins.Insert(t.Context(), row.Table, "loggen", row.Columns(rows)); err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	client, err := chquery.Open(t.Context(), chtest.Config(db, "siem_search"))
+	if err != nil {
+		t.Fatalf("chquery.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	kept := storage.NewEvents(client)
+	limits := search.DefaultLimits(install.Single)
+
+	pages, err := dashboard.Load(content.Dashboards, "dashboards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, p := range pages {
+		ids = append(ids, p.ID)
+	}
+	if want := []string{"dang-nhap", "may-chu-web", "nguon-log", "tong-quan"}; !slices.Equal(ids, want) {
+		t.Fatalf("trang đi kèm = %v, muốn %v", ids, want)
+	}
+	svc, err := dashboard.New(dashboard.Config{
+		Pages:  pages,
+		Reader: search.Reader{Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(nil)}, Limits: limits},
+		Audit:  noAudit{}, Lane: max(1, limits.Running-1),
+		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	who := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleAnalyst, nil, nil, true))
+
+	// open mở trang cho tới khi không ô nào còn "đang tính".
+	open := func(t *testing.T, page string, vars map[string]string) dashboard.Result {
+		t.Helper()
+		for {
+			res, err := svc.View(t.Context(), who, dashboard.Request{Page: page, Vars: vars}, dashboard.Origin{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(res.Panels, func(p dashboard.Panel) bool { return p.State == dashboard.StatePending }) {
+				return res
+			}
+		}
+	}
+
+	unused := map[string]bool{}
+	for name := range mayBeEmpty {
+		unused[name] = true
+	}
+	for _, p := range pages {
+		for _, panel := range open(t, p.ID, nil).Panels {
+			name := p.ID + "/" + panel.Spec.Title
+			if panel.State != dashboard.StateDone || len(panel.Partial) > 0 {
+				t.Errorf("%s: %s %s %s, cờ %v", name, panel.State, panel.ErrorCode, panel.ErrorText, panel.Partial)
+				continue
+			}
+			delete(unused, name)
+			// Ô bản đồ phải đọc trường GeoIP: trang web dựa vào đó để hiện liên kết ghi công DB-IP (CC BY 4.0).
+			if panel.Spec.Viz == dashboard.VizMap && !panel.Plan.ReadsGeo() {
+				t.Errorf("%s: bản đồ mà câu không đọc trường GeoIP, trang sẽ thiếu ghi công", name)
+			}
+			if _, ok := mayBeEmpty[name]; ok {
+				continue
+			}
+			if !hasNumbers(panel) {
+				t.Errorf("%s: không có số (%v)", name, panel.Rows)
+			}
+		}
+	}
+	for name := range unused {
+		t.Errorf("mayBeEmpty nêu ô không có: %s", name)
+	}
+
+	for page, vars := range map[string]map[string]string{
+		"dang-nhap":   {"may": bastion, "ai": "root"},
+		"may-chu-web": {"may": web},
+	} {
+		for _, panel := range open(t, page, vars).Panels {
+			if panel.State != dashboard.StateDone {
+				t.Errorf("%s với %v, ô %q: %s %s %s", page, vars, panel.Spec.Title, panel.State, panel.ErrorCode, panel.ErrorText)
+			}
+		}
+	}
+}

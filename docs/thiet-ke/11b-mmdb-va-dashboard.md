@@ -1,6 +1,6 @@
 # LLD 11b. Bộ đọc MMDB và trang dashboard (đợt A)
 
-**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14), mục 2 (trang dashboard, ticket 21) và mục 3 (trang web và hình SVG, ticket 22) đủ tiêu chí.
+**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14), mục 2 (trang dashboard, ticket 21), mục 3 (trang web và hình SVG, ticket 22) và mục 4 (bốn trang đi kèm, ticket 23) đủ tiêu chí.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, mục 3B.3 và 3B.8. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md).
 
@@ -362,7 +362,7 @@ GET /dashboards/{id}/panels  events.search   riêng phần các ô, cho lượt 
 | `table` | bất kỳ | Bảng HTML, 50 dòng đầu. Cột `percent` của `top`, `rare` bị bỏ: bảng không mang tổng, mà tỉ lệ nào cũng phải kèm cỡ mẫu |
 | `map` | cột mã nước ISO 3166 hai chữ rồi cột số | Bản đồ tô 4 bậc của một màu theo thang log, có thang màu ghi 1 tới số lớn nhất; nước không có trên bản đồ và nhóm không rõ nước ghi bên dưới. Kèm "Bảng số" |
 
-Bảng không hợp kiểu vẽ (thiếu cột, ô không phải số) thì ô đó nói vậy, không đoán.
+Bảng không hợp kiểu vẽ (thiếu cột, ô không phải số) thì ô đó nói vậy, không đoán. Ô `bar`, `table`, `line` không có gì để vẽ ghi "Không có sự kiện nào khớp trong khoảng này."; ô `map` ghi thêm rằng nước đến từ tệp GeoIP và địa chỉ nội bộ không có nước. `timechart … by` không khớp gì chỉ trả cột `time`, và đó là "không có gì", không phải câu sai.
 
 **Màu.** Tám màu phân loại cố định, gán theo tên đường đã xếp, nên hai đường đổi hạng giữa hai lượt không đổi màu cho nhau; cột "khác" của `timechart` màu xám. Dãy màu, và thang một màu của bản đồ, đã qua bộ kiểm độ tách cho người mù màu ở cả nền sáng lẫn tối. Chữ luôn mang màu chữ của trang. Vì vài màu tương phản thấp trên nền sáng, hình đường và bản đồ luôn có chú giải bằng chữ và bảng số.
 
@@ -400,6 +400,7 @@ Một bảng quá 1.000 dòng đã bị cắt ở `dashboard` (mục 2.8). Với
 | `TestSVG_Escape_T04` | Tên máy `<script>` ra chữ ở nhãn, `<title>`, ô bảng, ô nhập; liên kết được mã hoá URL; ký tự đảo chiều hiện thành mã |
 | `TestPanel_SampleSize` | Tỉ lệ kèm `phần / tổng`; tổng 0 và ô trống ghi "chưa đo" |
 | `TestDashboard_FiveViz` | Một trang thử đủ năm kiểu vẽ, chạy qua `dashboard` thật |
+| `TestDrawPanel_Empty` | Ô không có gì để vẽ nói vì sao |
 | `TestDrawPanel_Geometry`, `TestDrawPanel_Problems`, `TestDrawPanel_DrillOnlyCounts`, `TestDrawLine_Colors`, `TestNiceCeil`, `TestWorld` | Toạ độ, chỗ đứt, câu báo khi bảng không vẽ được, màu theo tên, tệp đường biên |
 | `TestDrill`, `FuzzDrill_T70` | Câu khi bấm ra đúng một điều kiện thêm, với mọi giá trị; không viết được thì không có liên kết |
 | `TestWeb_CSPOnEveryRoute_T04` | Ba đường mới qua cùng phép kiểm CSP, không `style=` hay `<script>` viết trong trang |
@@ -420,3 +421,56 @@ Thêm trang, không đổi trang cũ; `app.js` nhận thêm khoảng chờ do tr
 - Trên màn hẹp, hình đường cuộn ngang và mở ra ở đầu cũ nhất: muốn thấy phần mới nhất phải cuộn.
 - Trang tự làm mới không giữ phiên sống: màn hình treo sẽ về trang đăng nhập khi phiên hết hạn, như trang cảnh báo.
 - Ô `map` chờ trường quốc gia của ticket 15.
+
+## 4. Bốn trang đi kèm (ticket 23)
+
+### 4.0 Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu (mục 4.1)
+- [x] 2. Phương án đã loại (mục 4.5)
+- [x] 3. Hợp đồng đã chạy thử: mọi câu chạy trên ClickHouse với dữ liệu `loggen` (mục 4.4)
+- [x] 4. Trình tự có nhánh lỗi: như mục 2.5
+- [x] 5. Danh tính lấy từ đâu: như mục 2.6
+- [x] 6. Mọi trần có số: như mục 2.8; câu xếp hạng tự cắt bằng `head`
+- [x] 7. Metric và log: không thêm
+- [x] 8. Kế hoạch test (mục 4.4)
+- [x] 9. Chuyển đổi: chỉ thêm tệp và hai khoá tuỳ chọn của tệp trang
+- [x] 10. Việc còn mở không chặn mã (mục 4.6)
+
+### 4.1 Phạm vi
+
+**Mục tiêu:** cài xong mở web là có bốn trang trả lời câu hỏi đầu ca trực (ADR-0032). **Không làm ở đây:** trang mạng và Windows (ticket 46), trang tự tạo (ticket 58, 59).
+
+### 4.2 Bốn trang
+
+| `id` | Trả lời | Biến |
+|---|---|---|
+| `tong-quan` | Có log không, từ nguồn nào, loại gì, địa chỉ nào ồn nhất, từ nước nào | không |
+| `dang-nhap` | Bị thử ở đâu, tài khoản nào, ai đã vào được | `may`, `ai` |
+| `may-chu-web` | Lượng yêu cầu, tỉ lệ 5xx và 401/403, ai gọi nhiều, đường dẫn nào trả 404 | `may` |
+| `nguon-log` | Nguồn nào gửi bao nhiêu, parser nào đọc, dòng nào đọc không được | không |
+
+Cả bốn tự làm mới 60 giây. Tệp trang thêm hai khoá tuỳ chọn `author`, `license`; trang trong `content/` buộc phải có `license` (F-22, [LLD 11c mục 3.4](11c-tep-luat-va-git.md)).
+
+### 4.3 Câu của một ô đi kèm
+
+- Câu gom mà số nhóm không có trần (địa chỉ, tài khoản) kết thúc bằng `sort -count | head N`. Không có `head` thì bảng quá 1.000 dòng và trang ghi "chưa đủ" mãi (mục 2.8).
+- Câu gom theo một trường có thể trống lọc `trường=*` trước, để nhóm trống không chiếm hàng đầu.
+- Tỉ lệ viết bằng `of`, không chia trong `eval`.
+
+### 4.4 Test
+
+`TestBuiltinDashboards` (integration): sinh 23 giờ nhiễu nền của bốn nguồn `loggen` cộng ba đợt mỗi kịch bản, cho qua parser đi kèm, nạp vào ClickHouse bằng đúng `row.Decode` của `event-sink`, rồi mở bốn trang qua `dashboard.Service` và `search.Reader`. Đòi mỗi ô `done`, không cờ, và **có số** (ô số khác 0, ô đường có ít nhất một điểm khác 0, ô khác có dòng), trừ các ô nêu tên kèm lý do trong `mayBeEmpty`: ba bản đồ, vì bài không nạp tệp GeoIP. Ô `map` còn phải đọc trường GeoIP để trang ghi công DB-IP.
+
+Trong bài, mỗi loại log là một nguồn với parser hợp nó. Sysmon (JSON trong syslog) và tường lửa (CEF) của `loggen` đi qua `syslog5424`: chưa parser đi kèm nào đọc hai dạng đó.
+
+### 4.5 Phương án đã loại
+
+- **Chạy bài trên kho giả trong RAM.** Nhanh hơn, nhưng không chạy câu SQL mà kho dịch ra, là chỗ một câu hợp lệ có thể vẫn hỏng.
+- **Chỉ đòi ô không lỗi.** Một câu gõ sai giá trị, hay một parser đổi tên trường, vẫn "xong" với số 0.
+- **Một trang cho mỗi nguồn log.** Người mới cài không biết mở trang nào trước.
+
+### 4.6 Việc còn mở
+
+- Nguồn im lặng hẳn không hiện ở `nguon-log` (câu tìm chỉ thấy sự kiện đã tới); trang Sức khoẻ giữ việc đó.
+- Người cài khai một nguồn chung cho nhiều dạng log thì các trang web và đăng nhập không thấy gì: mỗi nguồn chỉ có một parser.

@@ -74,9 +74,18 @@ func parseWorld(text string) []land {
 	return out
 }
 
-// chart là hình của một ô: đúng một trong các trường khác nil, hay Problem nói vì sao bảng không vẽ được.
+// Hai câu cho ô không có gì để vẽ. Ô trống mà không nói gì thì người xem không biết là "không có chuyện gì" hay "trang
+// hỏng". Bản đồ có câu riêng vì nguyên nhân hay gặp nhất không phải là thiếu log mà là thiếu tệp GeoIP.
+const (
+	noMatch   = "Không có sự kiện nào khớp trong khoảng này."
+	noCountry = "Không có sự kiện nào có nước trong khoảng này. Nước lấy từ tệp GeoIP lúc nhận log; địa chỉ nội bộ không có nước."
+)
+
+// chart là hình của một ô: đúng một trong các trường hình khác nil, hay Problem nói vì sao bảng không vẽ được, hay Empty
+// nói vì sao không có gì để vẽ.
 type chart struct {
 	Problem string
+	Empty   string
 	Number  *numberChart
 	Bars    *barChart
 	Line    *lineChart
@@ -232,6 +241,9 @@ func drawBars(p api.DashboardPanel, zone *time.Location) chart {
 	if problem != "" {
 		return chart{Problem: problem}
 	}
+	if len(p.Rows) == 0 {
+		return chart{Empty: noMatch}
+	}
 	width := unit * p.Spec.Width
 	labelW := min(240, width*2/5)
 	b := &barChart{Width: width, ValueX: width, More: max(0, len(p.Rows)-maxBars)}
@@ -304,6 +316,9 @@ func drill(p api.DashboardPanel, value string, counted bool, zone *time.Location
 // drawTable vẽ bảng, maxTableRows dòng đầu. Cột "percent" của top và rare bị bỏ: bảng không mang tổng, mà tỉ lệ nào cũng
 // phải kèm cỡ mẫu.
 func drawTable(p api.DashboardPanel, zone *time.Location) chart {
+	if len(p.Rows) == 0 {
+		return chart{Empty: noMatch}
+	}
 	skip := -1
 	if p.Plan != nil && p.Plan.Stats != nil && (p.Plan.Stats.Cmd == query.GatherTop || p.Plan.Stats.Cmd == query.GatherRare) {
 		for i, c := range p.Columns {
@@ -338,14 +353,15 @@ func drawTable(p api.DashboardPanel, zone *time.Location) chart {
 // drawLine vẽ đường theo giờ từ bảng của timechart: cột "time" rồi mỗi đường một cột. Ô trống làm đứt đường thay vì vẽ
 // xuống 0.
 func drawLine(p api.DashboardPanel, zone *time.Location) chart {
-	if len(p.Columns) < 2 || p.Columns[0] != "time" {
+	if len(p.Columns) == 0 || p.Columns[0] != "time" {
 		return chart{Problem: "Ô đường cần một câu timechart."}
 	}
 	if len(p.Columns)-1 > maxSeries {
 		return chart{Problem: fmt.Sprintf("Câu có %d đường, nhiều hơn %d: thêm limit vào timechart.", len(p.Columns)-1, maxSeries)}
 	}
-	if len(p.Rows) == 0 {
-		return chart{Problem: "Không có ô thời gian nào."}
+	// "timechart … by" không khớp gì chỉ trả cột time: không phải câu sai, chỉ là không có đường nào.
+	if len(p.Columns) == 1 || len(p.Rows) == 0 {
+		return chart{Empty: noMatch}
 	}
 	times := make([]time.Time, len(p.Rows))
 	values := make([][]float64, len(p.Rows))
@@ -488,6 +504,9 @@ func drawMap(p api.DashboardPanel, zone *time.Location) chart {
 	values, problem := labelled(p)
 	if problem != "" {
 		return chart{Problem: problem}
+	}
+	if len(p.Rows) == 0 {
+		return chart{Empty: noCountry}
 	}
 	byCode := map[string]int{}
 	peak := 0.0
