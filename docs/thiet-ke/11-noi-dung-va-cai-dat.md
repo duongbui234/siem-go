@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026:** mục 3.11, trang "Parser" trên web (ticket 35).
 **Thay đổi 30/12/2026 (6):** mục 3.8, bước `mask`; `split_array` dời sang ticket 39 cùng bộ đọc `json`.
 **Thay đổi 30/12/2026 (5):** mục 3.7, bước `drop` và `sample` (ticket 10).
 **Thay đổi 30/12/2026 (4):** mục 3.6, che bí mật (ticket 10, phần đầu).
@@ -328,6 +329,22 @@ Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.f
 
 **Chưa thử trên Windows thật** (phép thử 4, TD-79). `deploy/collectors/fluent-bit-windows.yaml` gửi khoá `System` (tên gây hiểu lầm: đó là XML của cả sự kiện) làm thân OTLP; đã thử ngày 30/12/2026 bằng Fluent Bit 5.2.2 trên Linux với đầu vào giả. Tệp này không nằm trong trang nguồn.
 
+### 3.11 Trang "Parser"
+
+`/parsers` liệt kê mọi parser kèm số cổng đạt, chạy lại ở mỗi lần xem nên nói đúng về bản siem-go đang chạy. `/parsers/{id}` và `/new-parser` là một form: tệp, dòng mẫu, dòng log để thử, múi giờ. Hai nút:
+
+```text
+"Thử, không lưu"  → POST /parser-try  → api.ParserDesk.Try
+                       gate.Run(tệp, mẫu)          → sáu cổng
+                       normalize.Trial(tệp, dòng)  → đúng đường của normalizer: che, mask, bóc vỏ JSON, đọc, dựng sự kiện
+"Thêm", "Lưu bản mới" → POST /parsers, /parsers/{id} → content.ParserStore.Add | Update + dòng kiểm toán, một giao dịch
+```
+
+- **Thử đi đúng đường thật.** `normalize.Trial` dựng một `Normalizer` với một nguồn giả và chạy `process`, không viết lại bước nào. Bản ghi giả đi như qua HTTP nên vỏ JSON của Fluent Bit được bóc. Cái không giống thật: bước `sample` không bao giờ loại dòng (mã sự kiện giả là 0), và thuộc tính HEC, OTLP không có.
+- **Quyền** như ghi nguồn: `sources.write` và xem được mọi nguồn, cho cả xem, thử và lưu. Trần: tệp 64 KiB, mẫu 256 KiB, 20 dòng thử tổng 64 KiB, hạn 30 giây (cổng tự chặn ở 10 giây).
+- **`siem_api` được ghi** `parsers` (thêm, đổi cột `revision`) và `parser_versions` (chỉ thêm), migration 00047. Cái mất: một `api` bị chiếm đổi được cách đọc log của mọi nguồn, kể cả thêm bước `drop` mà không qua cổng (mô hình đe doạ T-13).
+- Parser đi kèm chỉ xem và thử; lưu nó là thêm một parser mang id khác. REST chưa có đường parser (TD-90).
+
 ## 4. Dữ liệu
 
 Migration `00042_parser.sql`:
@@ -350,7 +367,7 @@ CREATE TABLE siem.parser_versions (
 
 Migration `00043_parser_mau.sql` thêm cột `samples text NOT NULL DEFAULT ''` (tối đa 256 KiB) vào `parser_versions`: cổng 6 cần mẫu của bản đang chạy. Kết quả cổng **không** được lưu, khác dòng 3B.1 của kế hoạch: lúc ghi thì luôn là 6/6, còn binary sau siết cổng thì số đã lưu nói sai; `parser list` chạy lại.
 
-`siem_app` chỉ đọc hai bảng. Quyền ghi cho `siem_api` thêm cùng màn hình thử parser (ticket 35).
+`siem_app` chỉ đọc hai bảng. `siem_api` thêm được parser và bản mới từ ticket 35 (mục 3.11), không sửa hay xoá được bản cũ.
 
 Migration `00044_che_bi_mat.sql` thêm `mask_secrets boolean NOT NULL DEFAULT true` vào `siem.sources`, và `GRANT UPDATE (mask_secrets)` cho `siem_api`: role này chỉ được sửa bảng nguồn theo từng cột.
 
@@ -428,6 +445,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Không giả được người, địa chỉ hay lệnh bằng chữ người gửi đặt | `TestSshd_SpacedUser_T67`, `TestProgram_SudoSpoof_T80` | 11 |
 | Dòng thô tới cột `http_url`, `http_status`, `process_cmd_line` | `TestProcess_HTTPAndProcessColumns` | 11 |
 | Mỗi trường parser khai có mẫu cho ra | `TestContentParsers_F21` | 11 |
+| Thử đi đúng đường của normalizer; trang thoát chữ độc, giữ chữ đã gõ, đòi quyền; `siem_api` thêm, sửa, không sửa bản cũ | `TestTrial_SamePath_T39`, `TestWeb_Parsers_ListAndPage_T04`, `TestWeb_Parsers_Try`, `TestWeb_Parsers_Save`, `TestParserAdmin_SiemAPI_T13`, `TestAPIRole_KeepsParserHistory_T13` | 35 |
 | Đọc XML: trường, thực thể, ký tự cấm, trần; byte bất kỳ | `TestParse`, `TestParse_Rejects`, `FuzzWinEvent_T09` | 12 |
 | Năm sự kiện Sysmon, lớp mở rộng, parser gộp; cột tiến trình, đích, DNS | `TestWinEvent_XML_Sysmon`, `TestProcess_SysmonColumns`, `TestProcess_SysmonRegistryPassword_T39` | 13 |
 | Năm sự kiện Windows, giả kênh, loại chưa có ca, tiến trình | `TestWinEvent_XML`, `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_Process`, `TestCompile_Windows` | 12 |

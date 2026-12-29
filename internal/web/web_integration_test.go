@@ -96,7 +96,7 @@ func newStack(t *testing.T) stack {
 		Auth:       keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
-		Sources:    noSources(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0), Channels: noChannels(),
+		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: auth.NewDirectory(pool, folder), Chain: audit.NewChecker(pool, 0), Channels: noChannels(),
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -285,13 +285,15 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		// Bài này không mở trang nguồn hay sức khoẻ; hai kho giả chỉ để api dựng được phần trang.
 		Sources: func(*pgxpool.Pool) api.SourceStore { return &fakeSources{} },
 		Health:  func(*pgxpool.Pool) api.HealthStore { return fakeHealth{} },
+		Parsers: func(*pgxpool.Pool) api.ParserStore { return emptyParserStore{} },
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Dashboards: &fakeDashboards{},
 				Auth:       auth.NewAuthenticator(deps.DB, deps.Denials, installKey(t), nil), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), InstallID: identity.ID,
 				Searches: deps.Searches, Metrics: deps.Metrics, Log: deps.Log, Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health,
-				Chain: audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials), Channels: noChannels(),
+				Parsers: deps.Parsers,
+				Chain:   audit.NewChecker(deps.DB, time.Minute), People: auth.NewDirectory(deps.DB, deps.Denials), Channels: noChannels(),
 			})
 		},
 	}, slog.New(slog.DiscardHandler), metrics)
@@ -843,4 +845,31 @@ func (h withCookie) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Cookie")
 	h.cookie(r)
 	h.next.ServeHTTP(w, r)
+}
+
+// emptyParserStore là kho parser rỗng cho bài cần dựng api đầy đủ mà không mở trang "Parser": api.New đòi phải có kho khi
+// có trang web. Mọi lời gọi đều trả "không có", không đụng cơ sở dữ liệu, nên dùng chung giữa nhiều goroutine được.
+type emptyParserStore struct{}
+
+// Parsers trả danh sách rỗng.
+func (emptyParserStore) Parsers(context.Context) ([]api.ParserInfo, error) { return nil, nil }
+
+// Parser luôn trả api.ErrNoParser.
+func (emptyParserStore) Parser(context.Context, string) (api.ParserDetail, error) {
+	return api.ParserDetail{}, api.ErrNoParser
+}
+
+// Try không biên dịch gì và trả kết quả rỗng.
+func (emptyParserStore) Try(context.Context, []byte, []byte, *time.Location, [][]byte) (api.ParserTrial, error) {
+	return api.ParserTrial{}, nil
+}
+
+// Add không ghi gì và luôn trả api.ErrNoParser.
+func (emptyParserStore) Add(context.Context, api.Caller, []byte, []byte) (api.ParserInfo, error) {
+	return api.ParserInfo{}, api.ErrNoParser
+}
+
+// Update không ghi gì và luôn trả api.ErrNoParser.
+func (emptyParserStore) Update(context.Context, api.Caller, string, []byte, []byte) (api.ParserInfo, error) {
+	return api.ParserInfo{}, api.ErrNoParser
 }

@@ -176,6 +176,8 @@ type Config struct {
 	Exceptions Exceptions
 	// Sources là nguồn và token của các trang /sources.
 	Sources Sources
+	// Parsers là parser của các trang /parsers.
+	Parsers Parsers
 	// Health là số của trang /health.
 	Health Health
 	// Dashboards là các trang bảng số: cùng một dịch vụ với REST.
@@ -203,6 +205,7 @@ type Site struct {
 	rules      Rules
 	exceptions Exceptions
 	sources    Sources
+	parsers    Parsers
 	healthDesk Health
 	dashboards api.Dashboards
 	log        *slog.Logger
@@ -226,6 +229,7 @@ var (
 	_ Rules      = (*api.RuleDesk)(nil)
 	_ Exceptions = (*api.ExceptionDesk)(nil)
 	_ Sources    = (*api.SourceDesk)(nil)
+	_ Parsers    = (*api.ParserDesk)(nil)
 	_ Health     = (*api.HealthDesk)(nil)
 )
 
@@ -233,9 +237,9 @@ var (
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Health == nil || cfg.Dashboards == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil ||
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Parsers == nil || cfg.Health == nil || cfg.Dashboards == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil ||
 		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Searches, Rules, Exceptions, Sources, Health, Dashboards, InstallID, Metrics and Log are required")
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Searches, Rules, Exceptions, Sources, Parsers, Health, Dashboards, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -254,7 +258,7 @@ func New(cfg Config) (*Site, error) {
 	}
 	return &Site{
 		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
-		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, healthDesk: cfg.Health, log: cfg.Log,
+		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, parsers: cfg.Parsers, healthDesk: cfg.Health, log: cfg.Log,
 		dashboards: cfg.Dashboards,
 		cookie:     cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
 		flow:   cookieName("siem_oidc", cfg.InstallID, cfg.Secure),
@@ -322,6 +326,13 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /sources/{id}/tokens/{token}/revoke", Perm: auth.SourcesWrite, Action: api.ActionTokenRevoke, Handler: s.sourceRevoke},
 		{Pattern: "POST /source-addresses", Perm: auth.SourcesWrite, Action: api.ActionAddressAdd, Handler: s.sourceAddressAdd},
 		{Pattern: "POST /source-addresses/remove", Perm: auth.SourcesWrite, Action: api.ActionAddressRemove, Handler: s.sourceAddressRemove},
+		{Pattern: "GET /parsers", Perm: auth.SourcesWrite, Handler: s.parserList},
+		// Không phải /parsers/new: "new" là một id parser hợp lệ.
+		{Pattern: "GET /new-parser", Perm: auth.SourcesWrite, Handler: s.parserNew},
+		{Pattern: "POST /parser-try", Perm: auth.SourcesWrite, Action: api.ActionParserTry, Handler: s.parserTry},
+		{Pattern: "POST /parsers", Perm: auth.SourcesWrite, Action: api.ActionParserAdd, Handler: s.parserAdd},
+		{Pattern: "GET /parsers/{id}", Perm: auth.SourcesWrite, Handler: s.parserPage},
+		{Pattern: "POST /parsers/{id}", Perm: auth.SourcesWrite, Action: api.ActionParserUpdate, Handler: s.parserSave},
 		{Pattern: "GET /dashboards", Perm: auth.EventsSearch, Handler: s.dashboardList},
 		{Pattern: "GET /dashboards/{id}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.dashboardPage},
 		{Pattern: "GET /dashboards/{id}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.dashboardPanels},

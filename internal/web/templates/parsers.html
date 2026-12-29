@@ -1,0 +1,20 @@
+{{define "content" -}}
+<p>Parser đổi một dòng log thành sự kiện OCSF. Nguồn chọn parser ở <a href="/sources">trang nguồn</a>.</p>
+<p><a href="/new-parser">Viết parser mới</a></p>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Parser</th><th>Phiên bản</th><th>Của ai</th><th>Sửa lúc</th><th>Cổng đạt</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>
+<td><a href="/parsers/{{.Name}}">{{.Name}}</a></td>
+<td>{{.Version}}</td>
+<td>{{.Origin}}</td>
+<td>{{.Updated}}</td>
+<td>{{if .Bad}}<strong>{{.Gates}}</strong>{{else}}{{.Gates}}{{end}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}

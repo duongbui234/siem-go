@@ -174,33 +174,54 @@ func TestParserStore_Ceiling(t *testing.T) {
 	}
 }
 
-// TestAppRole_ReadsParsersOnly_T13 khoá rằng tiến trình chỉ đọc được parser: chiếm được normalizer cũng không đổi được
-// cách log được đọc.
+// TestAppRole_ReadsParsersOnly_T13 khoá rằng siem_app (ingest, normalizer, event-sink, jobs) chỉ đọc được parser: chiếm
+// được normalizer cũng không đổi được cách log được đọc.
 func TestAppRole_ReadsParsersOnly_T13(t *testing.T) {
 	t.Parallel()
+	deniedParserStatements(t, "siem_app",
+		"INSERT INTO siem.parsers (name, revision) VALUES ('evil', 1)",
+		"UPDATE siem.parsers SET revision = 1",
+		"DELETE FROM siem.parsers",
+		"INSERT INTO siem.parser_versions (name, revision, version, source) VALUES ('app', 2, '1.0.1', 'x')",
+		"UPDATE siem.parser_versions SET source = 'x'",
+		"DELETE FROM siem.parser_versions",
+	)
+}
+
+// TestAPIRole_KeepsParserHistory_T13 khoá mức quyền của siem_api: trang "Parser" thêm được parser và bản mới (đường đó
+// được TestParserAdmin_SiemAPI_T13 đi), nhưng không sửa hay xoá được bản đã có và không đổi tên được parser. Nhờ vậy cột
+// parser_version của sự kiện cũ và mã băm trong kiểm toán vẫn tra lại được đúng tệp đã chạy.
+func TestAPIRole_KeepsParserHistory_T13(t *testing.T) {
+	t.Parallel()
+	deniedParserStatements(t, "siem_api",
+		"UPDATE siem.parsers SET name = name",
+		"UPDATE siem.parsers SET created_at = now()",
+		"DELETE FROM siem.parsers",
+		"TRUNCATE siem.parsers, siem.parser_versions",
+		"UPDATE siem.parser_versions SET source = 'x'",
+		"DELETE FROM siem.parser_versions",
+	)
+}
+
+// deniedParserStatements dựng một bản cài có sẵn một parser, nối bằng role rồi đòi: đọc được parser đó, và mọi lệnh
+// trong stmts bị PostgreSQL từ chối vì thiếu quyền (SQLSTATE 42501). Lỗi khác 42501 cũng là trượt, vì nó có thể che một
+// quyền đã bị cấp nhầm.
+func deniedParserStatements(t *testing.T, role string, stmts ...string) {
+	t.Helper()
 	admin := testkit.MigratedPostgres(t)
 	testkit.InstallPostgres(t, admin)
 	if _, err := content.NewParserStore(connect(t, admin), shipped, check).Add(t.Context(), parserFile("app", "1.0.0"), nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []string{"siem_app", "siem_api"} {
-		conn := connect(t, testkit.PostgresDSNAs(t, admin, role, testkit.PostgresServicePassword))
-		if files, _, err := content.ReadFiles(t.Context(), conn); err != nil || len(files) != 1 {
-			t.Errorf("%s đọc parser: %d tệp, %v", role, len(files), err)
-		}
-		for _, stmt := range []string{
-			"INSERT INTO siem.parsers (name, revision) VALUES ('evil', 1)",
-			"UPDATE siem.parsers SET revision = 1",
-			"DELETE FROM siem.parsers",
-			"INSERT INTO siem.parser_versions (name, revision, version, source) VALUES ('app', 2, '1.0.1', 'x')",
-			"UPDATE siem.parser_versions SET source = 'x'",
-			"DELETE FROM siem.parser_versions",
-		} {
-			_, err := conn.Exec(t.Context(), stmt)
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "42501" { // insufficient_privilege
-				t.Errorf("%s: %s: lỗi %v, muốn SQLSTATE 42501", role, stmt, err)
-			}
+	conn := connect(t, testkit.PostgresDSNAs(t, admin, role, testkit.PostgresServicePassword))
+	if files, _, err := content.ReadFiles(t.Context(), conn); err != nil || len(files) != 1 {
+		t.Errorf("%s đọc parser: %d tệp, %v", role, len(files), err)
+	}
+	for _, stmt := range stmts {
+		_, err := conn.Exec(t.Context(), stmt)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" { // insufficient_privilege
+			t.Errorf("%s: %s: lỗi %v, muốn SQLSTATE 42501", role, stmt, err)
 		}
 	}
 }

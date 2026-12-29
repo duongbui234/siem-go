@@ -41,7 +41,7 @@ func newHealth(t *testing.T, who auth.Principal, store api.HealthStore, profile 
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},
 		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
-		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(),
+		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(), Parsers: noParsers(),
 		Health: api.NewHealthDesk(store, profile), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})

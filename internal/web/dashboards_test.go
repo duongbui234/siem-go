@@ -131,7 +131,7 @@ func newTrial(t *testing.T, store query.Scanner, records *auditLog) *api.Handler
 	t.Cleanup(svc.Close)
 	f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}}
 	site, err := web.New(web.Config{
-		Dashboards: svc, Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Dashboards: svc, Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(), Auth: f, Alerts: &fakeAlerts{},
 		Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install,
 		Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

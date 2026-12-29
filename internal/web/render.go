@@ -32,6 +32,7 @@ type pages struct {
 	admin, audit, secret, channels                                 *template.Template
 	code, totp                                                     *template.Template
 	dashboards, dashboard                                          *template.Template
+	parsers, parser                                                *template.Template
 }
 
 // view là dữ liệu của khung chung.
@@ -50,6 +51,9 @@ func (v view) CanAlerts() bool { return v.Who.Allows(auth.AlertsRead) }
 
 // CanAdmin cho biết thanh đầu có mục quản trị không.
 func (v view) CanAdmin() bool { return v.Who.Allows(auth.UsersWrite) }
+
+// CanParsers cho biết thanh đầu có mục parser không: ghi nguồn và xem được mọi nguồn, như bàn làm việc với parser đòi.
+func (v view) CanParsers() bool { return v.Who.Allows(auth.SourcesWrite) && v.Who.Scope.All() }
 
 // CanNotify cho biết thanh đầu có mục kênh thông báo không.
 func (v view) CanNotify() bool { return v.Who.Allows(auth.NotifyWrite) }
@@ -87,6 +91,7 @@ func parsePages() (pages, error) {
 		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels,
 		"code": &p.code, "totp": &p.totp,
 		"dashboards": &p.dashboards, "dashboard": &p.dashboard,
+		"parsers": &p.parsers, "parser": &p.parser,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
 		if name == "search" || name == "result" {

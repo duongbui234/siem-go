@@ -186,6 +186,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		InstallKey:   d.Config.Install.Key,
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
+		Parsers:      func(db *pgxpool.Pool) api.ParserStore { return parserAdmin{db} },
 		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db: db, oidc: d.Config.OIDC.Enabled()} },
 		Pages:        content.Dashboards,
 		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
@@ -216,7 +217,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log), signIn...), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
 				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
-				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Health: deps.Health, Dashboards: deps.Dashboards,
+				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Parsers: deps.Parsers, Health: deps.Health, Dashboards: deps.Dashboards,
 				InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 				Secure: deps.TLS,
 			})

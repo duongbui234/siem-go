@@ -2,6 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 35):** thêm TD-90.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 12):** thêm TD-79 (parser Windows chưa thử trên máy thật).
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 18):** thêm TD-73.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 17):** thêm TD-72.
@@ -194,3 +195,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-77 | Trang dashboard tính mỗi ô bằng một câu tìm thật: trang tám ô trên 10 triệu sự kiện trong 24 giờ mở lạnh mất 5 tới 12 giây (đo trên máy đang bận), quá ngưỡng 5 giây của G3B-12; 1 triệu thì khoảng 1 giây | Bảng gom sẵn là đường tính thứ hai phải chứng minh không lệch (INV-08), chỉ làm khi số đo đòi | Đo lại lúc máy rảnh bằng `make bench-dashboard`; còn quá 5 giây thì làm bảng gom trước khi thoát giai đoạn 3B | Vàng | Đang nợ |
 | TD-78 | Parser web ghi phương thức, user agent và referrer vào `ocsf_json` nhưng câu tìm và luật chưa gọi tên được chúng (kho không có cột). Muốn lọc phải dùng `raw_data CONTAINS`. Cũng chưa có ca cho log lỗi của nginx và Apache, dạng `vhost_combined`, và dòng `publickey` hỏng có tên đăng nhập chứa dấu cách | Luật web của Sigma dùng user agent và phương thức sẽ khó dịch | Khi làm bộ dịch Sigma (ticket 43): thêm cột hay đọc từ `ocsf_json`, kèm ADR nếu đổi lược đồ | Vàng | Đang nợ |
 | TD-79 | Parser `windows-security`, `sysmon` và `fluent-bit-windows.yaml` chưa chạy trên Windows thật (phép thử 4): mẫu viết theo tài liệu; chưa biết Fluent Bit có gửi đúng khoá `System`, đọc token bằng `file://` kiểu Windows, hay làm gì với chuỗi UTF-16 hỏng (mã 5.2.2 cho thấy gửi rỗng). Tệp mẫu chưa lên trang nguồn | Không có máy Windows; G3B-3 chốt máy thử là máy đang có, người dùng tự thử | Khi ddevtk thử trên máy Windows (bài 1 của kế hoạch 3B) | Vừa | Mở |
+| TD-90 | Parser chỉ xem, thử và lưu được bằng trang web và `siemctl`; REST không có đường parser dù ticket 09 viết “qua web hay REST” | Người vận hành dùng trang hay `siemctl`; thêm REST là thêm hợp đồng API cùng khoá API có quyền đổi cách đọc log | Khi có người cần đẩy parser từ CI | Thấp | Mở |

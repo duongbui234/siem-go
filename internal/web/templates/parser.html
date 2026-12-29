@@ -1,0 +1,67 @@
+{{define "content" -}}
+{{- with .Done}}
+<p class="done" role="status">{{.}}</p>
+{{- end}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+<p><a href="/parsers">← Danh sách parser</a></p>
+{{- if .Gates}}
+<h2>Sáu cổng</h2>
+<ul class="problems">
+{{- range .Gates}}
+<li>Cổng {{.Number}} {{if .Passed}}đạt{{else}}<strong>hỏng</strong>{{end}}: {{.Title}}{{with .Note}} ({{.}}){{end}}
+{{- if .Problems}}
+<ul>
+{{- range .Problems}}
+<li><pre class="copy">{{.}}</pre></li>
+{{- end}}
+{{- with .More}}
+<li>và {{.}} lỗi nữa</li>
+{{- end}}
+</ul>
+{{- end}}</li>
+{{- end}}
+</ul>
+{{- end}}
+{{- if .Trials}}
+<h2>Dòng thử</h2>
+{{- range .Trials}}
+<pre class="copy">{{.Line}}</pre>
+{{- if .Panicked}}
+<p><strong>Parser sập ở dòng này.</strong> Dòng như vậy vào topic lỗi, không vào kho.</p>
+{{- else if eq .Skipped "dropped"}}
+<p>Bước <code>drop</code> của parser bỏ dòng này: nó không vào kho.</p>
+{{- else if eq .Skipped "sampled"}}
+<p>Bước <code>sample</code> của parser loại dòng này.</p>
+{{- else}}
+{{- with .ParseError}}
+<p><strong>Không đọc được ({{.}})</strong>: thành Base Event, giữ nguyên dòng gốc.</p>
+{{- end}}
+<pre class="copy">{{.Event}}</pre>
+{{- with .Unmapped}}
+<p>Trường chưa có chỗ trong OCSF:</p>
+<pre class="copy">{{.}}</pre>
+{{- end}}
+{{- end}}
+{{- end}}
+{{- end}}
+<form class="editor" method="post" action="/parser-try">
+<input type="hidden" name="name" value="{{.Name}}">
+<label for="source">Tệp parser (YAML){{if .Shipped}} — đi kèm siem-go, không sửa tại chỗ được{{end}}</label>
+<textarea id="source" name="source" rows="18" spellcheck="false" required>
+{{.Source}}</textarea>
+<label for="samples">Dòng mẫu (NDJSON: mỗi dòng <code>{"line": …, "event": {…}}</code>), sáu cổng chạy trên chúng</label>
+<textarea id="samples" name="samples" rows="8" spellcheck="false">
+{{.Samples}}</textarea>
+<label for="lines">Dòng log để thử, mỗi dòng một dòng, tối đa 20</label>
+<textarea id="lines" name="lines" rows="4" spellcheck="false">
+{{.Lines}}</textarea>
+<label for="timezone">Múi giờ của nguồn (để trống là UTC)</label>
+<input id="timezone" name="timezone" value="{{.Timezone}}" placeholder="Asia/Ho_Chi_Minh">
+<p class="actions">
+<button type="submit">Thử, không lưu</button>
+<button type="submit" formaction="{{.SaveAction}}">{{.SaveLabel}}</button>
+</p>
+</form>
+{{- end}}

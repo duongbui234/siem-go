@@ -94,7 +94,7 @@ func newChannels(t *testing.T, who auth.Principal, channels *fakeChannels) (*api
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Health: noHealth(), People: noPeople(), Channels: channels, Chain: noChain{}, History: &fakeHistory{},
+		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: channels, Chain: noChain{}, History: &fakeHistory{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, Searches: &fakeSearches{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,

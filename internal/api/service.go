@@ -89,6 +89,8 @@ type Config struct {
 	// Sources dựng kho nguồn trên pool siem_api; nil thì không có đường /v1/sources. Bắt buộc khi có Web: phần trang
 	// luôn có trang nguồn.
 	Sources func(db *pgxpool.Pool) SourceStore
+	// Parsers dựng kho parser của trang "Parser" trên pool siem_api. Bắt buộc khi có Web, như Sources.
+	Parsers func(db *pgxpool.Pool) ParserStore
 	// Pages chứa các trang dashboard đi kèm dưới thư mục dashboards/ (content.Dashboards). nil là không trang nào. Một
 	// tệp sai làm New lỗi.
 	Pages fs.FS
@@ -127,6 +129,8 @@ type WebDeps struct {
 	Searches *search.Service
 	// Sources là bàn làm việc với nguồn, cùng một cái với REST.
 	Sources *SourceDesk
+	// Parsers là bàn làm việc với parser; chỉ trang dùng, REST chưa có đường parser.
+	Parsers *ParserDesk
 	// Dashboards mở trang dashboard, cùng một cái với REST, nên hai bên dùng chung kết quả.
 	Dashboards Dashboards
 	// Health là bàn đọc sức khoẻ.
@@ -151,6 +155,7 @@ func (c Config) validate() error {
 		// Kiểm ở đây chứ không để phần trang kiểm: một con trỏ nil bọc trong interface không bằng nil, nên thiếu kho thì
 		// trang vẫn dựng được rồi hỏng ở lần mở đầu tiên.
 		{"a source store when there are web pages", c.Web == nil || c.Sources != nil},
+		{"a parser store when there are web pages", c.Web == nil || c.Parsers != nil},
 		{"a health store when there are web pages", c.Web == nil || c.Health != nil},
 	} {
 		if !f.set {
@@ -292,6 +297,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Sources != nil {
 		sources = NewSourceDesk(cfg.Sources(pool), events.SourceErrors, s.denials)
 	}
+	var parsers *ParserDesk
+	if cfg.Parsers != nil {
+		parsers = NewParserDesk(cfg.Parsers(pool), s.denials)
+	}
 	var web Web
 	if cfg.Web != nil {
 		deps := WebDeps{
@@ -299,6 +308,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules)),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
+			Parsers:    parsers,
 			Dashboards: s.dashboards,
 			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
 			TLS:        tlsConfig != nil,

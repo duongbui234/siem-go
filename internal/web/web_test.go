@@ -138,7 +138,7 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 	}
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
@@ -554,7 +554,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 	}
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
@@ -623,7 +623,7 @@ func TestWeb_CookieOverTLS_T49(t *testing.T) {
 			f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}}
 			site, err := web.New(web.Config{
 				Dashboards: &fakeDashboards{},
-				Sources:    noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+				Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
 				Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 				Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 				InstallID: install, Secure: tt.secure, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),
