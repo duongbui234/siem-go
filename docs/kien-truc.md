@@ -293,7 +293,7 @@ Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.
 5. `match` không import `ingest` hay `storage`.
-6. `enrich`, `sigma` và `parsergen` không gọi mạng. Việc tải tệp đi qua một bộ chặn địa chỉ nội bộ (`platform/egress`, T-37) và nằm ở nơi cần tệp: `geoupdate` chạy trong `normalizer`, vì tệp GeoIP phải ở trên máy tra nó; `lookup` tải danh sách ở `jobs`.
+6. `enrich`, `sigma` và `parsergen` không gọi mạng. Việc tải tệp đi qua một bộ chặn địa chỉ nội bộ (`platform/egress`, T-37) và nằm ở nơi cần tệp: `geoupdate` chạy trong `normalizer`, vì tệp GeoIP phải ở trên máy tra nó ([ADR-0051](adr/0051-normalizer-tu-tai-tep-geoip.md), còn đề xuất); `lookup` tải danh sách ở `jobs`.
 7. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).
 
 Người quen NestJS: `app` đóng vai module gốc, nhưng việc "tiêm phụ thuộc" chỉ là truyền tham số cho hàm `New`. Không có container, không có decorator. Kiểu trong `storage` không khai nó thoả interface nào; trình biên dịch tự kiểm khi `app` truyền nó vào.
