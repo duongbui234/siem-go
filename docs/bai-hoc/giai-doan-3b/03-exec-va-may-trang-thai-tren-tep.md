@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-`siemctl install` nay đi tiếp sau bước kiểm máy: sinh mật khẩu, mã bản cài, CA và chứng chỉ, chép tệp Compose, bật ba kho rồi tạo bảng và topic. Bị giết ở đâu cũng chạy lại được. Thêm `siemctl compose …` để chạy lệnh Compose trên đúng bản cài đó. siem-go chưa được bật; đó là ticket 04.
+`siemctl install` nay đi tiếp sau bước kiểm máy: sinh mật khẩu, mã bản cài, CA và chứng chỉ, chép tệp Compose, bật ba kho rồi tạo bảng và topic. Bị giết ở đâu cũng chạy lại được. Thêm `siemctl compose …` để chạy lệnh Compose trên đúng bản cài đó. Ticket này dừng ở đó; bật siem-go là [bài 04](04-phien-ban-dang-chay.md).
 
 ```bash
 go test -race ./internal/installer/
@@ -53,7 +53,7 @@ Không có tệp nào ghi "đã xong bước 3". Mỗi bước hỏi thẳng cá
 Tới bước 5, bí mật đi vào Docker thế này:
 
 ```go
-// internal/installer/compose.go, compose
+// internal/installer/compose.go, composeTo
 env, err := composeEnvironment(in.env, in.dir, in.set)  // bỏ mọi SIEM_*, SINGLE_*, COMPOSE_* của shell, rồi thêm của bản cài
 // …
 return in.docker.Compose(ctx, Call{

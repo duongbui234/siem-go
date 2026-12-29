@@ -192,6 +192,7 @@ type userCommand struct {
 	role      string // của create và role
 	fromStdin bool   // -password-stdin
 	emergency bool   // -emergency của create: tài khoản khẩn cấp
+	reissue   bool   // -reissue của first-admin: cấp lại mật khẩu đầu chưa ai đổi
 	subject   string // -subject của link: mã người ở nhà cung cấp
 	config    string // -config của link: tệp cấu hình của api, để biết nhà cung cấp nào
 }
@@ -210,7 +211,7 @@ func parseUser(args []string) (userCommand, error) {
 			return cmd, usageErr
 		}
 		return cmd, nil
-	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role", "link", "unlink":
+	case "create", "password", "disable", "enable", "unlock", "mfa-remove", "role", "link", "unlink", "first-admin":
 	default:
 		return cmd, usageErr
 	}
@@ -246,6 +247,15 @@ func parseUser(args []string) (userCommand, error) {
 			if err := auth.CheckLogin(cmd.login); err != nil {
 				return cmd, &UsageError{Err: fmt.Errorf("login %q: %w", cmd.login, err)}
 			}
+		}
+	case "first-admin":
+		flags := newFlags("siemctl user first-admin")
+		flags.BoolVar(&cmd.reissue, "reissue", false, "set a new first password if this administrator has not changed it yet")
+		if err := parseFlags(flags, rest, 0); err != nil {
+			return cmd, err
+		}
+		if err := auth.CheckLogin(cmd.login); err != nil {
+			return cmd, &UsageError{Err: fmt.Errorf("login %q: %w", cmd.login, err)}
 		}
 	case "role":
 		if len(rest) != 1 {
@@ -302,6 +312,9 @@ func runUser(ctx context.Context, args, env []string, in Stdin, out, errOut io.W
 	defer closeConn()
 	if cmd.emergency {
 		return createEmergency(ctx, conn, env, cmd.login, out, errOut)
+	}
+	if cmd.verb == "first-admin" {
+		return firstAdmin(ctx, conn, env, cmd.login, cmd.reissue, out, errOut)
 	}
 	store := auth.NewStore(conn)
 
@@ -445,6 +458,50 @@ func createEmergency(ctx context.Context, conn *pgx.Conn, env []string, login st
 		return fmt.Errorf("the emergency account exists but printing it failed, so disable it and create another: %w", werr)
 	}
 	_, _ = fmt.Fprintf(errOut, "created the emergency account %s. What is above is shown only now: store it offline, then sign in once to check it. Every sign-in sends a message to every channel\n", login)
+	return nil
+}
+
+// firstAdmin chạy `siemctl user first-admin <tên> [-reissue]`, bước 7 của `siemctl install` (LLD 11b mục 3.11).
+//
+// out chỉ nhận mật khẩu, đúng một dòng, và chỉ khi vừa đặt mật khẩu; không đổi gì thì out trống. Bộ cài đọc đúng điều
+// đó để biết có gì cần in cho người cài, nên mọi lời cho người đọc đi vào errOut.
+func firstAdmin(ctx context.Context, conn *pgx.Conn, env []string, login string, reissue bool, out, errOut io.Writer) error {
+	password, hash, err := auth.NewFirstPassword(login)
+	if err != nil {
+		return err
+	}
+	var result auth.FirstAdminResult
+	err = audited(ctx, conn, env, auth.ActionUserCreate, login, func(tx pgx.Tx, e *audit.Entry) error {
+		var err error
+		if result, err = auth.NewStore(tx).FirstAdmin(ctx, login, hash, reissue); err != nil {
+			return err
+		}
+		switch result {
+		case auth.FirstAdminKept:
+			return audit.ErrNoChange
+		case auth.FirstAdminCreated: // giữ tên việc user.create
+		case auth.FirstAdminReissued:
+			e.Action = auth.ActionChangePassword
+		}
+		e.Detail = map[string]any{"role": auth.RoleAdmin, "first": true}
+		return nil
+	})
+	if err != nil && !errors.Is(err, pgdb.ErrCommitUnknown) {
+		return err
+	}
+	if result == auth.FirstAdminKept {
+		_, _ = fmt.Fprintln(errOut, "there is an administrator already; no password was set")
+		return nil
+	}
+	// Không biết đã ghi hay chưa thì vẫn in: nếu đã ghi mà không in thì không ai lấy lại được mật khẩu này.
+	_, werr := fmt.Fprintln(out, password.Reveal())
+	switch {
+	case err != nil:
+		return fmt.Errorf("the password of %s may or may not have been set, try it before discarding it: %w", login, err)
+	case werr != nil:
+		return fmt.Errorf("the password of %s was set but could not be printed, set another with `siemctl user password %s`: %w", login, login, werr)
+	}
+	_, _ = fmt.Fprintf(errOut, "set the first password of %s; it must be changed at the first sign-in, within %d hours\n", login, int(auth.FirstPasswordLifetime.Hours()))
 	return nil
 }
 

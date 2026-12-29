@@ -51,7 +51,7 @@ Lệnh kết thúc bằng địa chỉ web, mật khẩu in một lần, và câ
 |---|---|
 | `internal/installer` (mới) | Mười bước: kiểm máy, dò dữ liệu cũ, bí mật, chứng chỉ, tệp cấu hình, gọi Docker, đọc phiên bản đang chạy. Docker, phép đo máy và lời gọi HTTP đi qua interface, nên test không cần máy thật |
 | `deploy` (gói Go mới ở gốc) | Chỉ `embed` `single/compose.yaml`, `kafka/log4j2.yaml`, `clickhouse/config.d/siem.xml`. Bộ cài và script đọc **cùng một** tệp nên hai đường không lệch nhau |
-| `internal/siemctl` | `install` (không có từ con thì gọi bộ cài); ba lệnh mới dùng từ trong container: `user first-admin`, `smoke -no-notify`; và `compose` cho người vận hành |
+| `internal/siemctl` | `install` (không có từ con thì gọi bộ cài); hai thứ mới bộ cài gọi từ trong container: `user first-admin`, `smoke -no-notify`; và `compose` cho người vận hành |
 | `internal/auth` | `Store.FirstAdmin`: người quản trị đầu tiên, phải đổi mật khẩu |
 | `internal/app`, `internal/storage` | `api` và `jobs` kiểm mã bản cài trong ClickHouse (mục 3.12) |
 
@@ -99,12 +99,16 @@ siemctl compose [-dir /etc/siem-go] <đối số của docker compose>…
 | 4 Mã bản cài, CA, chứng chỉ, `siem.yaml`, `stack/`, `compose.env` | mục 3.8 | tệp đã có và còn dùng được thì giữ | Dừng |
 | 5 Ba kho | `compose up -d --wait --wait-timeout 300 kafka clickhouse postgres` | Compose tự nhận ra | In lỗi của Docker, gợi ý `siemctl compose logs` |
 | 6 Bảng, topic, mã bản cài | `run siemctl migrate up`; rồi `install timezone <múi của máy> -if-unset` | `migrate` chạy lại được, và từ chối khi mã ở cấu hình, PostgreSQL, ClickHouse lệch nhau | `migrate` hỏng thì dừng. Múi giờ chỉ là cách in giờ: hỏng thì cảnh báo rồi đi tiếp |
-| 7 Quản trị | `run siemctl user first-admin admin` | đã có quản trị thì không làm gì (mục 3.11) | Dừng |
-| 8 Tiến trình Go | token sự kiện thử (`smoke setup`, một lần), `compose up -d siem-go`, chờ `/readyz` 200, so phiên bản (mục 3.10) | Compose tự nhận ra | Dừng, không ghi `installed` |
+| 7 Quản trị | `run siemctl user first-admin admin`, thêm `-reissue` khi chưa có `installed` | đã có quản trị thì không làm gì (mục 3.11) | Dừng; đã lỡ đặt mật khẩu thì vẫn in |
+| 8 Tiến trình Go | token sự kiện thử (`smoke setup`, một lần, cất ở `secrets/SINGLE_SMOKE_TOKEN`); `compose up -d --no-deps siem-go`, thêm `--force-recreate` khi chưa có `installed`; chờ `/readyz` 200 tối đa 120 giây; so phiên bản (mục 3.10) | tệp token đã có; Compose tự nhận ra | Dừng, không ghi `installed` |
 | 9 Sự kiện thử | `run siemctl smoke -no-notify` | luôn chạy | Dừng, không ghi `installed` |
 | 10 Việc tiếp | ghi `installed`, in địa chỉ web, mật khẩu, câu về mất máy | | |
 
-Mật khẩu quản trị in ở bước 10, hoặc ngay trước thông báo lỗi nếu một bước sau bước 7 hỏng: không có đường nào tạo mật khẩu rồi làm mất nó.
+Mật khẩu quản trị in ở bước 10, hoặc ngay trước thông báo lỗi nếu một bước sau bước 7 hỏng hay người chạy bấm Ctrl-C. Tiến trình bị `SIGKILL` thì không in được; lần chạy sau cấp mật khẩu mới.
+
+Hai lệnh trả bí mật qua stdout (`user first-admin`, `smoke setup`): stdout không bao giờ được chép thẳng ra màn hình, và thứ không đúng dạng một từ thì không coi là bí mật.
+
+Nguồn `smoke` làm bảng nguồn không còn rỗng, mà bảng rỗng là dấu hiệu nối nhầm database (T-33). Bộ cài vẫn tạo nó, vì bước 6 vừa buộc mã bản cài ở cấu hình, PostgreSQL và ClickHouse phải khớp.
 
 `smoke -no-notify` đi sáu trong bảy chặng, tới luật kêu và đóng cảnh báo thử. Chặng "báo tin" đòi một kênh, mà bản mới cài chưa có kênh nào.
 
@@ -154,12 +158,15 @@ Sau `up`, bộ cài không tin lệnh vừa chạy:
 
 Một trong hai sai là hỏng: container cũ còn chạy, hay một tiến trình khác giữ cổng quản trị.
 
+Lời gọi HTTP đó nằm riêng ở `internal/installer/httpget.go`, tệp duy nhất của gói được linter cho dùng `http.Client`: đích cố định ở `127.0.0.1`, không theo chuyển hướng, thân tối đa 4 MiB.
+
 ### 3.11 Quản trị đầu tiên
 
 `FirstAdmin(login, reissue)` trong một giao dịch, kèm một dòng kiểm toán `user.create`:
 
 - Chưa có quản trị nào đang hoạt động: tạo `admin`, mật khẩu máy chủ sinh, `must_change_password`, hạn 72 giờ.
-- Đã có: không làm gì, không in gì. Ngoại lệ `reissue` (bản cài **chưa xong**): nếu `admin` vẫn chưa đổi mật khẩu đầu tiên thì cấp mật khẩu mới, vì lần trước có thể bị giết sau khi tạo mà trước khi in.
+- Đã có: không làm gì, không in gì. Ngoại lệ `reissue` (bản cài **chưa xong**): nếu `admin` vẫn chưa đổi mật khẩu đầu tiên thì cấp mật khẩu mới, đóng phiên, và ghi `user.password`, vì lần trước có thể bị giết sau khi tạo mà trước khi in.
+- Tài khoản khẩn cấp không tính là quản trị. Tên `admin` đã thuộc về người khác vai trò thì báo lỗi, không nâng quyền người đó.
 
 Quyền quản trị còn đòi mã hai lớp; web dẫn đi đăng ký sau khi đổi mật khẩu (LLD 10).
 
@@ -186,7 +193,17 @@ Ngày 30/12/2026, sau ticket 03, trên máy làm việc (cạnh bản cài hằn
 - `siemctl compose ps`: chỉ có cổng ở `127.0.0.1`, Kafka không mở cổng. `compose run --rm siemctl user list` chạy được.
 - Dọn bằng `siemctl compose down --volumes`.
 
-Chưa thử: giết thật giữa chừng (mới giả lập trong `TestInstall_Rerun`), `-name`/`-ip` trên mạng thật, máy trống.
+Cùng ngày, sau ticket 04, trên một dự án trống mới:
+
+- Từ thư mục trống tới "đã cài xong" mất 53 giây (image đã có sẵn trên máy). Sự kiện thử đi hết sáu chặng, chặng luật lâu nhất (33 giây).
+- Phiên bản đọc lại đúng: với image store của containerd trên Docker 29, `image inspect .Id` và `.Image` của container cho cùng một mã.
+- Chạy lại trên bản đã xong: không tệp nào đổi, container không tạo lại, không in mật khẩu.
+- Đăng nhập web bằng mật khẩu in ra: bị đưa tới "Đổi mật khẩu đầu tiên", trang khác không vào được. Kiểm toán có `user.create admin` và `smoke.setup`.
+- `/readyz` trả `ready` kèm `"profile":"single"` và câu không chịu được mất máy.
+- Không giá trị nào trong `secrets/`, hai khoá riêng hay mật khẩu quản trị xuất hiện trong `docker logs` và `docker inspect` của bốn container.
+- `SIGKILL` lúc đang bật siem-go, chạy lại, `SIGINT` giữa sự kiện thử (mật khẩu vẫn được in, không có `installed`), chạy lại: xong.
+
+Chưa thử: `-name`/`-ip` trên mạng thật, mở web từ máy khác, máy trống, bản `siemctl` khác phiên bản với image đã cài xong (mới có test).
 
 ## 4. Danh tính
 
@@ -205,6 +222,7 @@ Chưa thử: giết thật giữa chừng (mới giả lập trong `TestInstall_
 | `/readyz` không 200 trong 120 giây | Thân trả lời cuối cùng | Như trên |
 | Phiên bản đang chạy khác | Cả hai phiên bản | Không ghi `installed` |
 | Chặng sự kiện thử hỏng | Dòng "HỎNG" của `smoke`, mật khẩu quản trị | Không ghi `installed` |
+| Bấm Ctrl-C | "interrupted …, run siemctl install again to finish", mật khẩu nếu đã đặt | Chạy lại lệnh |
 | Bị giết giữa chừng | | Chạy lại lệnh |
 
 ## 6. Quan sát
@@ -234,6 +252,11 @@ Bộ cài in tiến độ ra stdout, mỗi phép kiểm và mỗi bước một 
 | Container cũ còn chạy, hay cổng quản trị trả bản khác | `TestInstall_VerifyRunningVersion` (ca nano 20) |
 | Sự kiện thử hỏng thì không báo xong, vẫn in mật khẩu | `TestInstall_SmokeFail` |
 | Quản trị đầu tiên bắt đổi; cấp lại chỉ khi chưa đổi | `TestFirstAdmin` (integration) |
+| `/readyz` không lên 200 | `TestInstall_NotReady` (synctest) |
+| Ctrl-C giữa sự kiện thử | `TestInstall_Interrupted` |
+| Cài xong rồi chạy lại | `TestInstall_SummaryAndRerunWhenDone` |
+| Stdout của lệnh trả bí mật có thứ lạ | `TestInstall_UnexpectedSecretOutput` |
+| `user first-admin` để lại đúng dòng kiểm toán | `TestSiemctl_EveryMutationAudited` (integration) |
 
 ## 9. Phương án đã loại
 

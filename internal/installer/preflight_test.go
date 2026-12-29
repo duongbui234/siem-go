@@ -130,7 +130,7 @@ func TestPreflight_Passes(t *testing.T) {
 		m.busy[held] = true
 	}
 	out, err := run(t, testOptions(t.TempDir()), m, d)
-	if !errors.Is(err, errRestNotBuilt) {
+	if err != nil {
 		t.Fatalf("lỗi = %v, muốn qua hết phép kiểm:\n%s", err, out)
 	}
 	if !strings.Contains(out, "chú ý") || !strings.Contains(out, "ít ngày") {
@@ -161,7 +161,7 @@ func TestPreflight_ListenAddresses_T21(t *testing.T) {
 			t.Parallel()
 			o, m := testOptions(t.TempDir()), goodMachine()
 			o.Names = tt.names
-			if out, err := run(t, o, m, goodDocker()); !errors.Is(err, errRestNotBuilt) {
+			if out, err := run(t, o, m, goodDocker()); err != nil {
 				t.Fatalf("lỗi = %v:\n%s", err, out)
 			}
 			if !slices.Equal(m.listened, tt.want) {

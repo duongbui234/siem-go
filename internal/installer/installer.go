@@ -47,8 +47,9 @@ type Installer struct {
 	docker  Docker
 	out     io.Writer // tiến độ cho người đọc
 
-	dir string   // thư mục cài, đường tuyệt đối; có sau prepare
-	set settings // lựa chọn đã gộp; có sau prepare
+	dir       string   // thư mục cài, đường tuyệt đối; có sau prepare
+	set       settings // lựa chọn đã gộp; có sau prepare
+	completed bool     // bản cài đã xong một lần trước lượt này (có tệp installed); có sau prepare
 
 	// checkpoint chỉ test đặt: được gọi trước mỗi việc có tác dụng ra ngoài (ghi tệp, lệnh compose), và lỗi nó trả
 	// thay cho việc đó. Nhờ vậy bài thử "bị giết ở bước này rồi chạy lại" không phải giết tiến trình thật.
@@ -62,13 +63,16 @@ func New(opts Options, env []string, machine Machine, docker Docker, out io.Writ
 	return &Installer{opts: opts, env: slices.Clone(env), machine: machine, docker: docker, out: out}
 }
 
-// errRestNotBuilt là kết cục của một lần chạy đã dựng xong ba kho và bảng: các bước sau chưa có trong bản này, và
-// lệnh không được thoát 0 khi siem-go chưa chạy.
-var errRestNotBuilt = errors.New("the stores are up and the tables exist; creating the administrator and starting siem-go are not built yet")
-
 // Run chạy các bước của `siemctl install` theo thứ tự (LLD 11b mục 3.4). Chặn tới khi xong hay ctx huỷ. Chạy lại
-// được sau mọi lỗi: mỗi bước chỉ làm phần còn thiếu.
-func (in *Installer) Run(ctx context.Context) error {
+// được sau mọi lỗi: mỗi bước chỉ làm phần còn thiếu. Trả nil chỉ khi một sự kiện thử đã đi hết đường.
+func (in *Installer) Run(ctx context.Context) (err error) {
+	defer func() {
+		// Bị ngắt thì bước đang chạy trả lỗi của riêng nó ("exit status 130" của Docker, "sự kiện thử không đi được"),
+		// nghe như hỏng thật. Nói trước rằng lệnh bị ngắt, giữ nguyên lỗi gốc phía sau.
+		if err != nil && ctx.Err() != nil {
+			err = fmt.Errorf("interrupted (%w), run siemctl install again to finish: %w", ctx.Err(), err)
+		}
+	}()
 	if err := in.prepare(); err != nil {
 		return err
 	}
@@ -87,7 +91,26 @@ func (in *Installer) Run(ctx context.Context) error {
 	if err := in.createTables(ctx); err != nil {
 		return err
 	}
-	return errRestNotBuilt
+	password, err := in.firstAdmin(ctx)
+	if password != "" {
+		// In lúc hàm trả về, kể cả khi một bước sau hỏng hay người chạy bấm Ctrl-C: mật khẩu đã đặt mà không in thì
+		// không ai đăng nhập được.
+		defer in.printPassword(password)
+	}
+	if err != nil {
+		return err
+	}
+	if err := in.startSIEM(ctx); err != nil {
+		return err
+	}
+	if err := in.smoke(ctx); err != nil {
+		return err
+	}
+	if err := in.markInstalled(); err != nil {
+		return err
+	}
+	in.summary()
+	return nil
 }
 
 // prepare đọc thư mục cài và chốt lựa chọn, trước mọi phép đo. Không ghi gì. Thư mục của bản cài bằng script bị từ
@@ -126,7 +149,7 @@ func (in *Installer) prepare() error {
 	if err != nil {
 		return fmt.Errorf("%w; nothing was changed", err)
 	}
-	in.dir, in.set = dir, set
+	in.dir, in.set, in.completed = dir, set, done != ""
 	return nil
 }
 

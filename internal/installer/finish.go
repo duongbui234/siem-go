@@ -1,0 +1,253 @@
+package installer
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
+)
+
+// Bước 7 tới 10: người quản trị đầu tiên, bật siem-go, đọc lại phiên bản đang chạy, gửi một sự kiện thử rồi mới ghi là
+// đã cài xong (LLD 11b mục 3.4, 3.10, 3.11). Lệnh không thoát 0 khi chưa thấy sự kiện đó đi hết đường.
+
+const (
+	// adminLogin là tên người quản trị đầu tiên.
+	adminLogin = "admin"
+	// readyTimeout và readyEvery là hạn chờ /readyz và nhịp hỏi. Lâu nhất là chờ một thành viên cũ của nhóm Kafka hết
+	// hạn, 45 giây, nên 120 giây là dư.
+	readyTimeout = 120 * time.Second
+	readyEvery   = time.Second
+	// answerShown là số byte tối đa của câu trả lời cuối được chép vào lỗi.
+	answerShown = 2000
+)
+
+// oneWord là một bí mật đúng như siemctl in ra: một dòng, không khoảng trắng. Đầu ra khác dạng đó thì không coi là bí
+// mật: thà chạy lại để cấp cái mới còn hơn cất hay in một dòng thông báo lỗi như thể nó là mật khẩu.
+var oneWord = regexp.MustCompile(`^[!-~]{8,128}$`)
+
+// capture chạy một lệnh compose mà stdout là giá trị cần đọc, không phải lời cho người: stdout trả về cho người gọi
+// và không bao giờ vào in.out. stderr chỉ hiện khi lệnh hỏng.
+func (in *Installer) capture(ctx context.Context, args ...string) (string, error) {
+	var stdout, stderr bytes.Buffer
+	err := in.composeTo(ctx, &stdout, &stderr, args...)
+	if err != nil {
+		_, _ = io.Copy(in.out, &stderr)
+	}
+	return stdout.String(), err
+}
+
+// firstAdmin là bước 7. Trả mật khẩu vừa đặt, rỗng khi đã có người quản trị từ trước. Mật khẩu có thể đi KÈM lỗi:
+// lệnh trong container đã đặt nó rồi mới hỏng, và người gọi vẫn phải in. Bản cài chưa xong lần nào thì xin cấp lại
+// (-reissue), vì lần trước có thể bị giết sau khi tạo người mà trước khi in.
+func (in *Installer) firstAdmin(ctx context.Context) (logging.Secret, error) {
+	in.say("Người quản trị đầu tiên")
+	args := []string{"run", "--rm", "-T", "siemctl", "user", "first-admin", adminLogin}
+	if !in.completed {
+		args = append(args, "-reissue")
+	}
+	out, err := in.capture(ctx, args...)
+	out = strings.TrimSpace(out)
+	var password logging.Secret
+	if oneWord.MatchString(out) {
+		password = logging.Secret(out)
+	}
+	switch {
+	case err != nil:
+		return password, fmt.Errorf("create the administrator: %w", err)
+	case out != "" && password == "":
+		return "", errors.New("create the administrator: `user first-admin` printed something that is not a password; run siemctl install again")
+	}
+	return password, nil
+}
+
+// makeSmokeToken tạo nguồn sự kiện thử và token của nó, một lần. Token cất trong secrets/ như mọi bí mật khác; mất tệp
+// thì lần chạy sau tạo token mới, cái cũ vẫn dùng được tới khi bị thu hồi.
+//
+// Nguồn smoke làm bảng nguồn không còn rỗng, mà rỗng là dấu hiệu nối nhầm database (T-33). Ở đây che được: bước 6 vừa
+// buộc mã bản cài của cấu hình, PostgreSQL và ClickHouse phải khớp nhau.
+func (in *Installer) makeSmokeToken(ctx context.Context) error {
+	rel := "secrets/" + smokeTokenName
+	ok, err := in.has(rel)
+	if err != nil || ok {
+		return err
+	}
+	out, err := in.capture(ctx, "run", "--rm", "-T", "siemctl", "smoke", "setup")
+	if err != nil {
+		return fmt.Errorf("create the test event source: %w", err)
+	}
+	token := strings.TrimSpace(out)
+	if !oneWord.MatchString(token) {
+		return errors.New("create the test event source: `smoke setup` printed no token")
+	}
+	return in.write(rel, []byte(token), 0o600)
+}
+
+// startSIEM là bước 8: siem-go chạy, sẵn sàng, và ĐÚNG là bản đang cài. Bản cài chưa xong thì tạo lại container dù
+// Compose thấy không có gì đổi: đổi giá trị một bí mật hay siem.yaml thì Compose không nhìn ra. Bản đã xong thì không
+// ép, để chạy lại lệnh cài không làm gián đoạn việc nhận log.
+func (in *Installer) startSIEM(ctx context.Context) error {
+	if err := in.makeSmokeToken(ctx); err != nil {
+		return err
+	}
+	in.say("siem-go")
+	args := []string{"up", "-d", "--no-deps"}
+	if !in.completed {
+		args = append(args, "--force-recreate")
+	}
+	if err := in.compose(ctx, in.out, append(args, serviceSIEM)...); err != nil {
+		return fmt.Errorf("start siem-go: %w", err)
+	}
+	if err := in.waitReady(ctx); err != nil {
+		return err
+	}
+	return in.verifyRunning(ctx)
+}
+
+// adminURL trả địa chỉ của path trên cổng quản trị, cổng chỉ nghe ở máy này.
+func (in *Installer) adminURL(path string) string {
+	return "http://127.0.0.1:" + strconv.Itoa(portAdmin+in.set.offset) + path
+}
+
+// waitReady hỏi /readyz tới khi nó trả 200, tối đa readyTimeout. Hỏi từ máy chủ vì image không có shell để tự kiểm.
+// Hết hạn thì lỗi mang câu trả lời cuối, chỗ siem-go nói hệ nào chưa được.
+func (in *Installer) waitReady(ctx context.Context) error {
+	wait, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	last := "no answer"
+	for {
+		status, body, err := in.machine.HTTPGet(wait, in.adminURL("/readyz"))
+		switch {
+		case err == nil && status == 200:
+			return nil
+		case err == nil:
+			last = fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body[:min(len(body), answerShown)])))
+		case wait.Err() == nil: // câu hỏi bị cắt vì hết hạn thì giữ câu trả lời trước đó
+			last = err.Error()
+		}
+		select {
+		case <-wait.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("siem-go is not ready after %s (%s); look at: siemctl compose -dir %s logs siem-go", readyTimeout, last, in.dir)
+		case <-time.After(readyEvery):
+		}
+	}
+}
+
+// verifyRunning đọc lại cái đang chạy thay vì tin lệnh vừa chạy (LLD 11b mục 3.10): container siem-go dùng đúng image
+// đã chọn, và tiến trình trả lời ở cổng quản trị khai đúng phiên bản của siemctl. Sai một trong hai là container cũ
+// còn chạy, hay một tiến trình khác giữ cổng.
+func (in *Installer) verifyRunning(ctx context.Context) error {
+	want, err := in.docker.ImageID(ctx, in.set.image)
+	if err != nil {
+		return fmt.Errorf("verify the running version: %w", err)
+	}
+	got, err := in.docker.RunningImage(ctx, in.set.project, serviceSIEM)
+	if err != nil {
+		return fmt.Errorf("verify the running version: %w", err)
+	}
+	switch {
+	case got == "":
+		return fmt.Errorf("siem-go answered ready but its container is not running: something else holds port %d", portAdmin+in.set.offset)
+	case got != want:
+		return fmt.Errorf("the running siem-go container uses image %s, not %s of %s: an old container is still up", got, want, in.set.image)
+	}
+	status, body, err := in.machine.HTTPGet(ctx, in.adminURL("/metrics"))
+	if err != nil {
+		return fmt.Errorf("verify the running version: %w", err)
+	}
+	if status != 200 {
+		return fmt.Errorf("verify the running version: /metrics answered HTTP %d", status)
+	}
+	line := `siem_build_info{target="all",version="` + in.opts.Version + `"} 1`
+	found := "no siem_build_info line"
+	for l := range strings.Lines(string(body)) {
+		l = strings.TrimSpace(l)
+		if l == line {
+			in.say("  đang chạy đúng bản " + in.opts.Version)
+			return nil
+		}
+		if strings.HasPrefix(l, "siem_build_info{") {
+			found = l
+		}
+	}
+	return fmt.Errorf("port %d is not answered by version %s: %s", portAdmin+in.set.offset, in.opts.Version, found)
+}
+
+// smoke là bước 9: một dòng log đi từ cửa nhận tới khi tìm thấy được và làm luật thử kêu. Bỏ chặng báo tin vì bản mới
+// chưa có kênh nào.
+func (in *Installer) smoke(ctx context.Context) error {
+	in.say("Sự kiện thử: gửi một dòng log rồi đi theo nó")
+	if err := in.compose(ctx, in.out, "run", "--rm", "-T", "siemctl", "smoke", "-config", "/etc/siem-go/siem.yaml", "-no-notify"); err != nil {
+		return fmt.Errorf("the test event did not make it through, so the installation is not complete: %w", err)
+	}
+	return nil
+}
+
+// markInstalled ghi tệp installed: phiên bản và giờ cài xong. Đã có thì giữ, để giờ của lần đầu không bị đổi.
+func (in *Installer) markInstalled() error {
+	if in.completed {
+		return nil
+	}
+	return in.write(installedFile, []byte(in.opts.Version+"\n"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// webAddresses trả các địa chỉ mở web: loopback khi bản cài không mở cho máy khác, không thì mọi tên và địa chỉ đã
+// khai.
+func (in *Installer) webAddresses() []string {
+	port := strconv.Itoa(portWeb + in.set.offset)
+	hosts := append(append([]string{}, in.set.names...), in.set.ips...)
+	if len(hosts) == 0 {
+		hosts = []string{"127.0.0.1"}
+	}
+	for i, h := range hosts {
+		hosts[i] = "https://" + net.JoinHostPort(h, port)
+	}
+	return hosts
+}
+
+// summary là bước 10: nói đã được gì, chưa được gì, và việc tiếp theo.
+func (in *Installer) summary() {
+	siemctl := "siemctl compose -dir " + in.dir + " run --rm siemctl "
+	in.say("")
+	in.say("Đã cài xong siem-go " + in.opts.Version + ". Một sự kiện thử đã đi từ cửa nhận tới cảnh báo.")
+	for _, address := range in.webAddresses() {
+		in.say("  Web:       " + address)
+	}
+	if !in.set.exposed() {
+		in.say("             chỉ mở trên máy này; muốn mở cho máy khác thì phải cài bằng -name hay -ip")
+	}
+	in.say("  CA:        " + in.dir + "/certs/public/ca.crt, thêm vào trình duyệt để hết cảnh báo chứng chỉ")
+	in.say("  Quản trị:  " + adminLogin)
+	in.say("")
+	in.say("Bản cài này không chịu được mất máy, và CHƯA có sao lưu nào: hỏng đĩa là mất hết.")
+	in.say("Việc tiếp:")
+	in.say("  1. Nguồn log đầu tiên:  " + siemctl + "source create <tên> -parser sshd -tz " + zoneOrBlank(in.machine.TimeZone()))
+	in.say("                          " + siemctl + "token create <tên>")
+	in.say("  2. Kênh báo tin:        " + siemctl + "notify add <tên> -kind telegram -target <chat id>")
+}
+
+// zoneOrBlank trả múi giờ của máy để điền vào lệnh gợi ý, hay chỗ trống cho người điền.
+func zoneOrBlank(zone string) string {
+	if zone == "" {
+		return "<múi giờ>"
+	}
+	return zone
+}
+
+// printPassword in mật khẩu đầu tiên của người quản trị, chỗ duy nhất đầu ra của bộ cài mang một bí mật.
+func (in *Installer) printPassword(password logging.Secret) {
+	in.say("")
+	in.say("Mật khẩu đầu tiên của " + adminLogin + ". Chỉ in lần này; phải đổi ở lần đăng nhập đầu, trong 72 giờ,")
+	in.say("rồi web đưa bạn đi đăng ký mã hai lớp:")
+	in.say("    " + password.Reveal())
+}

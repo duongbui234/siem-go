@@ -39,6 +39,8 @@ const (
 	// smokeTell là hạn chờ tin thử của một kênh. Ngắn hơn hạn của chặng, để người chạy thấy lý do thật chứ không phải "quá một phút".
 	smokeTell = 40 * time.Second
 	smokeNote = "đóng bởi siemctl smoke"
+	// stageNotify là tên chặng cuối, chặng mà -no-notify bỏ.
+	stageNotify = "báo tin"
 )
 
 // answer là câu trả lời của một chặng, cùng chi tiết bằng tiếng Việt cho người đọc: đã thấy gì, hay còn thiếu gì.
@@ -132,12 +134,15 @@ type smokeRun struct {
 	told map[string]bool
 }
 
-// smokeThrough chạy `siemctl smoke [-config path] [-wait duration]`. Cần tài khoản quản trị PostgreSQL, tài khoản đọc ClickHouse, Kafka, và mục probe.* như target jobs. Ghi đúng một dòng log vào nguồn smoke, một cảnh báo rồi tự đóng nó, và gửi một tin thử
+// smokeThrough chạy `siemctl smoke [-config path] [-wait duration] [-no-notify]`. Cần tài khoản quản trị PostgreSQL, tài khoản đọc ClickHouse, Kafka, và mục probe.* như target jobs. Ghi đúng một dòng log vào nguồn smoke, một cảnh báo rồi tự đóng nó, và gửi một tin thử
 // qua mỗi kênh. Lỗi nghĩa là có chặng hỏng (mã thoát 1).
+//
+// -no-notify bỏ chặng "báo tin". `siemctl install` dùng nó: bản vừa cài chưa có kênh nào, và chặng đó coi vậy là hỏng.
 func smokeThrough(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	flags := newFlags("siemctl smoke")
 	path := flags.String("config", "", "path to the YAML config file")
 	wait := flags.Duration("wait", 0, "give every stage this long instead of its own limit")
+	noNotify := flags.Bool("no-notify", false, "skip the last stage, for an installation that has no channel yet")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return err
 	}
@@ -182,7 +187,11 @@ func smokeThrough(ctx context.Context, args, env []string, out, errOut io.Writer
 	r.events = storage.NewEvents(client)
 	r.write(identity.ID)
 
-	err = runStages(ctx, out, r.stages(kafkax.NewNames(cfg.Kafka.TopicPrefix)), *wait)
+	stages := r.stages(kafkax.NewNames(cfg.Kafka.TopicPrefix))
+	if *noNotify {
+		stages = slices.DeleteFunc(stages, func(s stage) bool { return s.name == stageNotify })
+	}
+	err = runStages(ctx, out, stages, *wait)
 	return errors.Join(err, closeSmokeAlerts(context.WithoutCancel(ctx), conn, env))
 }
 
@@ -238,7 +247,7 @@ func (r *smokeRun) stages(topics kafkax.Names) []stage {
 		{"ghi kho", time.Minute, "log của target event-sink; ClickHouse có sống không", r.stored},
 		{"tìm thấy", 10 * time.Second, "siemctl query -from -15m 'source_id=smoke'", r.queried},
 		{"luật", 3 * time.Minute, "siemctl rule status; bảng luật có " + smokeRule + " chưa (siemctl migrate up gieo)", r.fired},
-		{"báo tin", time.Minute, "siemctl notify list", r.delivered},
+		{stageNotify, time.Minute, "siemctl notify list", r.delivered},
 	}
 }
 

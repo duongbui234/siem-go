@@ -1,7 +1,6 @@
 package installer
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,7 +44,7 @@ func tree(t *testing.T, dir string) []string {
 // installOnce chạy lệnh cài một lần trên máy và Docker giả vào dir, để bài có một thư mục cài thật.
 func installOnce(t *testing.T, dir string) {
 	t.Helper()
-	if out, err := run(t, testOptions(dir), goodMachine(), goodDocker()); !errors.Is(err, errRestNotBuilt) {
+	if out, err := run(t, testOptions(dir), goodMachine(), goodDocker()); err != nil {
 		t.Fatalf("lần cài đầu: %v\n%s", err, out)
 	}
 }
@@ -99,7 +98,7 @@ func TestInstall_RefuseLostKey(t *testing.T) {
 			d.volumes = slices.Clone(tt.volumes)
 			out, err := run(t, testOptions(dir), goodMachine(), d)
 			if len(tt.missing) == 0 {
-				if !errors.Is(err, errRestNotBuilt) {
+				if err != nil {
 					t.Fatalf("lỗi = %v, muốn được đi tiếp:\n%s", err, out)
 				}
 				return

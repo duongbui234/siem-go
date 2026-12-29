@@ -15,11 +15,13 @@
 // sao lưu PostgreSQL, `backup status` nói bản gần nhất và WAL có ra khỏi máy đều không, `backup kit` in
 // phiếu khôi phục và kiểm nó, `siemctl restore verify` dựng lại cả hai kho ở chỗ tạm rồi so (mục 3.14 tới 3.16).
 // `siemctl issues` nói siem-go đang hỏng gì, từ bao giờ (LLD 06 mục 3.1). `siemctl smoke setup` tạo nguồn và token cho sự kiện thử,
-// `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10).
+// `smoke status` nói bao nhiêu phần sự kiện thử được nhận và tìm thấy kịp (mục 3.3), còn `siemctl smoke` không thôi thì đi thử cả đường từ cửa nhận tới tin báo (mục 3.10; -no-notify bỏ chặng tin báo, cho
+// bản vừa cài).
 // `siemctl notify` khai kênh gửi tin ra ngoài và xem hộp thư chờ (mục 3.7).
 // `siemctl audit list` xem kiểm toán, `audit verify` kiểm chuỗi băm của nó và so với bản sao ngoài PostgreSQL, `audit
 // restored` khai một lần khôi phục từ bản sao lưu (LLD 07 mục 3.6, LLD 10 mục 3.13). `siemctl role` và
-// `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5). `siemctl apikey` tạo và thu hồi khoá API của
+// `siemctl user` tạo vai trò, người và đặt mật khẩu (mục 3.3, 3.5; `user first-admin` là bước 7 của `install`,
+// LLD 11b). `siemctl apikey` tạo và thu hồi khoá API của
 // script (LLD 08 mục 3.1).
 // migrate đọc cùng mục cấu hình với siem-go (config.Load); mật khẩu quản trị chỉ lấy từ biến
 // môi trường của riêng siemctl, hay tệp cùng tên trong SIEM_SECRETS_DIR (config.WithSecretFiles).
@@ -101,7 +103,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl notify update <name> [-secret] [-enabled=false] [the flags of add, except -kind]
        siemctl notify test|retry|drop <name>
        siemctl notify list
-       siemctl smoke [-config path] [-wait <duration>]
+       siemctl smoke [-config path] [-wait <duration>] [-no-notify]
        siemctl smoke setup
        siemctl smoke status
        siemctl role create <name> -like viewer|analyst [-source <name>]...
@@ -109,6 +111,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl role list
        siemctl user create <name> -role <role> [-password-stdin]
        siemctl user create -emergency <name>
+       siemctl user first-admin <name> [-reissue]
        siemctl user password <name> [-password-stdin]
        siemctl user role <name> <role>
        siemctl user disable|enable|unlock|mfa-remove <name>

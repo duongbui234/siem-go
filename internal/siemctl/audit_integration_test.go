@@ -59,7 +59,7 @@ var commandKinds = map[string]string{
 	"role create": writes, "role update": writes, "role list": reads,
 	"user create": writes, "user password": writes, "user role": writes, "user disable": writes, "user enable": writes,
 	"user unlock": writes, "user mfa-remove": writes, "user list": reads,
-	"user link": writes, "user unlink": writes,
+	"user link": writes, "user unlink": writes, "user first-admin": writes,
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads, "audit restored": writesIn, // cần kho sự kiện: internal/e2e/auditcopy_test.go
 	"install timezone": writes,
@@ -68,7 +68,7 @@ var commandKinds = map[string]string{
 	"install": localOnly,
 	// Chạy docker compose của bản cài. Lệnh siemctl chạy trong đó tự ghi kiểm toán.
 	"compose": localOnly,
-	"query":            reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
+	"query":   reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
 }
 
@@ -335,6 +335,13 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "role create", no, nil, 0, fails, cmd("role create truc -like analyst"))
 	b.run(t, "role update", no, nil, 0, succeeds, cmd("role update truc -like viewer"), "role.update truc")
 	b.run(t, "role update", no, nil, 0, succeeds, cmd("role update truc -like viewer"))
+	// Quản trị đầu tiên chạy trước mọi "user create": đã có quản trị thì nó không làm gì.
+	b.run(t, "user first-admin", no, nil, 0, succeeds, cmd("user first-admin dau"), "user.create dau")
+	b.run(t, "user first-admin", no, nil, 0, succeeds, cmd("user first-admin dau"))
+	b.run(t, "user first-admin", no, nil, 0, succeeds, cmd("user first-admin dau -reissue"), "user.password dau")
+	b.exec(t, "UPDATE siem.users SET must_change_password = false WHERE login = 'dau'")
+	b.run(t, "user first-admin", no, nil, 0, succeeds, cmd("user first-admin dau -reissue")) // đã tự đổi: không ghi đè
+	b.exec(t, "DELETE FROM siem.users WHERE login = 'dau'")
 	b.run(t, "user create", piped(firstPassword), nil, 0, succeeds, cmd("user create sep -role admin -password-stdin"), "user.create sep")
 	b.run(t, "user create", piped(firstPassword), nil, 0, fails, cmd("user create sep -role admin -password-stdin"))
 	b.run(t, "user create", piped(firstPassword), nil, 0, succeeds, cmd("user create truc-1 -role truc -password-stdin"), "user.create truc-1")

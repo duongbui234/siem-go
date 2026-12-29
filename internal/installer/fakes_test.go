@@ -2,8 +2,11 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +27,11 @@ type fakeMachine struct {
 	listened []string        // mọi địa chỉ đã bị hỏi, theo thứ tự
 	hostname string
 	zone     string
+
+	// ready và metrics là câu trả lời của cổng quản trị: mã của /readyz, thân của /metrics.
+	ready   int
+	metrics string
+	asked   []string // mọi URL đã hỏi
 }
 
 // goodMachine là máy đủ mọi điều kiện.
@@ -31,7 +39,20 @@ func goodMachine() *fakeMachine {
 	return &fakeMachine{
 		cpus: 8, memory: 16 * gib, free: 200 * gib, maxError: 500 * time.Millisecond, synced: true, busy: map[string]bool{},
 		hostname: "may-thu", zone: "Asia/Ho_Chi_Minh",
+		ready: 200, metrics: "# TYPE siem_build_info gauge\nsiem_build_info{target=\"all\",version=\"" + testVersion + "\"} 1\n",
 	}
+}
+
+// HTTPGet trả câu trả lời đã đặt cho /readyz hay /metrics, và lỗi nối khi mã /readyz là 0.
+func (m *fakeMachine) HTTPGet(_ context.Context, url string) (int, []byte, error) {
+	m.asked = append(m.asked, url)
+	if m.ready == 0 {
+		return 0, nil, errors.New("connection refused")
+	}
+	if strings.HasSuffix(url, "/metrics") {
+		return 200, []byte(m.metrics), nil
+	}
+	return m.ready, []byte(`{"status":"thu","clickhouse":"down"}`), nil
 }
 
 // CPUs trả số luồng đã đặt.
@@ -71,6 +92,17 @@ type fakeDocker struct {
 	running  []string
 	down     error // khác nil: daemon không trả lời
 
+	// admin, passwords, tokens là phần trạng thái của kho mà hai lệnh trả bí mật đụng tới.
+	admin     bool
+	passwords int // số mật khẩu đầu đã cấp
+	tokens    int // số token sự kiện thử đã cấp
+	// stale là container siem-go cũ: "up" không thay được nó.
+	stale string
+	image string // mã image của container siem-go đang chạy
+
+	// noise: lệnh có từ này thì in thứ này ra stdout thay cho bí mật.
+	noise map[string]string
+
 	calls []Call // mọi lần gọi compose, theo thứ tự
 	// fail, khi khác nil, quyết một lệnh compose có hỏng không; lệnh hỏng không có tác dụng gì.
 	fail func(command []string) error
@@ -98,6 +130,23 @@ func (d *fakeDocker) Compose(_ context.Context, call Call) error {
 			return err
 		}
 	}
+	for word, text := range d.noise {
+		if slices.Contains(args, word) {
+			_, _ = io.WriteString(call.Stdout, text)
+			return nil
+		}
+	}
+	switch {
+	case slices.Contains(args, "first-admin"):
+		if !d.admin || slices.Contains(args, "-reissue") {
+			d.admin = true
+			d.passwords++
+			_, _ = fmt.Fprintf(call.Stdout, "MATKHAUDAUTIEN%06d\n", d.passwords)
+		}
+	case slices.Contains(args, "setup"):
+		d.tokens++
+		_, _ = fmt.Fprintf(call.Stdout, "sgt_token-thu-%06d\n", d.tokens)
+	}
 	if args[0] != "up" {
 		return nil
 	}
@@ -109,11 +158,37 @@ func (d *fakeDocker) Compose(_ context.Context, call Call) error {
 		if !slices.Contains(d.running, service) {
 			d.running = append(d.running, service)
 		}
+		if service == serviceSIEM {
+			d.image = cmp.Or(d.stale, "sha256:"+d.upImage(call))
+		}
 		if volume := project + "_" + service; service != serviceSIEM && !slices.Contains(d.volumes, volume) {
 			d.volumes = append(d.volumes, volume)
 		}
 	}
 	return nil
+}
+
+// upImage đọc SINGLE_IMAGE mà lời gọi mang theo, như compose.yaml đọc.
+func (d *fakeDocker) upImage(call Call) string {
+	for _, kv := range call.Env {
+		if v, ok := strings.CutPrefix(kv, keyImage+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// ImageID đặt mã image theo tên, đủ để phân biệt hai image.
+func (d *fakeDocker) ImageID(_ context.Context, image string) (string, error) {
+	return "sha256:" + image, nil
+}
+
+// RunningImage trả image của container siem-go, rỗng khi nó không chạy.
+func (d *fakeDocker) RunningImage(context.Context, string, string) (string, error) {
+	if !slices.Contains(d.running, serviceSIEM) {
+		return "", nil
+	}
+	return d.image, nil
 }
 
 // goodDocker là Docker đủ mới, có sẵn hai image đúng phiên bản và chưa có volume nào.

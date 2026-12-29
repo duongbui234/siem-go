@@ -136,6 +136,11 @@ func composeArgs(dir, project string, args ...string) []string {
 // compose chạy một lệnh Compose của bản cài đang dựng; đầu ra của nó đi vào stdout, lời tiến độ và lỗi đi vào out.
 // Chặn tới khi lệnh xong hay ctx huỷ.
 func (in *Installer) compose(ctx context.Context, stdout io.Writer, args ...string) error {
+	return in.composeTo(ctx, stdout, in.out, args...)
+}
+
+// composeTo như compose nhưng người gọi chọn cả nơi nhận stderr.
+func (in *Installer) composeTo(ctx context.Context, stdout, stderr io.Writer, args ...string) error {
 	env, err := composeEnvironment(in.env, in.dir, in.set)
 	if err != nil {
 		return err
@@ -143,7 +148,7 @@ func (in *Installer) compose(ctx context.Context, stdout io.Writer, args ...stri
 	if err := in.at("compose " + strings.Join(args, " ")); err != nil {
 		return err
 	}
-	return in.docker.Compose(ctx, Call{Args: composeArgs(in.dir, in.set.project, args...), Env: env, Stdout: stdout, Stderr: in.out})
+	return in.docker.Compose(ctx, Call{Args: composeArgs(in.dir, in.set.project, args...), Env: env, Stdout: stdout, Stderr: stderr})
 }
 
 // Passthrough là `siemctl compose …`: chạy đúng lệnh Compose người vận hành gõ trên bản cài ở dir, với tệp, biến và

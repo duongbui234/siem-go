@@ -214,3 +214,26 @@ esac
 		t.Errorf("lỗi = %v, script nói %q; muốn nó được báo dừng", err, said.String())
 	}
 }
+
+// TestCLI_Images: mã image hỏi theo tên; image đang chạy hỏi qua container của đúng dự án và service, bỏ container
+// chạy một lần và container không ở trạng thái running; không có container nào thì rỗng, không phải lỗi.
+func TestCLI_Images(t *testing.T) {
+	t.Parallel()
+	cli := fakeDockerCLI(t, `case "$*" in
+  "image inspect --format {{.Id}} -- siem-go:v1") echo sha256:moi ;;
+  "ps --quiet --no-trunc --filter label=com.docker.compose.project=thu --filter label=com.docker.compose.service=siem-go --filter label=com.docker.compose.oneoff=False --filter status=running") echo abc123 ;;
+  "inspect --type container --format {{.Image}} -- abc123") echo sha256:moi ;;
+  ps*) ;;
+  *) echo "lệnh lạ: $*" >&2; exit 1 ;;
+esac
+`)
+	if id, err := cli.ImageID(t.Context(), "siem-go:v1"); err != nil || id != "sha256:moi" {
+		t.Errorf("ImageID = %q, %v", id, err)
+	}
+	if id, err := cli.RunningImage(t.Context(), "thu", serviceSIEM); err != nil || id != "sha256:moi" {
+		t.Errorf("RunningImage = %q, %v", id, err)
+	}
+	if id, err := cli.RunningImage(t.Context(), "khac", serviceSIEM); err != nil || id != "" {
+		t.Errorf("không có container = %q, %v", id, err)
+	}
+}

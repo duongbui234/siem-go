@@ -26,6 +26,10 @@ type Docker interface {
 	DataDir(ctx context.Context) (string, error)
 	// ImageVersion trả nhãn org.opencontainers.image.version của image; found = false khi máy không có image đó.
 	ImageVersion(ctx context.Context, image string) (version string, found bool, err error)
+	// ImageID trả mã của image đang có trên máy.
+	ImageID(ctx context.Context, image string) (string, error)
+	// RunningImage trả mã image của container đang chạy của service trong dự án, rỗng khi không có container nào chạy.
+	RunningImage(ctx context.Context, project, service string) (string, error)
 	// Volumes trả tên mọi volume.
 	Volumes(ctx context.Context) ([]string, error)
 	// RunningServices trả tên các service của dự án Compose project đang có container chạy.
@@ -151,6 +155,29 @@ func (c CLI) ImageVersion(ctx context.Context, image string) (string, bool, erro
 		out = ""
 	}
 	return out, true, nil
+}
+
+// ImageID đọc mã image, thứ đổi theo nội dung chứ không theo tên.
+func (c CLI) ImageID(ctx context.Context, image string) (string, error) {
+	return c.output(ctx, "image", "inspect", "--format", "{{.Id}}", "--", image)
+}
+
+// RunningImage tìm container đang chạy của service (bỏ container `compose run` chạy một lần) rồi hỏi nó dùng image
+// nào. Container đang bật lại vì hỏng không tính là đang chạy.
+func (c CLI) RunningImage(ctx context.Context, project, service string) (string, error) {
+	out, err := c.output(ctx, "ps", "--quiet", "--no-trunc",
+		"--filter", "label=com.docker.compose.project="+project,
+		"--filter", "label=com.docker.compose.service="+service,
+		"--filter", "label=com.docker.compose.oneoff=False",
+		"--filter", "status=running")
+	if err != nil {
+		return "", err
+	}
+	ids := strings.Fields(out)
+	if len(ids) == 0 {
+		return "", nil
+	}
+	return c.output(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", "--", ids[0])
 }
 
 // Volumes liệt kê theo tên chứ không lọc nhãn của Compose: volume chép về từ bản sao không mang nhãn.

@@ -84,11 +84,15 @@ func TestInstall_Rerun(t *testing.T) {
 	if out, err := attempt(t, testOptions(straight), goodMachine(), d, func(step string) error {
 		steps = append(steps, step)
 		return nil
-	}); !errors.Is(err, errRestNotBuilt) {
+	}); err != nil {
 		t.Fatalf("lần chạy trọn: %v\n%s", err, out)
 	}
 	wantFiles, wantCommands := files(t, straight), d.commands()
-	for _, want := range []string{"write secrets/SIEM_INSTALL_KEY", "write certs/ca.key", "write siem.yaml", "compose up -d --wait --wait-timeout 300 kafka clickhouse postgres"} {
+	for _, want := range []string{
+		"write secrets/SIEM_INSTALL_KEY", "write certs/ca.key", "write siem.yaml", "write secrets/SINGLE_SMOKE_TOKEN", "write installed",
+		"compose up -d --wait --wait-timeout 300 kafka clickhouse postgres", "compose up -d --no-deps --force-recreate siem-go",
+		"compose run --rm -T siemctl smoke -config /etc/siem-go/siem.yaml -no-notify",
+	} {
 		if !slices.Contains(steps, want) {
 			t.Fatalf("lần chạy trọn thiếu bước %q: %v", want, steps)
 		}
@@ -114,7 +118,12 @@ func TestInstall_Rerun(t *testing.T) {
 				before = tree(t, dir)
 			}
 			d.calls = nil
-			if out, err := attempt(t, testOptions(dir), m, d, nil); !errors.Is(err, errRestNotBuilt) {
+			want := wantCommands
+			// Token sự kiện thử cất rồi thì lần sau không xin cái nữa.
+			if _, err := os.Stat(filepath.Join(dir, "secrets", smokeTokenName)); err == nil {
+				want = slices.DeleteFunc(slices.Clone(want), func(c string) bool { return strings.HasSuffix(c, "smoke setup") })
+			}
+			if out, err := attempt(t, testOptions(dir), m, d, nil); err != nil {
 				t.Fatalf("chạy lại: %v\n%s", err, out)
 			}
 			after := tree(t, dir)
@@ -127,10 +136,10 @@ func TestInstall_Rerun(t *testing.T) {
 			if got := files(t, dir); !slices.Equal(got, wantFiles) {
 				t.Errorf("bộ tệp %v, muốn %v", got, wantFiles)
 			}
-			if got := d.commands(); !slices.Equal(got, wantCommands) {
-				t.Errorf("lệnh %q, muốn %q", got, wantCommands)
+			if got := d.commands(); !slices.Equal(got, want) {
+				t.Errorf("lệnh %q, muốn %q", got, want)
 			}
-			if out, err := attempt(t, testOptions(dir), m, d, nil); !errors.Is(err, errRestNotBuilt) {
+			if out, err := attempt(t, testOptions(dir), m, d, nil); err != nil {
 				t.Fatalf("lần thứ ba: %v\n%s", err, out)
 			}
 			if third := tree(t, dir); !slices.Equal(third, after) {
@@ -151,6 +160,9 @@ func TestInstall_ComposeFails(t *testing.T) {
 	}{
 		{"ba kho không khoẻ", "up", "start the stores", 1},
 		{"tạo bảng hỏng", "migrate", "create the tables", 2},
+		{"tạo quản trị hỏng", "first-admin", "create the administrator", 4},
+		{"tạo nguồn thử hỏng", "setup", "create the test event source", 5},
+		{"bật siem-go hỏng", serviceSIEM, "start siem-go", 6},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -184,12 +196,12 @@ func TestInstall_TimeZone(t *testing.T) {
 		return nil
 	}
 	out, err := attempt(t, testOptions(t.TempDir()), goodMachine(), d, nil)
-	if !errors.Is(err, errRestNotBuilt) || !strings.Contains(out, "chưa khai được múi giờ Asia/Ho_Chi_Minh") {
+	if err != nil || !strings.Contains(out, "chưa khai được múi giờ Asia/Ho_Chi_Minh") {
 		t.Errorf("lỗi = %v:\n%s", err, out)
 	}
 	m, d := goodMachine(), goodDocker()
 	m.zone = ""
-	if _, err := attempt(t, testOptions(t.TempDir()), m, d, nil); !errors.Is(err, errRestNotBuilt) {
+	if _, err := attempt(t, testOptions(t.TempDir()), m, d, nil); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(d.commands(), func(c string) bool { return strings.Contains(c, "timezone") }) {
@@ -228,7 +240,7 @@ func TestInstall_OnlyLoopback(t *testing.T) {
 			o := testOptions(dir)
 			o.IPs = tt.ips
 			d := goodDocker()
-			if out, err := attempt(t, o, goodMachine(), d, nil); !errors.Is(err, errRestNotBuilt) {
+			if out, err := attempt(t, o, goodMachine(), d, nil); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			var compose struct {
@@ -277,10 +289,11 @@ func TestInstall_NoSecretLeaks_T05(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "siem-go")
 	d := goodDocker()
 	out, err := attempt(t, testOptions(dir), goodMachine(), d, nil)
-	if !errors.Is(err, errRestNotBuilt) {
+	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	secrets := map[string]string{}
+	secrets[smokeTokenName] = readFile(t, dir, "secrets/"+smokeTokenName)
 	for _, spec := range secretSpecs {
 		v := readFile(t, dir, "secrets/"+spec.name)
 		if len(v) != 2*spec.size {
@@ -325,7 +338,18 @@ func TestInstall_NoSecretLeaks_T05(t *testing.T) {
 			}
 		}
 	}
-	env := strings.Join(d.calls[0].Env, "\n")
+	// Mật khẩu đầu chỉ được ở một chỗ: một lần trên đầu ra.
+	const password = "MATKHAUDAUTIEN000001" //nolint:gosec // G101: chuỗi mồi của bài thử
+	if n := strings.Count(out, password); n != 1 {
+		t.Errorf("mật khẩu đầu in %d lần, muốn một:\n%s", n, out)
+	}
+	for where, text := range public {
+		if where != "đầu ra" && strings.Contains(text, password) {
+			t.Errorf("%s có mật khẩu quản trị", where)
+		}
+	}
+	// Token sự kiện thử sinh giữa chừng nên chỉ có trong môi trường của các lệnh sau đó.
+	env := strings.Join(d.calls[len(d.calls)-1].Env, "\n")
 	for name, secret := range secrets {
 		if name != caKeyFile && !strings.Contains(env, secret) {
 			t.Errorf("môi trường của compose thiếu %s", name)
@@ -349,7 +373,7 @@ func TestInstall_ComposeEnvironment(t *testing.T) {
 		"SINGLE_DIR=/etc/siem-go", "COMPOSE_FILE=/x.yaml", "SIEM_API_KEY=sgk_nguoi_go",
 	}
 	var out bytes.Buffer
-	if err := New(o, shell, goodMachine(), d, &out).Run(t.Context()); !errors.Is(err, errRestNotBuilt) {
+	if err := New(o, shell, goodMachine(), d, &out).Run(t.Context()); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	env := map[string]string{}
@@ -442,7 +466,7 @@ func TestPassthrough(t *testing.T) {
 	o := testOptions(dir)
 	o.Project = "thu"
 	d := goodDocker()
-	if out, err := attempt(t, o, goodMachine(), d, nil); !errors.Is(err, errRestNotBuilt) {
+	if out, err := attempt(t, o, goodMachine(), d, nil); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	before := tree(t, dir)

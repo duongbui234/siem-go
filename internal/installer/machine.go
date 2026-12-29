@@ -3,6 +3,7 @@ package installer
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,6 +34,8 @@ type Machine interface {
 	Hostname() (string, error)
 	// TimeZone trả tên IANA múi giờ của máy, rỗng khi không đọc được.
 	TimeZone() string
+	// HTTPGet hỏi một địa chỉ HTTP ở loopback và trả mã cùng thân câu trả lời.
+	HTTPGet(ctx context.Context, url string) (status int, body []byte, err error)
 }
 
 // Host đo trên chính máy đang chạy. Chỉ Linux, như mọi thứ còn lại của siem-go. Giá trị zero dùng được.

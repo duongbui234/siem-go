@@ -61,7 +61,7 @@ func TestPKI_NameConstraints_T64(t *testing.T) {
 	dir := t.TempDir()
 	o := testOptions(dir)
 	o.Names, o.IPs = []string{"siem.nha.lan"}, []string{"192.168.1.10"}
-	if out, err := attempt(t, o, goodMachine(), goodDocker(), nil); !errors.Is(err, errRestNotBuilt) {
+	if out, err := attempt(t, o, goodMachine(), goodDocker(), nil); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	ca, err := readCert(filepath.Join(dir, caCertFile))
@@ -111,7 +111,7 @@ func TestPKI_MachineName(t *testing.T) {
 	m := goodMachine()
 	m.hostname = "may_co_gach_duoi"
 	out, err := attempt(t, testOptions(dir), m, goodDocker(), nil)
-	if !errors.Is(err, errRestNotBuilt) || !strings.Contains(out, "may_co_gach_duoi") {
+	if err != nil || !strings.Contains(out, "may_co_gach_duoi") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if got := strings.Fields(readFile(t, dir, namesFile)); !slices.Equal(got, []string{"localhost", "127.0.0.1", "::1"}) {
