@@ -1,0 +1,395 @@
+package decl_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/duongbui234/siem-go/content"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+)
+
+// header là phần đầu hợp lệ của một tệp parser, chiếm năm dòng; các bài nối read và cases vào sau.
+const header = "id: thu\nversion: 1.0.0\nauthor: siem-go\nlicense: MIT\nread: [syslog]\n"
+
+// oneCase dựng một tệp parser một ca: điều kiện when và các dòng của set (đã thụt đúng sáu dấu cách).
+func oneCase(when, set string) string {
+	return header + "cases:\n  - name: ca\n    when: " + when + "\n    class: 3002\n    activity: 1\n    set:\n" + set
+}
+
+// compile biên dịch src và dừng bài nếu hỏng.
+func compile(t testing.TB, src string) *decl.Program {
+	t.Helper()
+	p, err := decl.Compile([]byte(src))
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	return p
+}
+
+// input dựng đầu vào của một dòng với múi giờ và giờ nhận cố định, để RFC 3164 suy năm như nhau ở mọi máy.
+func input(line string) parsers.Input {
+	return parsers.Input{
+		Payload:    []byte(line),
+		Location:   time.UTC,
+		ReceivedAt: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
+	}
+}
+
+// TestCompile_Rejects khoá rằng mọi lỗi trong tệp lộ ở lúc biên dịch và chỉ đúng dòng: người viết parser không phải đợi
+// có log mới biết mình gõ sai.
+func TestCompile_Rejects(t *testing.T) {
+	const msg = `{field: msg, regex: '^(?P<a>\S+)$'}`
+	const ok = "      user.name: {from: a}\n"
+	tests := []struct {
+		name, src, want string
+	}{
+		{"empty file", "", "file is empty"},
+		{"two documents", header + "cases: []\n---\nid: x\n", "exactly one YAML document"},
+		{"not yaml", "id: [", "parse YAML"},
+		{"alias", header + "cases: &c []\ncore: *c\n", "line 7: YAML aliases are not allowed"},
+		{"unknown top key", header + "casez: []\n", `line 6: unknown key "casez"`},
+		{"duplicate key", header + "id: lai\n", `line 6: key "id" appears twice`},
+		{"missing id", "version: 1.0.0\n", `line 1: missing key "id"`},
+		{"missing license", "id: thu\nversion: 1.0.0\nauthor: a\nread: [syslog]\n", `missing key "license"`},
+		{"bad id", strings.Replace(oneCase(msg, ok), "id: thu", "id: Thu Log", 1), "line 1: id must be"},
+		{"bad version", strings.Replace(oneCase(msg, ok), "1.0.0", "1", 1), "line 2: version must look like"},
+		{"missing read", "id: thu\nversion: 1.0.0\nauthor: a\nlicense: MIT\ncases: []\n", `missing key "read"`},
+		{"other reader", strings.Replace(oneCase(msg, ok), "[syslog]", "[json]", 1), "only [syslog]"},
+		{"missing cases", header, `missing key "cases"`},
+		{"no case", header + "cases: []\n", "line 6: cases must be a non-empty list"},
+		{"unknown case key", oneCase(msg, ok) + "    stop: true\n", `line 13: unknown key "stop"`},
+		{"missing class", header + "cases:\n  - name: ca\n    when: " + msg + "\n    activity: 1\n    set: {}\n", `missing key "class"`},
+		{"class of a detection", strings.Replace(oneCase(msg, ok), "3002", "2004", 1), "line 9: class 2004"},
+		{"activity too big", strings.Replace(oneCase(msg, ok), "activity: 1", "activity: 100", 1), "line 10: activity"},
+		{"duplicate case", oneCase(msg, ok) + "  - name: ca\n    when: " + msg + "\n    class: 3002\n    activity: 1\n    set: {}\n", `case name "ca" appears twice`},
+		{"condition without test", oneCase("{field: msg}", ok), "exactly one of regex"},
+		{"two tests", oneCase("{field: msg, eq: a, prefix: a}", ok), "exactly one of regex"},
+		{"condition on unknown field", oneCase("{field: user, eq: a}", ok), `unknown field "user"`},
+		{"eq not text", oneCase("{field: msg, eq: [a]}", ok), "non-empty value"},
+		{"in item not text", oneCase("{field: msg, in: [[a]]}", ok), "non-empty value"},
+		{"in empty", oneCase("{field: msg, in: []}", ok), "non-empty list"},
+		{"exists not boolean", oneCase("{field: msg, exists: maybe}", ok), "true or false"},
+		{"bad regex", oneCase(`{field: msg, regex: '('}`, ok), "line 8: bad regular expression"},
+		{"group shadows reader field", oneCase(`{field: msg, regex: '(?P<host>x)'}`, ok), `group name "host" is already taken`},
+		{"unknown target", oneCase(msg, "      user.nmae: {from: a}\n"), `line 12: unknown field "user.nmae"`},
+		{"system target", oneCase(msg, "      metadata.uid: {from: a}\n"), `unknown field "metadata.uid"`},
+		{"system unmapped", oneCase(msg, "      unmapped.siem.source_id: {from: a}\n"), `unknown field "unmapped.siem.source_id"`},
+		{"unknown group", oneCase(msg, "      user.name: {from: b}\n"), `line 12: nothing provides "b"`},
+		{"group of another case", oneCase(msg, ok) + "  - name: hai\n    when: {field: msg, eq: x}\n    class: 3002\n    activity: 1\n    set:\n      user.name: {from: a}\n", `line 18: nothing provides "a"`},
+		{"from and const", oneCase(msg, "      user.name: {from: a, const: x}\n"), "exactly one of from, const"},
+		{"const with as", oneCase(msg, "      user.name: {const: x, as: lower}\n"), "const takes no other key"},
+		{"ip without as", oneCase(msg, "      src_endpoint.ip: {from: a}\n"), "wants as: ip"},
+		{"port as int", oneCase(msg, "      src_endpoint.port: {from: a, as: int}\n"), "wants as: port"},
+		{"port const too big", oneCase(msg, "      src_endpoint.port: {const: 70000}\n"), "at most 65535"},
+		{"port map too big", oneCase(msg, "      src_endpoint.port: {from: a, map: {x: 70000}}\n"), "at most 65535"},
+		{"as is a list", oneCase(msg, "      user.name: {from: a, as: [lower]}\n"), "non-empty value"},
+		{"bad const ip", oneCase(msg, "      src_endpoint.ip: {const: nope}\n"), "want an IP address"},
+		{"const time", oneCase(msg, "      time: {const: x}\n"), "time cannot be a constant"},
+		{"map with as", oneCase(msg, "      status_id: {from: a, as: int, map: {x: 1}}\n"), "map takes only from"},
+		{"keep_empty on number", oneCase(msg, "      status_id: {from: a, as: int, keep_empty: true}\n"), "keep_empty"},
+		{"split without take", oneCase(msg, "      user.name: {from: a, split: {by: x}}\n"), `missing key "take"`},
+		{"core unknown", oneCase(msg, ok) + "core: [user.nmae]\n", `line 13: unknown field "user.nmae"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := decl.Compile([]byte(tt.src))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Compile error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestCompile_Limits khoá ba trần của một tệp ở đúng biên: nhận đúng bằng trần, từ chối khi quá một đơn vị.
+func TestCompile_Limits(t *testing.T) {
+	// cases dựng tệp n ca.
+	cases := func(n int) string {
+		var b strings.Builder
+		b.WriteString(header + "cases:\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  - {name: c%d, when: {field: msg, eq: x}, class: 3002, activity: 1, set: {}}\n", i)
+		}
+		return b.String()
+	}
+	// sized đệm một tệp hợp lệ bằng comment cho dài đúng n byte.
+	sized := func(n int) string {
+		src := cases(1) + "#"
+		return src + strings.Repeat("x", n-len(src))
+	}
+	// readers thay danh sách bộ đọc bằng n bộ.
+	readers := func(n int) string {
+		return strings.Replace(cases(1), "[syslog]", "["+strings.TrimSuffix(strings.Repeat("syslog,", n), ",")+"]", 1)
+	}
+	tests := []struct {
+		name, src, want string // want rỗng: biên dịch được
+	}{
+		{"file at limit", sized(64 << 10), ""},
+		{"file over limit", sized(64<<10 + 1), "larger than 65536 bytes"},
+		{"cases at limit", cases(200), ""},
+		{"cases over limit", cases(201), "at most 200 cases"},
+		{"three readers are within the cap", readers(3), "only [syslog]"},
+		{"four readers", readers(4), "at most 3 readers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := decl.Compile([]byte(tt.src))
+			switch {
+			case tt.want == "" && err != nil:
+				t.Fatalf("Compile: %v", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Fatalf("Compile error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// matched dựng sự kiện mong đợi của một ca 3002 hoạt động 1 rồi để fill ghi thêm trường.
+func matched(fill func(*ocsf.Event)) ocsf.Event {
+	ev := ocsf.Event{ClassUID: 3002, CategoryUID: 3, ActivityID: 1, TypeUID: 300201}
+	if fill != nil {
+		fill(&ev)
+	}
+	return ev
+}
+
+// TestProgram_Operations khoá từng thao tác của tệp parser trên một dòng cụ thể.
+func TestProgram_Operations(t *testing.T) {
+	const words = `{field: msg, regex: '^(?P<a>\S*) ?(?P<b>\S*)$'}`
+	tests := []struct {
+		name, when, set, line string
+		want                  ocsf.Event
+	}{
+		{
+			name: "capture and unmapped",
+			when: words, set: "      user.name: {from: a}\n      unmapped.second: {from: b}\n",
+			line: "an binh",
+			want: matched(func(ev *ocsf.Event) {
+				ev.User, ev.Unmapped = &ocsf.User{Name: "an"}, map[string]string{"second": "binh"}
+			}),
+		},
+		{
+			name: "empty value writes nothing",
+			when: words, set: "      user.name: {from: a}\n      unmapped.second: {from: b}\n",
+			line: "an",
+			want: matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{Name: "an"} }),
+		},
+		{
+			name: "keep_empty keeps the field",
+			when: words, set: "      user.name: {from: b, keep_empty: true}\n",
+			line: "an",
+			want: matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{} }),
+		},
+		{
+			name: "ip unmaps a 4-in-6 address and port is a number",
+			when: words, set: "      src_endpoint.ip: {from: a, as: ip}\n      src_endpoint.port: {from: b, as: port}\n",
+			line: "::ffff:10.0.0.1 65535",
+			want: matched(func(ev *ocsf.Event) { ev.SrcEndpoint = &ocsf.Endpoint{IP: "10.0.0.1", Port: 65535} }),
+		},
+		{
+			name: "int, time and device",
+			when: words, set: "      status_id: {from: a, as: int}\n      time: {from: b, as: time}\n      device.hostname: {from: a}\n",
+			line: "99 1970-01-01T00:00:01Z",
+			want: matched(func(ev *ocsf.Event) {
+				ev.StatusID, ev.Time, ev.Device = 99, 1000, &ocsf.Device{Hostname: "99"}
+			}),
+		},
+		{
+			name: "map hit and miss",
+			when: words, set: "      status_id: {from: a, map: {ok: 1}}\n      severity_id: {from: b, map: {ok: 1}}\n",
+			line: "ok khac",
+			want: matched(func(ev *ocsf.Event) { ev.StatusID = 1 }),
+		},
+		{
+			name: "lower and basename",
+			when: words, set: "      user.name: {from: a, as: lower}\n      service.name: {from: b, as: basename}\n",
+			line: `ADMIN C:\Windows\cmd.exe`,
+			want: matched(func(ev *ocsf.Event) {
+				ev.User, ev.Service = &ocsf.User{Name: "admin"}, &ocsf.Service{Name: "cmd.exe"}
+			}),
+		},
+		{
+			name: "url_decode, and a broken escape stays as sent",
+			when: words, set: "      user.name: {from: a, as: url_decode}\n      service.name: {from: b, as: url_decode}\n",
+			line: "a%2Fb 100%zz",
+			want: matched(func(ev *ocsf.Event) {
+				ev.User, ev.Service = &ocsf.User{Name: "a/b"}, &ocsf.Service{Name: "100%zz"}
+			}),
+		},
+		{
+			name: "split takes a part, and nothing past the end",
+			when: words, set: "      user.name: {from: a, split: {by: '/', take: 1}}\n      service.name: {from: a, split: {by: '/', take: 5}}\n",
+			line: "x/y/z",
+			want: matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{Name: "y"} }),
+		},
+		{
+			name: "constants of every kind",
+			when: words,
+			set: "      severity_id: {const: 4}\n      dst_endpoint.ip: {const: 10.0.0.2}\n      dst_endpoint.port: {const: 22}\n" +
+				"      metadata.product.name: {const: Thu}\n      auth_protocol: {const: password}\n      src_endpoint.hostname: {const: may}\n",
+			line: "x",
+			want: matched(func(ev *ocsf.Event) {
+				ev.SeverityID, ev.AuthProtocol = 4, "password"
+				ev.SrcEndpoint = &ocsf.Endpoint{Hostname: "may"}
+				ev.DstEndpoint = &ocsf.Endpoint{IP: "10.0.0.2", Port: 22}
+				ev.Metadata.Product = &ocsf.Product{Name: "Thu"}
+			}),
+		},
+		{
+			name: "eq", when: "{field: msg, eq: chao}", set: "      user.name: {from: msg}\n", line: "chao",
+			want: matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{Name: "chao"} }),
+		},
+		{
+			name: "in", when: "{field: app, in: [su, sudo]}", set: "      service.name: {from: app}\n",
+			line: "<86>1 2026-12-30T09:00:00Z web-01 sudo - - - x",
+			want: matched(func(ev *ocsf.Event) { ev.Time, ev.Service = 1798621200000, &ocsf.Service{Name: "sudo"} }),
+		},
+		{
+			name: "prefix", when: "{field: host, prefix: web-}", set: "      dst_endpoint.hostname: {from: host}\n",
+			line: "<86>1 - web-01 sudo - - - x",
+			want: matched(func(ev *ocsf.Event) { ev.DstEndpoint = &ocsf.Endpoint{Hostname: "web-01"} }),
+		},
+		{
+			name: "exists false matches a bare message", when: "{field: host, exists: false}",
+			set: "      user.name: {from: msg}\n", line: "tran",
+			want: matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{Name: "tran"} }),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := compile(t, oneCase(tt.when, tt.set)).Parse(t.Context(), input(tt.line))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("event (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestProgram_Failures khoá các đường hỏng: dòng không hiểu vẫn giữ được máy và giờ (INV-04), ca đã khớp mà đổi kiểu
+// hỏng thì không thử ca sau, và thông điệp lỗi không chép giá trị trong log (T-17).
+func TestProgram_Failures(t *testing.T) {
+	const src = header + `cases:
+  - name: dia-chi
+    when: {field: msg, regex: '^from (?P<ip>\S+)$'}
+    class: 3002
+    activity: 1
+    set:
+      src_endpoint.ip: {from: ip, as: ip}
+  - name: con-lai
+    when: {field: msg, prefix: from}
+    class: 3002
+    activity: 1
+    set:
+      user.name: {const: ca-sau}
+`
+	p := compile(t, src)
+	partial := func(app string) ocsf.Event {
+		return ocsf.Event{
+			Time: 1798621200000, Device: &ocsf.Device{Hostname: "web-01"}, Unmapped: map[string]string{"app_name": app},
+		}
+	}
+	tests := []struct {
+		name, line string
+		want       ocsf.Event
+	}{
+		{"no case matches", "<86>1 2026-12-30T09:00:00Z web-01 sudo - - - khac", partial("sudo")},
+		{"conversion fails", "<86>1 2026-12-30T09:00:00Z web-01 sshd - - - from bi-mat-123", partial("sshd")},
+		{"broken header", "<86>1 khong-phai-gio web-01 sshd - - - from 10.0.0.1", ocsf.Event{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := p.Parse(t.Context(), input(tt.line))
+			if !errors.Is(err, parsers.ErrSyntax) {
+				t.Fatalf("Parse error = %v, want ErrSyntax", err)
+			}
+			if strings.Contains(err.Error(), "bi-mat") {
+				t.Errorf("error %q carries a value from the line", err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("event (-want +got):\n%s", diff)
+			}
+		})
+	}
+	if _, err := new(decl.Program).Parse(t.Context(), input("x")); err == nil {
+		t.Error("a zero Program parsed a line")
+	}
+}
+
+// TestProgram_Describes khoá các giá trị Normalizer đọc từ một chương trình.
+func TestProgram_Describes(t *testing.T) {
+	p := compile(t, oneCase("{field: msg, eq: x}", "      user.name: {from: msg}\n")+"core: [user.name]\n")
+	if p.Name() != "thu" || p.Version() != "1.0.0" || p.Format() != parsers.Text {
+		t.Errorf("Name, Version, Format = %q, %q, %d", p.Name(), p.Version(), p.Format())
+	}
+	if diff := cmp.Diff([]string{"user.name"}, p.Core()); diff != "" {
+		t.Errorf("Core (-want +got):\n%s", diff)
+	}
+}
+
+// TestProgram_Concurrent chạy một Program từ nhiều goroutine với hai dòng khác nhau: khung ô lấy lại từ pool không được
+// mang giá trị của dòng này sang dòng kia. Chạy với -race để bắt ghi chung.
+func TestProgram_Concurrent(t *testing.T) {
+	p := compile(t, oneCase(`{field: msg, regex: '^(?P<a>\S+)(?: (?P<b>\S+))?$'}`,
+		"      user.name: {from: a}\n      unmapped.second: {from: b}\n"))
+	lines := []struct {
+		line string
+		want ocsf.Event
+	}{
+		{"an binh", matched(func(ev *ocsf.Event) {
+			ev.User, ev.Unmapped = &ocsf.User{Name: "an"}, map[string]string{"second": "binh"}
+		})},
+		{"chi", matched(func(ev *ocsf.Event) { ev.User = &ocsf.User{Name: "chi"} })},
+	}
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 500 {
+				l := lines[(g+i)%len(lines)]
+				got, err := p.Parse(t.Context(), input(l.line))
+				if err != nil {
+					t.Errorf("Parse(%q): %v", l.line, err)
+					return
+				}
+				if diff := cmp.Diff(l.want, got); diff != "" {
+					t.Errorf("Parse(%q) (-want +got):\n%s", l.line, diff)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// FuzzDeclCompile khoá rằng tệp parser bất kỳ chỉ cho ra lỗi hoặc một chương trình chạy được, không bao giờ panic: tệp
+// do người dùng tải lên được biên dịch ngay trong tiến trình normalizer.
+func FuzzDeclCompile(f *testing.F) {
+	sshd, err := content.Parsers.ReadFile("parsers/sshd.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(sshd)
+	f.Add([]byte(oneCase("{field: msg, exists: true}", "      time: {from: msg, as: time}\n")))
+	f.Add([]byte(oneCase(`{field: msg, regex: '(?P<a>.)*'}`, "      user.name: {from: a, split: {by: x, take: 4294967295}}\n")))
+	f.Add([]byte("a: &a [*a]\n"))
+	f.Add([]byte("? [a]\n: b\n"))
+	lines := []string{"", "x", "<86>1 2026-12-30T09:00:00Z h a - - - Failed password for x from 1.2.3.4 port 5 ssh2"}
+	f.Fuzz(func(t *testing.T, src []byte) {
+		p, err := decl.Compile(src)
+		if err != nil {
+			return
+		}
+		for _, line := range lines {
+			_, _ = p.Parse(t.Context(), input(line))
+		}
+	})
+}

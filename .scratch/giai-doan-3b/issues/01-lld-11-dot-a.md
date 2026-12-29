@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** `make check` xanh; LLD đủ mười câu đầu của tiêu chí
 
-- [ ] Phép thử 1: bản khai báo của `sshd` so với bản Go trên cả `Process`, ghi số
+- [x] Phép thử 1: bản khai báo của `sshd` so với bản Go trên cả `Process`, ghi số ([LLD 11](../../../docs/thiet-ke/11-noi-dung-va-cai-dat.md) mục 3.0)
 - [ ] Phép thử 7: tra hai IP trong `Process` tốn bao nhiêu, ghi số
 - [ ] Phép thử 6: chỉ làm được phần một máy; phần cần máy thứ hai ghi là chưa thử
 - [ ] ADR cho TD-39 ở trạng thái đề xuất, đã hỏi ddevtk

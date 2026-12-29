@@ -1,0 +1,613 @@
+package decl
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
+)
+
+// Trần của một tệp parser (kế hoạch 3B mục 6). Tệp của người lạ được nạp ngay trong normalizer, nên mỗi chiều lớn lên
+// được đều có số.
+const (
+	maxSource  = 64 << 10
+	maxCases   = 200
+	maxReaders = 3
+)
+
+// Hình của id và phiên bản. id đi vào cấu hình nguồn, nhãn metric và cột parser; phiên bản đi vào cột parser_version,
+// cả hai là cột LowCardinality nên không nhận chữ tuỳ ý.
+var (
+	idForm      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	versionForm = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+)
+
+// classes là các lớp OCSF một ca được khai. Lớp 0 là Base Event, chỉ Normalizer tạo; 2004 là tín hiệu của luật.
+var classes = []uint32{
+	1001, 1007, ocsf.ClassAuthentication, 4001, 4002, 4003, 4004, ocsf.ClassAPIActivity,
+}
+
+// Compile biên dịch nội dung một tệp parser. Mọi lỗi nêu số dòng của tệp. Khoá lạ, trường lạ, kiểu sai, tên nhóm regex
+// không có và alias YAML đều là lỗi ở đây, để không lỗi nào đợi tới lúc có log mới lộ. Thuần, không I/O.
+func Compile(src []byte) (*Program, error) {
+	root, err := parseYAML(src)
+	if err != nil {
+		return nil, err
+	}
+	top, err := fields(root, "id", "version", "author", "license", "read", "cases", "core", "samples")
+	if err != nil {
+		return nil, err
+	}
+	c := &compiler{slots: map[string]int{"host": slotHost, "app": slotApp, "msg": slotMsg}}
+	p := &Program{}
+	for _, h := range []struct {
+		key  string
+		into *string
+	}{{"id", &p.name}, {"version", &p.version}, {"author", new(string)}, {"license", new(string)}} {
+		if *h.into, err = required(root, top, h.key); err != nil {
+			return nil, err
+		}
+	}
+	if !idForm.MatchString(p.name) {
+		return nil, at(top["id"], "id must be lowercase letters, digits and hyphens, at most 64")
+	}
+	if !versionForm.MatchString(p.version) {
+		return nil, at(top["version"], "version must look like 1.2.0")
+	}
+	if err := checkReaders(root, top["read"]); err != nil {
+		return nil, err
+	}
+	if p.cases, err = c.cases(root, top["cases"]); err != nil {
+		return nil, err
+	}
+	if p.core, err = core(top["core"]); err != nil {
+		return nil, err
+	}
+	n := len(c.slots)
+	p.pool.New = func() any { return &frame{slots: make([]string, n)} }
+	return p, nil
+}
+
+// parseYAML đọc đúng một tài liệu YAML không quá trần và không có alias, rồi trả nút gốc của nó.
+func parseYAML(src []byte) (*yaml.Node, error) {
+	if len(src) > maxSource {
+		return nil, fmt.Errorf("file is larger than %d bytes", maxSource)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(src))
+	var doc, extra yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("file is empty")
+		}
+		return nil, fmt.Errorf("parse YAML: %w", err)
+	}
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("file must hold exactly one YAML document")
+	}
+	if err := noAlias(&doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) != 1 {
+		return nil, errors.New("file is empty")
+	}
+	return doc.Content[0], nil
+}
+
+// noAlias từ chối alias ở bất cứ đâu: vài dòng alias lồng nhau nở thành hàng tỉ nút khi giải.
+func noAlias(n *yaml.Node) error {
+	if n.Kind == yaml.AliasNode {
+		return at(n, "YAML aliases are not allowed")
+	}
+	for _, child := range n.Content {
+		if err := noAlias(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// at gắn số dòng của nút vào thông báo lỗi.
+func at(n *yaml.Node, format string, args ...any) error {
+	return fmt.Errorf("line %d: %s", n.Line, fmt.Sprintf(format, args...))
+}
+
+// entries trả các cặp khoá, giá trị của một mapping theo thứ tự trong tệp; khoá lặp là lỗi. Trả nút của khoá chứ không
+// chỉ tên, để lỗi về một khoá chỉ đúng dòng của nó chứ không phải dòng của giá trị.
+func entries(n *yaml.Node) (keys, values []*yaml.Node, err error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, nil, at(n, "want a mapping")
+	}
+	seen := make(map[string]bool, len(n.Content)/2)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k := n.Content[i]
+		if k.Kind != yaml.ScalarNode {
+			return nil, nil, at(k, "a key must be a plain name")
+		}
+		if seen[k.Value] {
+			return nil, nil, at(k, "key %q appears twice", k.Value)
+		}
+		seen[k.Value] = true
+		keys, values = append(keys, k), append(values, n.Content[i+1])
+	}
+	return keys, values, nil
+}
+
+// fields đọc một mapping chỉ được mang các khoá trong allowed. Khoá lạ là lỗi: một chữ gõ nhầm mà bị bỏ qua thì parser
+// chạy thiếu mà không ai hay.
+func fields(n *yaml.Node, allowed ...string) (map[string]*yaml.Node, error) {
+	keys, values, err := entries(n)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*yaml.Node, len(keys))
+	for i, k := range keys {
+		if !slices.Contains(allowed, k.Value) {
+			return nil, at(k, "unknown key %q; allowed: %s", k.Value, strings.Join(allowed, ", "))
+		}
+		out[k.Value] = values[i]
+	}
+	return out, nil
+}
+
+// text đọc một chữ không rỗng.
+func text(n *yaml.Node) (string, error) {
+	if n.Kind != yaml.ScalarNode || n.Value == "" {
+		return "", at(n, "want a non-empty value")
+	}
+	return n.Value, nil
+}
+
+// required đọc khoá bắt buộc của mapping parent.
+func required(parent *yaml.Node, m map[string]*yaml.Node, key string) (string, error) {
+	n, ok := m[key]
+	if !ok {
+		return "", at(parent, "missing key %q", key)
+	}
+	return text(n)
+}
+
+// integer đọc một số nguyên không âm vừa 32 bit.
+func integer(n *yaml.Node) (uint32, error) {
+	v, err := strconv.ParseUint(n.Value, 10, 32)
+	if n.Kind != yaml.ScalarNode || err != nil {
+		return 0, at(n, "want a number between 0 and 4294967295")
+	}
+	return uint32(v), nil
+}
+
+// checkReaders kiểm chuỗi bộ đọc. Hôm nay chỉ có syslog; các bộ còn lại đến ở ticket 39.
+func checkReaders(root, n *yaml.Node) error {
+	if n == nil {
+		return at(root, "missing key %q", "read")
+	}
+	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 {
+		return at(n, "read must be a list of readers")
+	}
+	if len(n.Content) > maxReaders {
+		return at(n, "at most %d readers", maxReaders)
+	}
+	if len(n.Content) != 1 || n.Content[0].Value != "syslog" {
+		return at(n, "only [syslog] is supported")
+	}
+	return nil
+}
+
+// compiler giữ bảng ô chung của cả tệp: mỗi tên trường đọc được hay nhóm regex một chỉ số.
+type compiler struct {
+	slots map[string]int
+}
+
+// slot trả chỉ số của tên, cấp mới ở lần đầu.
+func (c *compiler) slot(name string) int {
+	i, ok := c.slots[name]
+	if !ok {
+		i = len(c.slots)
+		c.slots[name] = i
+	}
+	return i
+}
+
+// cases biên dịch danh sách ca theo đúng thứ tự trong tệp; thứ tự đó là thứ tự thử.
+func (c *compiler) cases(root, n *yaml.Node) ([]caseProgram, error) {
+	if n == nil {
+		return nil, at(root, "missing key %q", "cases")
+	}
+	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 {
+		return nil, at(n, "cases must be a non-empty list")
+	}
+	if len(n.Content) > maxCases {
+		return nil, at(n, "at most %d cases", maxCases)
+	}
+	out := make([]caseProgram, 0, len(n.Content))
+	for _, item := range n.Content {
+		cp, err := c.oneCase(item)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(out, func(o caseProgram) bool { return o.name == cp.name }) {
+			return nil, at(item, "case name %q appears twice", cp.name)
+		}
+		out = append(out, cp)
+	}
+	return out, nil
+}
+
+// oneCase biên dịch một ca. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca
+// khác không bao giờ có giá trị lúc chạy.
+func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
+	var cp caseProgram
+	m, err := fields(n, "name", "when", "class", "activity", "set")
+	if err != nil {
+		return cp, err
+	}
+	if cp.name, err = required(n, m, "name"); err != nil {
+		return cp, err
+	}
+	for _, key := range []string{"when", "class", "activity", "set"} {
+		if m[key] == nil {
+			return cp, at(n, "case %q: missing key %q", cp.name, key)
+		}
+	}
+	if cp.class, err = integer(m["class"]); err != nil {
+		return cp, err
+	}
+	if !slices.Contains(classes, cp.class) {
+		return cp, at(m["class"], "class %d is not one a parser may produce", cp.class)
+	}
+	if cp.activity, err = integer(m["activity"]); err != nil {
+		return cp, err
+	}
+	if cp.activity > ocsf.ActivityOther {
+		return cp, at(m["activity"], "activity must be at most %d", ocsf.ActivityOther)
+	}
+	readable := []string{"host", "app", "msg"}
+	groups, err := c.condition(m["when"], &cp)
+	if err != nil {
+		return cp, err
+	}
+	readable = append(readable, groups...)
+
+	names, specs, err := entries(m["set"])
+	if err != nil {
+		return cp, err
+	}
+	for i, name := range names {
+		s, err := c.step(name, specs[i], readable)
+		if err != nil {
+			return cp, err
+		}
+		cp.steps = append(cp.steps, s)
+	}
+	return cp, nil
+}
+
+// condition biên dịch when vào cp và trả tên các nhóm mà regex của nó đặt.
+func (c *compiler) condition(n *yaml.Node, cp *caseProgram) ([]string, error) {
+	m, err := fields(n, "field", "regex", "eq", "in", "prefix", "exists")
+	if err != nil {
+		return nil, err
+	}
+	name, err := required(n, m, "field")
+	if err != nil {
+		return nil, err
+	}
+	if name != "host" && name != "app" && name != "msg" {
+		return nil, at(m["field"], "unknown field %q; a condition reads host, app or msg", name)
+	}
+	cp.field = c.slots[name]
+	if len(m) != 2 {
+		return nil, at(n, "want exactly one of regex, eq, in, prefix, exists")
+	}
+	switch {
+	case m["regex"] != nil:
+		return c.regex(m["regex"], cp)
+	case m["eq"] != nil:
+		want, err := text(m["eq"])
+		if err != nil {
+			return nil, err
+		}
+		cp.match = func(s string) bool { return s == want }
+	case m["prefix"] != nil:
+		want, err := text(m["prefix"])
+		if err != nil {
+			return nil, err
+		}
+		cp.match = func(s string) bool { return strings.HasPrefix(s, want) }
+	case m["in"] != nil:
+		list := m["in"]
+		if list.Kind != yaml.SequenceNode || len(list.Content) == 0 {
+			return nil, at(list, "in must be a non-empty list")
+		}
+		set := make(map[string]bool, len(list.Content))
+		for _, item := range list.Content {
+			want, err := text(item)
+			if err != nil {
+				return nil, err
+			}
+			set[want] = true
+		}
+		cp.match = func(s string) bool { return set[s] }
+	default:
+		want, err := strconv.ParseBool(m["exists"].Value)
+		if err != nil {
+			return nil, at(m["exists"], "exists must be true or false")
+		}
+		cp.match = func(s string) bool { return (s != "") == want }
+	}
+	return nil, nil
+}
+
+// regex biên dịch biểu thức bằng RE2, nên thời gian khớp tuyến tính theo độ dài dòng dù dòng do kẻ tấn công viết
+// (T-09). Mỗi nhóm có tên thành một trường đọc được.
+func (c *compiler) regex(n *yaml.Node, cp *caseProgram) ([]string, error) {
+	expr, err := text(n)
+	if err != nil {
+		return nil, err
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, at(n, "bad regular expression: %v", err)
+	}
+	cp.re = re
+	var names []string
+	for i, name := range re.SubexpNames() {
+		if name == "" {
+			continue
+		}
+		if name == "host" || name == "app" || name == "msg" || slices.Contains(names, name) {
+			return nil, at(n, "group name %q is already taken", name)
+		}
+		names = append(names, name)
+		cp.captures = append(cp.captures, capture{group: i, slot: c.slot(name)})
+	}
+	return names, nil
+}
+
+// step biên dịch một dòng của set thành closure ghi đúng một trường. key là nút tên trường, n là nút cách lấy giá trị.
+func (c *compiler) step(key, n *yaml.Node, readable []string) (step, error) {
+	name := key.Value
+	t, ok := targetFor(name)
+	if !ok {
+		return nil, at(key, "unknown field %q", name)
+	}
+	m, err := fields(n, "from", "const", "map", "as", "split", "keep_empty")
+	if err != nil {
+		return nil, err
+	}
+	if (m["from"] == nil) == (m["const"] == nil) {
+		return nil, at(n, "field %q wants exactly one of from, const", name)
+	}
+	if m["const"] != nil {
+		if len(m) != 1 {
+			return nil, at(n, "field %q: const takes no other key", name)
+		}
+		v, err := constant(t.kind, m["const"])
+		if err != nil {
+			return nil, err
+		}
+		return func(_ *frame, ev *ocsf.Event) error { t.set(ev, v); return nil }, nil
+	}
+	from, err := required(n, m, "from")
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(readable, from) {
+		return nil, at(m["from"], "nothing provides %q in this case", from)
+	}
+	idx := c.slots[from]
+	if m["map"] != nil {
+		if m["as"] != nil || m["split"] != nil || m["keep_empty"] != nil {
+			return nil, at(n, "field %q: map takes only from", name)
+		}
+		table, err := lookupTable(t.kind, m["map"])
+		if err != nil {
+			return nil, err
+		}
+		// Giá trị không có trong bảng thì bỏ trường: sáu cổng là nơi bắt bảng thiếu.
+		return func(f *frame, ev *ocsf.Event) error {
+			if v, ok := table[f.slots[idx]]; ok {
+				t.set(ev, v)
+			}
+			return nil
+		}, nil
+	}
+	convert, err := converter(t.kind, name, n, m["as"])
+	if err != nil {
+		return nil, err
+	}
+	cut, err := splitter(m["split"])
+	if err != nil {
+		return nil, err
+	}
+	keepEmpty := false
+	if k := m["keep_empty"]; k != nil {
+		if keepEmpty, err = strconv.ParseBool(k.Value); err != nil || t.kind != kindText {
+			return nil, at(k, "keep_empty must be true or false, on a text field")
+		}
+	}
+	return func(f *frame, ev *ocsf.Event) error {
+		s := f.slots[idx]
+		if cut != nil {
+			s = cut(s)
+		}
+		if s == "" && !keepEmpty {
+			return nil
+		}
+		v, err := convert(s)
+		if err != nil {
+			return err
+		}
+		t.set(ev, v)
+		return nil
+	}, nil
+}
+
+// constant đổi một hằng trong tệp sang đúng kiểu của trường đích.
+func constant(k kind, n *yaml.Node) (value, error) {
+	switch k {
+	case kindUint, kindPort:
+		v, err := integer(n)
+		if err == nil && k == kindPort && v > math.MaxUint16 {
+			return value{}, at(n, "a port is at most %d", math.MaxUint16)
+		}
+		return value{num: uint64(v)}, err
+	case kindIP:
+		addr, err := netip.ParseAddr(n.Value)
+		if err != nil {
+			return value{}, at(n, "want an IP address")
+		}
+		return value{text: addr.Unmap().String()}, nil
+	case kindTime:
+		return value{}, at(n, "time cannot be a constant")
+	case kindText:
+	}
+	s, err := text(n)
+	return value{text: s}, err
+}
+
+// lookupTable đọc bảng đổi của map; giá trị đổi ra phải đúng kiểu của trường.
+func lookupTable(k kind, n *yaml.Node) (map[string]value, error) {
+	keys, values, err := entries(n)
+	if err != nil {
+		return nil, err
+	}
+	table := make(map[string]value, len(keys))
+	for i, key := range keys {
+		if table[key.Value], err = constant(k, values[i]); err != nil {
+			return nil, err
+		}
+	}
+	return table, nil
+}
+
+// converter chọn hàm đổi chữ sang kiểu của trường theo as. Kiểu số, IP và giờ bắt buộc khai as tương ứng, để tệp nói rõ
+// nó chờ gì. Lỗi đổi bọc parsers.ErrSyntax và không chép giá trị vào thông điệp (T-17).
+func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, error), error) {
+	name := ""
+	if as != nil {
+		var err error
+		if name, err = text(as); err != nil {
+			return nil, err
+		}
+	}
+	fail := func() error { return fmt.Errorf("%w: %s is not a valid %s", parsers.ErrSyntax, field, name) }
+	number := func(bits int) func(string) (value, error) {
+		return func(s string) (value, error) {
+			v, err := strconv.ParseUint(s, 10, bits)
+			if err != nil {
+				return value{}, fail()
+			}
+			return value{num: v}, nil
+		}
+	}
+	change := func(f func(string) string) func(string) (value, error) {
+		return func(s string) (value, error) { return value{text: f(s)}, nil }
+	}
+	switch {
+	case k == kindIP && name == "ip":
+		return func(s string) (value, error) {
+			addr, err := netip.ParseAddr(s)
+			if err != nil {
+				return value{}, fail()
+			}
+			return value{text: addr.Unmap().String()}, nil
+		}, nil
+	case k == kindPort && name == "port":
+		return number(16), nil
+	case k == kindUint && name == "int":
+		return number(32), nil
+	case k == kindTime && name == "time":
+		return func(s string) (value, error) {
+			at, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil || at.UnixMilli() <= 0 {
+				return value{}, fail()
+			}
+			return value{num: uint64(at.UnixMilli())}, nil //nolint:gosec // G115: vừa kiểm là dương
+		}, nil
+	case k == kindText && name == "":
+		return change(func(s string) string { return s }), nil
+	case k == kindText && name == "lower":
+		return change(strings.ToLower), nil
+	case k == kindText && name == "basename":
+		return change(func(s string) string { return s[strings.LastIndexAny(s, `/\`)+1:] }), nil
+	case k == kindText && name == "url_decode":
+		// Chuỗi mã hoá hỏng thì giữ nguyên: đổi cả dòng thành Base Event là cho kẻ tấn công cách né luật bằng một "%zz".
+		return change(func(s string) string {
+			if out, err := url.PathUnescape(s); err == nil {
+				return out
+			}
+			return s
+		}), nil
+	}
+	where := n
+	if as != nil {
+		where = as
+	}
+	want := map[kind]string{
+		kindText: "lower, basename, url_decode or nothing", kindUint: "int", kindPort: "port", kindIP: "ip", kindTime: "time",
+	}
+	return nil, at(where, "field %q wants as: %s", field, want[k])
+}
+
+// splitter biên dịch split: {by, take}, lấy phần thứ take (từ 0) sau khi cắt theo by; nil khi không khai.
+func splitter(n *yaml.Node) (func(string) string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	m, err := fields(n, "by", "take")
+	if err != nil {
+		return nil, err
+	}
+	by, err := required(n, m, "by")
+	if err != nil {
+		return nil, err
+	}
+	if m["take"] == nil {
+		return nil, at(n, "split: missing key %q", "take")
+	}
+	take, err := integer(m["take"])
+	if err != nil {
+		return nil, err
+	}
+	return func(s string) string {
+		for range take {
+			var found bool
+			if _, s, found = strings.Cut(s, by); !found {
+				return ""
+			}
+		}
+		part, _, _ := strings.Cut(s, by)
+		return part
+	}, nil
+}
+
+// core đọc danh sách trường cốt lõi; mỗi tên phải là trường mà parser ghi được.
+func core(n *yaml.Node) ([]string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	if n.Kind != yaml.SequenceNode {
+		return nil, at(n, "core must be a list of fields")
+	}
+	var out []string
+	for _, item := range n.Content {
+		if _, ok := targetFor(item.Value); !ok {
+			return nil, at(item, "unknown field %q", item.Value)
+		}
+		out = append(out, item.Value)
+	}
+	return out, nil
+}
