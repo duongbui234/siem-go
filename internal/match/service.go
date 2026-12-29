@@ -40,6 +40,9 @@ const (
 	drainTimeout = 10 * time.Second
 	// produceTimeout giới hạn một lần ghi, để Kafka treo thì lô được thử lại có backoff.
 	produceTimeout = 30 * time.Second
+	// pollWait là thời gian chờ nhiều nhất của một lần đọc, để nhịp báo và việc bật lại luật vẫn chạy khi không có sự
+	// kiện nào.
+	pollWait = time.Second
 	// stallAfter là lúc một lần ghi chưa trả lời bị coi là Kafka chết trong /readyz: bản ghi đã gửi không huỷ được
 	// (TD-27), nên lời gọi có thể treo quá produceTimeout.
 	stallAfter = 30 * time.Second
@@ -87,8 +90,10 @@ type Option func(*options)
 
 // options gom phần mà Option đổi được.
 type options struct {
-	wrapProduce func(ProduceFunc) ProduceFunc
-	wrapCommit  func(CommitFunc) CommitFunc
+	wrapProduce  func(ProduceFunc) ProduceFunc
+	wrapCommit   func(CommitFunc) CommitFunc
+	wrapEvaluate func(EvaluateFunc) EvaluateFunc
+	now          func() time.Time
 }
 
 // WithProduce bọc lệnh ghi alert thật, để test làm một lần ghi hỏng.
@@ -99,6 +104,16 @@ func WithProduce(wrap func(ProduceFunc) ProduceFunc) Option {
 // WithCommit bọc lệnh commit thật, để test dựng cảnh tiến trình chết đúng trước lúc commit.
 func WithCommit(wrap func(CommitFunc) CommitFunc) Option {
 	return func(o *options) { o.wrapCommit = wrap }
+}
+
+// WithEvaluate bọc phép khớp thật, để test dựng một luật panic hay chậm.
+func WithEvaluate(wrap func(EvaluateFunc) EvaluateFunc) Option {
+	return func(o *options) { o.wrapEvaluate = wrap }
+}
+
+// WithClock thay đồng hồ của phần ngắt luật (đo CPU, nhịp báo, lùi dần), để test đi 5 phút trong một lệnh.
+func WithClock(now func() time.Time) Option {
+	return func(o *options) { o.now = now }
 }
 
 // Service là target matcher đang chạy. Run chạy đúng một goroutine khớp; Close gọi sau khi Run đã trả về.
@@ -115,6 +130,9 @@ type Service struct {
 	decode  func(*kafkax.Record) (*eventv1.NormalizedEvent, error)
 	install uuid.UUID
 	alert   string
+	// guard ngắt riêng luật hỏng; eval là guard.match, gán một lần để vòng nóng không tạo closure mỗi sự kiện.
+	guard *breaker
+	eval  EvaluateFunc
 }
 
 // New kiểm cấu hình, đăng ký số đo và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run. Lỗi trả về thì mọi thứ
@@ -134,8 +152,10 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		cfg.Kafka.ClientID = "matcher"
 	}
 	o := options{
-		wrapProduce: func(p ProduceFunc) ProduceFunc { return p },
-		wrapCommit:  func(c CommitFunc) CommitFunc { return c },
+		wrapProduce:  func(p ProduceFunc) ProduceFunc { return p },
+		wrapCommit:   func(c CommitFunc) CommitFunc { return c },
+		wrapEvaluate: func(e EvaluateFunc) EvaluateFunc { return e },
+		now:          time.Now,
 	}
 	for _, opt := range opts {
 		opt(&o)
@@ -167,6 +187,8 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	}
 	s.produce = o.wrapProduce(s.prod.ProduceEach)
 	s.commit = o.wrapCommit(s.cons.CommitPositions)
+	s.guard = newBreaker(cfg.Install, o.now, o.wrapEvaluate(matchPlan), log, m)
+	s.eval = s.guard.match
 	return s, nil
 }
 
@@ -191,9 +213,14 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		}
 	}
 	for {
-		recs, err := s.cons.PollMax(ctx, batchRecords)
+		pctx, cancel := context.WithTimeout(ctx, pollWait)
+		recs, err := s.cons.PollMax(pctx, batchRecords)
+		cancel()
 		if ctx.Err() != nil {
 			return nil
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = nil // không có bản ghi mới: vẫn còn nhịp báo phải làm
 		}
 		if kafkax.Unusable(err) {
 			return fmt.Errorf("poll events.norm: %w", err)
@@ -204,28 +231,67 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		}
 		if len(recs) == 0 {
 			s.cons.AllowRebalance()
+			if err := s.beat(ctx, p); err != nil {
+				return err
+			}
 			continue
 		}
-		if err := s.handle(ctx, p, recs); err != nil {
+		if err := s.handle(ctx, p, recs, s.cons.TakeLost()); err != nil {
 			return err
 		}
 	}
 }
 
-// outbox gom các tín hiệu đang chờ ghi. rules giữ mã luật của từng bản ghi, để đếm sau khi bền và nêu đúng luật
-// khi một bản bị từ chối.
+// beat ghi các bản tin theo nhịp của bộ ngắt khi không có lô nào: luật bị ngắt báo mỗi phút, tới hạn thì bật lại. Lỗi
+// chỉ khi Kafka hỏng theo cách thử lại không được.
+func (s *Service) beat(ctx context.Context, p *health.Probe) error {
+	s.guard.use(s.rules.Current())
+	var out outbox
+	if err := s.report(&out, s.guard.reports()); err != nil {
+		return err
+	}
+	_, err := s.flush(ctx, p, &out)
+	return err
+}
+
+// report thêm vào out các bản tin sức khoẻ, khoá là mã luật.
+func (s *Service) report(out *outbox, health []*alertv1.RuleHealth) error {
+	for _, h := range health {
+		value, err := proto.Marshal(h)
+		if err != nil {
+			return fmt.Errorf("encode health of rule %s: %w", h.GetRuleId(), err)
+		}
+		out.add(&kafkax.Record{
+			Topic: s.alert, Key: []byte(h.GetRuleId()), Value: value,
+			Headers: []kafkax.Header{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindRuleHealth)}},
+		}, h.GetRuleId(), false)
+	}
+	return nil
+}
+
+// outbox gom các bản ghi của alert đang chờ ghi. rules giữ mã luật của từng bản ghi, để nêu đúng luật khi một bản bị từ
+// chối; signal phân biệt tín hiệu (đếm sau khi bền) với bản tin sức khoẻ.
 type outbox struct {
 	records []*kafkax.Record
 	rules   []string
+	signal  []bool
 	bytes   int
+}
+
+// add thêm một bản ghi của luật rule.
+func (o *outbox) add(r *kafkax.Record, rule string, signal bool) {
+	o.records, o.rules, o.signal = append(o.records, r), append(o.rules, rule), append(o.signal, signal)
+	o.bytes += len(r.Value)
 }
 
 // full báo đã tới lúc ghi đi.
 func (o *outbox) full() bool { return len(o.records) >= flushRecords || o.bytes >= flushBytes }
 
-// handle khớp một lô rồi commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được đọc lại. Trả lỗi khi lô
-// có bản ghi của bản cài khác (chưa gì được ghi) hay Kafka hỏng theo cách thử lại không được.
-func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record) error {
+// handle khớp một lô rồi commit. lost là những đoạn Kafka đã xoá ngay trước lô này; chúng được báo cho mọi luật trong
+// cùng lần ghi với tín hiệu của lô, nên chết trước khi commit thì lần sau thấy lại. Trả nil kể cả khi bỏ lô lúc tắt:
+// lô chưa commit sẽ được đọc lại. Trả lỗi khi lô có bản ghi của bản cài khác (chưa gì được ghi) hay Kafka hỏng theo cách
+// thử lại không được.
+func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record, lost []kafkax.Lost) error {
 	start := time.Now()
 	// Giải cả lô trước khi ghi bản nào: gặp bản ghi của bản cài khác ở giữa lô thì dừng khi chưa có tín hiệu nào,
 	// nên khởi động lại bao nhiêu lần cũng không sinh thêm bản.
@@ -244,6 +310,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 	}
 
 	set := s.rules.Current() // một tập cho cả lô
+	s.guard.use(set)
 	s.m.rules.Set(float64(set.Len()))
 	var (
 		row     query.Row
@@ -257,8 +324,12 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 		}
 		offered++
 		EventRow(&row, ev)
-		hit = set.Match(ev.GetClassUid(), &row, hit[:0])
+		s.guard.received = ev.GetReceivedAt().AsTime()
+		hit = set.match(ev.GetClassUid(), &row, hit[:0], s.eval)
 		for _, rule := range hit {
+			if !s.guard.admit(rule, &row) {
+				continue
+			}
 			if err := s.signal(&out, rule, ev, recs[i].Value); err != nil {
 				return err
 			}
@@ -272,6 +343,15 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 				return nil
 			}
 		}
+	}
+	var reports []*alertv1.RuleHealth
+	for _, gap := range lost {
+		s.log.ErrorContext(ctx, "kafka deleted events before the realtime rules read them",
+			logging.KeyPartition, gap.Partition, logging.KeyCount, gap.Records)
+		reports = append(reports, s.guard.lost(gap.From, gap.To)...)
+	}
+	if err := s.report(&out, append(reports, s.guard.reports()...)); err != nil {
+		return err
 	}
 	durable, err := s.flush(ctx, p, &out)
 	if err != nil {
@@ -297,12 +377,10 @@ func (s *Service) signal(out *outbox, rule *Rule, ev *eventv1.NormalizedEvent, r
 		// Chỉ xảy ra khi mã luật không phải UTF-8: lỗi lập trình, không phải dữ liệu.
 		return fmt.Errorf("encode signal of rule %s: %w", rule.ID, err)
 	}
-	out.records = append(out.records, &kafkax.Record{
+	out.add(&kafkax.Record{
 		Topic: s.alert, Key: id[:], Value: value,
 		Headers: []kafkax.Header{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindSignal)}},
-	})
-	out.rules = append(out.rules, rule.ID)
-	out.bytes += len(value)
+	}, rule.ID, true)
 	return nil
 }
 
@@ -313,7 +391,7 @@ func (s *Service) signal(out *outbox, rule *Rule, ev *eventv1.NormalizedEvent, r
 // Bản quá to bị bỏ kèm log ERROR thay vì giữ cả lô mãi: normalizer chặn sự kiện ở 900 KB nên không xảy ra, mà nếu
 // xảy ra thì chờ không làm bản ghi nhỏ đi.
 func (s *Service) flush(ctx context.Context, p *health.Probe, out *outbox) (durable bool, err error) {
-	recs, rules := out.records, out.rules
+	recs, rules, signal := out.records, out.rules, out.signal
 	backoff := 100 * time.Millisecond
 	for len(recs) > 0 {
 		limit := produceTimeout
@@ -333,25 +411,28 @@ func (s *Service) flush(ctx context.Context, p *health.Probe, out *outbox) (dura
 		cancel()
 
 		var (
-			left      []*kafkax.Record
-			leftRules []string
-			failed    error
+			left       []*kafkax.Record
+			leftRules  []string
+			leftSignal []bool
+			failed     error
 		)
 		for i, err := range errs {
 			switch {
 			case err == nil:
-				s.m.signals.WithLabelValues(rules[i]).Inc()
+				if signal[i] {
+					s.m.signals.WithLabelValues(rules[i]).Inc()
+				}
 			case errors.Is(err, kafkax.ErrTopicRecreated):
 				return false, err
 			case errors.Is(err, kafkax.ErrTooLarge):
-				s.log.ErrorContext(ctx, "signal is larger than the kafka record limit, dropped",
+				s.log.ErrorContext(ctx, "alert record is larger than the kafka record limit, dropped",
 					logging.KeyRule, rules[i], logging.KeyError, err)
 			default:
 				failed = err
-				left, leftRules = append(left, recs[i]), append(leftRules, rules[i])
+				left, leftRules, leftSignal = append(left, recs[i]), append(leftRules, rules[i]), append(leftSignal, signal[i])
 			}
 		}
-		recs, rules = left, leftRules
+		recs, rules, signal = left, leftRules, leftSignal
 		if failed == nil {
 			break
 		}

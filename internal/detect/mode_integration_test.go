@@ -99,6 +99,36 @@ func TestRules_Create(t *testing.T) {
 	}
 }
 
+// TestRules_RealtimeLimit_INV10: đủ 2.000 luật tức thời đang bật thì bật thêm, tạo thẳng vào ghi nhận hay đổi một luật
+// theo lịch sang tức thời đang bật đều bị từ chối và không để lại gì; tạm dừng một luật rồi thì bật được. Luật nháp tức
+// thời vẫn tạo được.
+func TestRules_RealtimeLimit_INV10(t *testing.T) {
+	t.Parallel()
+	admin, api := catalog(t)
+	exec(t, admin, `INSERT INTO siem.rules (rule_id, version, mode, realtime) SELECT 'day-' || g, 1, 'record', true FROM generate_series(1, 2000) g`)
+	live := func(id, mode string) string {
+		return strings.Replace(liveYAML(id), "mode: alert", "mode: "+mode, 1)
+	}
+	if _, _, err := create(t, api, live("moi", "draft")); err != nil {
+		t.Fatalf("tạo luật nháp khi đã đủ luật đang bật: %v", err)
+	}
+	for what, err := range map[string]error{
+		"bật luật nháp":          func() error { _, err := setMode(t, api, "moi", detect.ModeRecord); return err }(),
+		"tạo thẳng vào ghi nhận": func() error { _, _, err := create(t, api, live("nua", "record")); return err }(),
+	} {
+		if !errors.Is(err, detect.ErrTooManyRules) || !strings.Contains(err.Error(), "enabled realtime rules") {
+			t.Errorf("%s = %v, muốn ErrTooManyRules của luật tức thời đang bật", what, err)
+		}
+	}
+	if got := ruleRow(t, api, "moi"); got.Mode != "draft" || got.Version != 1 {
+		t.Errorf("luật bị từ chối vẫn đổi: %s bản %d", got.Mode, got.Version)
+	}
+	exec(t, admin, "UPDATE siem.rules SET mode = 'paused' WHERE rule_id = 'day-1'")
+	if _, err := setMode(t, api, "moi", detect.ModeRecord); err != nil {
+		t.Errorf("bật sau khi tạm dừng một luật: %v", err)
+	}
+}
+
 // TestRules_SetMode_Stale: nút trên một trang cũ không đổi được chế độ của bản người bấm chưa thấy.
 func TestRules_SetMode_Stale(t *testing.T) {
 	t.Parallel()

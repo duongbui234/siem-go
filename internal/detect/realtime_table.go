@@ -18,7 +18,7 @@ const MaxRealtimeRules = 2000
 
 // MaxRuleRows là số dòng bảng luật nhiều nhất mà bản chụp chấp nhận: trần của luật theo lịch cộng trần luật tức thời kể
 // cả nháp và tạm dừng. Bản đọc được nhiều hơn thế là bảng đã phình ngoài mọi đường ghi.
-const MaxRuleRows = maxRules + 2*MaxRealtimeRules
+const MaxRuleRows = maxRules + maxRealtimeRows
 
 // RealtimeTable là bản chụp mà matcher giữ: luật tức thời đang bật (ghi nhận hay cảnh báo), mỗi luật ở phiên bản đang
 // chạy, và số dòng của cả bảng luật. Đi xuống đĩa dưới dạng JSON.

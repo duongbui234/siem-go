@@ -166,7 +166,8 @@ type Ratio struct {
 	Sample int64   `json:"sample"`
 }
 
-// GapInfo là một quãng luật đã không xét. From, To là giờ sự kiện, trừ khi lý do là catch_up_limit (giờ kho nhận).
+// GapInfo là một quãng luật đã không xét. From, To là giờ sự kiện, trừ khi lý do là catch_up_limit hay của luật tức thời
+// (matcher_panic, matcher_cpu, rate_limit, events_lost, alert_lost): khi đó là giờ kho nhận.
 type GapInfo struct {
 	Kind   string    `json:"kind"` // paused, broken, late hay cut
 	Reason string    `json:"reason,omitempty"`
@@ -493,8 +494,10 @@ func ruleProblem(err error) *apiError {
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The mode was not changed", detail: mode.Error()}
 	case errors.Is(err, detect.ErrManaged):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not changed", detail: err.Error()}
-	case errors.Is(err, detect.ErrRuleExists), errors.Is(err, detect.ErrRuleRemoved), errors.Is(err, detect.ErrTooManyRules):
+	case errors.Is(err, detect.ErrRuleExists), errors.Is(err, detect.ErrRuleRemoved):
 		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule was not created", detail: err.Error()}
+	case errors.Is(err, detect.ErrTooManyRules): // tạo, bật, hay đổi loại: câu nói trần nào
+		return &apiError{status: http.StatusConflict, kind: contract.ProblemConflict, title: "The rule limit is reached", detail: err.Error()}
 	case errors.Is(err, detect.ErrNoRule):
 		return noRule()
 	case errors.Is(err, pgdb.ErrCommitUnknown):

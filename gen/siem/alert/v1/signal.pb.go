@@ -1,6 +1,6 @@
 // Bản ghi của topic alert (LLD 12 mục 3.4, ADR-0022, ADR-0036 mục 5): matcher ghi, jobs đọc. Header "kind" của bản ghi
-// Kafka nói thân là message nào: "signal" là Signal. Khoá của Signal là signal_id (16 byte, ids.InstantSignalID), để
-// đọc lại một lô ra đúng những khoá cũ.
+// Kafka nói thân là message nào: "signal" là Signal, "rule_health" là RuleHealth. Khoá của Signal là signal_id (16
+// byte, ids.InstantSignalID), để đọc lại một lô ra đúng những khoá cũ; khoá của RuleHealth là mã luật.
 //
 // Bản N và N-1 chạy cùng lúc khi nâng cấp, nên chỉ được thêm trường với số mới (F-08, xem alert.proto).
 
@@ -15,6 +15,7 @@ package alertv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -26,6 +27,62 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// RuleState là chuyện mà RuleHealth báo.
+type RuleState int32
+
+const (
+	RuleState_RULE_STATE_UNSPECIFIED RuleState = 0
+	RuleState_RULE_STATE_DISABLED    RuleState = 1 // luật đang bị ngắt; gửi lại mỗi phút tới khi bật
+	RuleState_RULE_STATE_RESUMED     RuleState = 2 // luật được thử lại
+	RuleState_RULE_STATE_TRUNCATED   RuleState = 3 // luật chạm trần tín hiệu, một phần bị bỏ
+	RuleState_RULE_STATE_LOST        RuleState = 4 // Kafka đã xoá một đoạn events.norm trước khi matcher đọc
+)
+
+// Enum value maps for RuleState.
+var (
+	RuleState_name = map[int32]string{
+		0: "RULE_STATE_UNSPECIFIED",
+		1: "RULE_STATE_DISABLED",
+		2: "RULE_STATE_RESUMED",
+		3: "RULE_STATE_TRUNCATED",
+		4: "RULE_STATE_LOST",
+	}
+	RuleState_value = map[string]int32{
+		"RULE_STATE_UNSPECIFIED": 0,
+		"RULE_STATE_DISABLED":    1,
+		"RULE_STATE_RESUMED":     2,
+		"RULE_STATE_TRUNCATED":   3,
+		"RULE_STATE_LOST":        4,
+	}
+)
+
+func (x RuleState) Enum() *RuleState {
+	p := new(RuleState)
+	*p = x
+	return p
+}
+
+func (x RuleState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuleState) Descriptor() protoreflect.EnumDescriptor {
+	return file_siem_alert_v1_signal_proto_enumTypes[0].Descriptor()
+}
+
+func (RuleState) Type() protoreflect.EnumType {
+	return &file_siem_alert_v1_signal_proto_enumTypes[0]
+}
+
+func (x RuleState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuleState.Descriptor instead.
+func (RuleState) EnumDescriptor() ([]byte, []int) {
+	return file_siem_alert_v1_signal_proto_rawDescGZIP(), []int{0}
+}
 
 // Signal là một sự kiện khớp một luật tức thời.
 type Signal struct {
@@ -96,17 +153,146 @@ func (x *Signal) GetEvent() []byte {
 	return nil
 }
 
+// RuleHealth là một chuyện về sức khoẻ của một luật tức thời mà matcher báo cho jobs (LLD 12 mục 3.6 và 3.9). jobs đổi nó
+// thành khoảng hở và lỗi của luật; nhận lại cùng bản tin không đổi gì.
+type RuleHealth struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	InstallId   []byte                 `protobuf:"bytes,1,opt,name=install_id,json=installId,proto3" json:"install_id,omitempty"`
+	RuleId      string                 `protobuf:"bytes,2,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
+	RuleVersion uint32                 `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"`
+	State       RuleState              `protobuf:"varint,4,opt,name=state,proto3,enum=siem.alert.v1.RuleState" json:"state,omitempty"`
+	Reason      string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"` // một trong các hằng contract.Reason*
+	// [from, to] là quãng theo giờ NHẬN của sự kiện (received_at) mà luật không xét đủ.
+	From          *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
+	To            *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=to,proto3" json:"to,omitempty"`
+	Dropped       uint64                 `protobuf:"varint,8,opt,name=dropped,proto3" json:"dropped,omitempty"`               // TRUNCATED: số tín hiệu đã bỏ trong quãng này, cộng dồn
+	RetryAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"` // DISABLED: lúc thử lại
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuleHealth) Reset() {
+	*x = RuleHealth{}
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuleHealth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuleHealth) ProtoMessage() {}
+
+func (x *RuleHealth) ProtoReflect() protoreflect.Message {
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuleHealth.ProtoReflect.Descriptor instead.
+func (*RuleHealth) Descriptor() ([]byte, []int) {
+	return file_siem_alert_v1_signal_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RuleHealth) GetInstallId() []byte {
+	if x != nil {
+		return x.InstallId
+	}
+	return nil
+}
+
+func (x *RuleHealth) GetRuleId() string {
+	if x != nil {
+		return x.RuleId
+	}
+	return ""
+}
+
+func (x *RuleHealth) GetRuleVersion() uint32 {
+	if x != nil {
+		return x.RuleVersion
+	}
+	return 0
+}
+
+func (x *RuleHealth) GetState() RuleState {
+	if x != nil {
+		return x.State
+	}
+	return RuleState_RULE_STATE_UNSPECIFIED
+}
+
+func (x *RuleHealth) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *RuleHealth) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *RuleHealth) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *RuleHealth) GetDropped() uint64 {
+	if x != nil {
+		return x.Dropped
+	}
+	return 0
+}
+
+func (x *RuleHealth) GetRetryAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RetryAt
+	}
+	return nil
+}
+
 var File_siem_alert_v1_signal_proto protoreflect.FileDescriptor
 
 const file_siem_alert_v1_signal_proto_rawDesc = "" +
 	"\n" +
-	"\x1asiem/alert/v1/signal.proto\x12\rsiem.alert.v1\"y\n" +
+	"\x1asiem/alert/v1/signal.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"y\n" +
 	"\x06Signal\x12\x1d\n" +
 	"\n" +
 	"install_id\x18\x01 \x01(\fR\tinstallId\x12\x17\n" +
 	"\arule_id\x18\x02 \x01(\tR\x06ruleId\x12!\n" +
 	"\frule_version\x18\x03 \x01(\rR\vruleVersion\x12\x14\n" +
-	"\x05event\x18\x04 \x01(\fR\x05eventB:Z8github.com/duongbui234/siem-go/gen/siem/alert/v1;alertv1b\x06proto3"
+	"\x05event\x18\x04 \x01(\fR\x05event\"\xdc\x02\n" +
+	"\n" +
+	"RuleHealth\x12\x1d\n" +
+	"\n" +
+	"install_id\x18\x01 \x01(\fR\tinstallId\x12\x17\n" +
+	"\arule_id\x18\x02 \x01(\tR\x06ruleId\x12!\n" +
+	"\frule_version\x18\x03 \x01(\rR\vruleVersion\x12.\n" +
+	"\x05state\x18\x04 \x01(\x0e2\x18.siem.alert.v1.RuleStateR\x05state\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12.\n" +
+	"\x04from\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x18\n" +
+	"\adropped\x18\b \x01(\x04R\adropped\x125\n" +
+	"\bretry_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\aretryAt*\x87\x01\n" +
+	"\tRuleState\x12\x1a\n" +
+	"\x16RULE_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13RULE_STATE_DISABLED\x10\x01\x12\x16\n" +
+	"\x12RULE_STATE_RESUMED\x10\x02\x12\x18\n" +
+	"\x14RULE_STATE_TRUNCATED\x10\x03\x12\x13\n" +
+	"\x0fRULE_STATE_LOST\x10\x04B:Z8github.com/duongbui234/siem-go/gen/siem/alert/v1;alertv1b\x06proto3"
 
 var (
 	file_siem_alert_v1_signal_proto_rawDescOnce sync.Once
@@ -120,16 +306,24 @@ func file_siem_alert_v1_signal_proto_rawDescGZIP() []byte {
 	return file_siem_alert_v1_signal_proto_rawDescData
 }
 
-var file_siem_alert_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_siem_alert_v1_signal_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_siem_alert_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_siem_alert_v1_signal_proto_goTypes = []any{
-	(*Signal)(nil), // 0: siem.alert.v1.Signal
+	(RuleState)(0),                // 0: siem.alert.v1.RuleState
+	(*Signal)(nil),                // 1: siem.alert.v1.Signal
+	(*RuleHealth)(nil),            // 2: siem.alert.v1.RuleHealth
+	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
 }
 var file_siem_alert_v1_signal_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: siem.alert.v1.RuleHealth.state:type_name -> siem.alert.v1.RuleState
+	3, // 1: siem.alert.v1.RuleHealth.from:type_name -> google.protobuf.Timestamp
+	3, // 2: siem.alert.v1.RuleHealth.to:type_name -> google.protobuf.Timestamp
+	3, // 3: siem.alert.v1.RuleHealth.retry_at:type_name -> google.protobuf.Timestamp
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_siem_alert_v1_signal_proto_init() }
@@ -142,13 +336,14 @@ func file_siem_alert_v1_signal_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siem_alert_v1_signal_proto_rawDesc), len(file_siem_alert_v1_signal_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   1,
+			NumEnums:      1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_siem_alert_v1_signal_proto_goTypes,
 		DependencyIndexes: file_siem_alert_v1_signal_proto_depIdxs,
+		EnumInfos:         file_siem_alert_v1_signal_proto_enumTypes,
 		MessageInfos:      file_siem_alert_v1_signal_proto_msgTypes,
 	}.Build()
 	File_siem_alert_v1_signal_proto = out.File

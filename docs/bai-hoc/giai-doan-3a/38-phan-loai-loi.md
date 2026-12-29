@@ -133,7 +133,8 @@ Chiều đọc thì ngược lại, phải chịu được giá trị chưa bi�
 func gapCause(reason string) string {
 	switch reason {
 	case reasonPaused:              return causePaused
-	case reasonCatchUp, reasonTooOld: return causeLate
+	case reasonCatchUp, reasonTooOld, contract.ReasonEventsLost, contract.ReasonAlertLost: return causeLate // hai cái sau từ 3B
+	case contract.ReasonMatcherPanic, contract.ReasonMatcherCPU: return causeBroken                        // từ 3B (bài 3B/28)
 	}
 	return causeCut   // lý do mới ai đó thêm mà quên xếp: tính là "bị cắt", không biến mất
 }

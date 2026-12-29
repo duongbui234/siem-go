@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -319,6 +320,10 @@ type flakyApplier struct {
 	failures       int64
 	calls, matches atomic.Int64
 	during         func()
+
+	mu      sync.Mutex
+	reports []detect.Report
+	lost    int
 }
 
 // Apply cài matchApplier.
@@ -331,6 +336,96 @@ func (f *flakyApplier) Apply(_ context.Context, matches []detect.Match) (detect.
 	}
 	f.matches.Add(int64(len(matches)))
 	return detect.Applied{}, nil
+}
+
+// Report cài matchApplier: chỉ nhớ các bản tin.
+func (f *flakyApplier) Report(_ context.Context, reports []detect.Report) (detect.Applied, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, reports...)
+	return detect.Applied{}, nil
+}
+
+// Lost cài matchApplier: chỉ đếm số khoảng.
+func (f *flakyApplier) Lost(context.Context, time.Time, time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lost++
+	return nil
+}
+
+// TestAlerts_RuleHealth: bản tin sức khoẻ đúng dạng tới detect nguyên vẹn; cặp trạng thái và lý do lạ, thiếu giờ, thiếu
+// phiên bản hay thân hỏng thì đếm và bỏ qua.
+func TestAlerts_RuleHealth(t *testing.T) {
+	t.Parallel()
+	w := newAlertWorld(t)
+	at := time.Date(2026, 12, 30, 1, 2, 3, 0, time.UTC)
+	record := func(change func(*alertv1.RuleHealth)) *kgo.Record {
+		msg := &alertv1.RuleHealth{
+			InstallId: testkit.InstallID[:], RuleId: "hong", RuleVersion: 2, State: alertv1.RuleState_RULE_STATE_TRUNCATED,
+			Reason: contract.ReasonRateLimit, From: timestamppb.New(at), To: timestamppb.New(at.Add(time.Second)), Dropped: 7,
+		}
+		change(msg)
+		body, err := proto.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &kgo.Record{Topic: w.topic, Value: body, Headers: []kgo.RecordHeader{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindRuleHealth)}}}
+	}
+	w.send(
+		record(func(m *alertv1.RuleHealth) { m.Reason = "drop table" }),
+		record(func(m *alertv1.RuleHealth) { m.State = alertv1.RuleState_RULE_STATE_UNSPECIFIED }),
+		record(func(m *alertv1.RuleHealth) { m.State = alertv1.RuleState_RULE_STATE_LOST }), // lý do không đi với trạng thái
+		record(func(m *alertv1.RuleHealth) { m.From = nil }),
+		record(func(m *alertv1.RuleHealth) { m.To = &timestamppb.Timestamp{Seconds: 1 << 60} }),
+		record(func(m *alertv1.RuleHealth) { m.RuleVersion = 0 }),
+		&kgo.Record{Topic: w.topic, Value: []byte{0xff}, Headers: []kgo.RecordHeader{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindRuleHealth)}}},
+		record(func(*alertv1.RuleHealth) {}),
+	)
+	apply := &flakyApplier{}
+	run := w.start(apply, nil)
+	waitFor(t, "lô được commit", func() bool { return w.committed() == w.sent })
+	want := []detect.Report{{
+		RuleID: "hong", Version: 2, State: detect.RuleTruncated, Reason: contract.ReasonRateLimit, From: at, To: at.Add(time.Second), Dropped: 7,
+	}}
+	apply.mu.Lock()
+	defer apply.mu.Unlock()
+	if diff := cmp.Diff(want, apply.reports); diff != "" {
+		t.Errorf("bản tin đưa cho detect (-muốn +nhận):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]float64{"rule_health/invalid": 7, "rule_health/ok": 1}, records(t, run.reg)); diff != "" {
+		t.Errorf("siem_alert_records_total (-muốn +nhận):\n%s", diff)
+	}
+}
+
+// TestAlerts_Lost_INV06: Kafka xoá một đoạn của alert lúc jobs nghỉ: bộ đọc báo mất đúng một lần trước khi đi tiếp.
+func TestAlerts_Lost_INV06(t *testing.T) {
+	t.Parallel()
+	w := newAlertWorld(t)
+	w.send(w.signalRecord(testkit.InstallID, "hong", 1, "an"))
+	first := w.start(&flakyApplier{}, nil)
+	waitFor(t, "bản đầu được commit", func() bool { return w.committed() == 1 })
+	if err := first.stop(); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	w.send(w.signalRecord(testkit.InstallID, "hong", 2, "an"), w.signalRecord(testkit.InstallID, "hong", 3, "an"))
+	offsets := kadm.Offsets{}
+	offsets.Add(kadm.Offset{Topic: w.topic, Partition: 0, At: 2})
+	deleted, err := testkit.Admin(t).DeleteRecords(t.Context(), offsets)
+	if err == nil {
+		err = deleted.Error()
+	}
+	if err != nil {
+		t.Fatalf("DeleteRecords: %v", err)
+	}
+	apply := &flakyApplier{}
+	w.start(apply, nil)
+	waitFor(t, "phần còn lại được commit", func() bool { return w.committed() == w.sent })
+	apply.mu.Lock()
+	defer apply.mu.Unlock()
+	if apply.lost != 1 || apply.matches.Load() != 1 {
+		t.Errorf("khoảng mất = %d, lần khớp = %d; muốn 1 và 1", apply.lost, apply.matches.Load())
+	}
 }
 
 // sinkOf là SignalSink chỉ đếm những gì được ghi.

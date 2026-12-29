@@ -119,7 +119,7 @@ Luật theo lịch không đổi gì. Bộ chạy theo lịch bỏ qua luật `r
 ### 3.3 Bảng luật, trần và bản chụp
 
 - `siem.rules` thêm cột `realtime boolean NOT NULL DEFAULT false`, đặt ở mọi đường ghi. Luật cũ đều là theo lịch nên mặc định đúng.
-- Trần: luật theo lịch 200 (như cũ); luật tức thời **đang bật** (`record`, `alert`) 2.000; tổng luật tức thời kể cả nháp và tạm dừng 4.000. Bật, tạo, sửa hay `rule sync` vượt trần thì bị từ chối.
+- Trần: luật theo lịch 200 (như cũ); luật tức thời **đang bật** (`record`, `alert`) 2.000; tổng luật tức thời kể cả nháp và tạm dừng 4.000. Bật, tạo, sửa, gieo hay `rule sync` vượt trần thì bị từ chối, và thư mục luật vượt trần không qua `rule validate`. Một lần ghi chỉ bị từ chối khi làm **tăng** một số đang vượt: bảng lỡ lố (hai người ghi cùng lúc) thì vẫn sửa và tạm dừng bớt được.
 - `siem.config_versions` thêm loại `rules`, tăng bằng trigger trên `siem.rules` (hoãn tới lúc commit, để hai giao dịch ghi không khoá chéo nhau). Trigger thay vì sửa từng đường ghi: đường ghi mới không quên được.
 - `matcher` giữ bản chụp (ADR-0023) gồm luật tức thời đang bật, lưu xuống `state_dir`, nên khởi động được khi PostgreSQL chết. Cỡ để kiểm "bảng teo" là **tổng số dòng của bảng luật** (không bao giờ giảm), không phải số luật tức thời: tắt nửa số luật là việc bình thường. Kết nối của `matcher` chỉ chạy giao dịch `READ ONLY` (ADR-0022).
 - Tập luật đổi **nguyên bản ở ranh giới lô**. Luật không biên dịch được thì bỏ qua riêng nó; bộ chạy theo lịch ghi lỗi của nó vào sức khoẻ.
@@ -146,13 +146,13 @@ Thân mang cả sự kiện thay vì chỉ thực thể để `jobs` xét ngoạ
 
 ### 3.6 Ngắt riêng một luật
 
-**Panic.** Mỗi lần khớp một luật nằm trong một hàm riêng có `recover` (chỗ `recover` thứ ba của dự án, quy-tac-code §3). Log ERROR gồm mã luật, phiên bản và stack, **không** giá trị panic (nó có thể mang nội dung log); đếm `siem_record_panics_total{stage="match"}`.
+**Panic.** Mỗi lần khớp một luật nằm trong một hàm riêng có `recover` (chỗ `recover` thứ ba của dự án, quy-tac-code §3). Log ERROR gồm mã luật, phiên bản, kiểu của giá trị panic và stack, **không** giá trị (nó có thể mang nội dung log); đếm `siem_record_panics_total{stage="match"}`. Đo trên 1.000 luật (`BenchmarkBreaker_Match`, i7-12700H): phần `recover`, đếm và lấy mẫu thêm 7 tới 9 µs mỗi sự kiện. Một `recover` cho cả vòng lặp rẻ hơn nhưng phải tự nối lại vòng sau luật panic; chưa đáng.
 
 **CPU.** Đo từng luật trên 1 trong 64 sự kiện. Lần đo quá 1 ms được đo lại ngay và lấy số nhỏ hơn: phép khớp không có tác dụng phụ, còn một lần GC hay mất CPU không rơi vào cả hai lần. Thời gian ước lượng (tổng đo × 64) cộng theo **phút của `received_at`**; quá 3 giây (5% một nhân) thì ngắt. Tính theo phút của log chứ không theo đồng hồ treo tường: khi đọc bù, một phút thật xử lý nhiều phút log, và đếm theo đồng hồ sẽ ngắt cả luật lành.
 
-**Thử lại** sau 5 phút, 30 phút, rồi 6 giờ một lần (như ADR-0034). Chạy yên một giờ thì đếm lại từ đầu; phiên bản mới của luật xoá bộ đếm. Trạng thái ngắt ở trong bộ nhớ của từng bản `matcher`: khởi động lại thì thử lại (và ngắt lại nếu vẫn hỏng).
+**Thử lại** sau 5 phút, 30 phút, rồi 6 giờ một lần (như ADR-0034). Chạy yên một giờ thì đếm lại từ đầu; phiên bản mới của luật xoá bộ đếm, và luật đang bị ngắt mà bị thay hay gỡ thì gửi `resumed` để quãng của nó đóng lại. Trạng thái ngắt ở trong bộ nhớ của từng bản `matcher`: khởi động lại thì thử lại (và ngắt lại nếu vẫn hỏng).
 
-**Trần tín hiệu.** Mỗi luật mỗi phút `received_at`: 1.000 tín hiệu đầu đi hết, sau đó chỉ nhận thực thể chưa thấy trong phút đó, tới 2.000. Phần bỏ được đếm và báo bằng `rule_health{truncated}` mang khoảng `[sự kiện bỏ đầu tiên, sự kiện bỏ cuối]` và số đã bỏ cộng dồn. Trần tính trên mỗi bản `matcher` (TD-87).
+**Trần tín hiệu.** Mỗi luật mỗi phút `received_at`: 1.000 tín hiệu đầu đi hết, sau đó chỉ nhận thực thể chưa thấy trong phút đó, tới 2.000. Thực thể nhận theo băm 64 bit có hạt giống ngẫu nhiên mỗi tiến trình; không có giá trị thực thể nào thì mỗi sự kiện là một thực thể. Phần bỏ được đếm và báo bằng `rule_health{truncated}` mang khoảng `[giờ nhận của sự kiện bỏ đầu tiên, của sự kiện bỏ cuối]` và số đã bỏ cộng dồn. Trần tính trên mỗi bản `matcher` (TD-87).
 
 **Nhịp báo.** Luật đang bị ngắt gửi `disabled` mỗi phút, `to` là giờ hiện tại; bật lại thì gửi `resumed`. `jobs` không cần biết bản nào còn sống để khoảng hở đúng.
 
@@ -172,25 +172,34 @@ Một lỗi lặp lại mãi của một luật (không phải hạ tầng) gi�
 
 `merged_windows` của luật tức thời chỉ đếm khoảng bắt đầu sau sự kiện cuối của cảnh báo; sự kiện tới muộn rơi vào khoảng cũ hơn không được đếm, tức đếm thiếu chứ không đếm thừa (TD-88).
 
-Bản tin `rule_health`: `disabled` ghi khoảng hở (`matcher_panic`, `matcher_cpu`) và đặt `last_error` của luật; `resumed` xoá `last_error` và đóng khoảng; `truncated` ghi khoảng hở `rate_limit` kèm cột `dropped`; `lost` ghi khoảng hở `events_lost`. Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`).
+Bản tin `rule_health` chỉ được nhận khi trạng thái đi đúng với lý do trong danh sách đóng và hai mốc giờ đọc được; ngoài ra là bản ghi hỏng. Mọi khoảng hở của nó là loại `ingest_range` (giờ kho nhận):
+
+| Trạng thái | Khoảng hở | `rule_state` |
+|---|---|---|
+| `disabled` | `matcher_panic` hay `matcher_cpu`, nới tới giờ của mỗi nhịp | `last_error`, `error_since`, `last_run_at` (là nhịp) |
+| `resumed` | nới tới giờ bật lại | xoá `last_error` nếu vẫn là lý do đó |
+| `truncated` | `rate_limit`, cột `dropped` giữ số lớn nhất | `partial_at` |
+| `lost` | `events_lost` | `partial_at` |
+
+Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`). Khoảng hở ghi bất kể phiên bản; `disabled` và `resumed` chỉ đổi `last_error` khi phiên bản trong bản tin là bản đang chạy, để bản tin cũ còn trong hàng không đánh dấu hỏng một luật đã sửa. Luật không có hay đã gỡ thì đếm và bỏ.
 
 ### 3.8 Canh luật tức thời
 
 Việc nền `rule-check` (mỗi phút, có lease):
 
-- tạo dòng `rule_state` cho luật tức thời đang bật, và đặt `covered_until = now()`;
-- luật vừa bật lại sau tạm dừng hay nháp thì ghi khoảng hở `paused` từ mốc cũ tới `resumed_at` (INV-06);
+- tạo dòng `rule_state` cho luật tức thời đang bật, và đặt `covered_until = now()`; với luật tức thời, mốc này nghĩa là "lần gần nhất thấy luật đang bật";
+- luật vừa bật lại sau tạm dừng hay nháp (`resumed_at` mới hơn mốc) thì ghi khoảng hở `paused` từ mốc cũ tới `resumed_at` (INV-06);
 - không xét "chạy trễ" (không có chu kỳ); thay vào đó luật đang có `last_error` (bị ngắt) là sự cố gấp `rule-matcher:<mã>`;
 - `last_error` của luật tức thời không còn nhịp 5 phút thì xoá: bản `matcher` giữ nó đã chết;
 - khoảng hở `rate_limit` tính vào sự cố "không phủ hết" như `too_many_entities`.
 
-Việc nền `matcher-check`: offset đã commit của group `matcher` không tiến trong 5 phút trong khi `events.norm` còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`; cùng phép kiểm cho group `alerts` trên topic `alert` mở `alerts-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy, và "`jobs` kẹt ở một lô". Chậm mà vẫn tiến thì chỉ thấy ở số đo lag.
+Việc nền `matcher-check` (mỗi phút, có lease): một partition mà offset đã commit của group `matcher` đứng 5 phút trong khi còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`; cùng phép kiểm cho group `alerts` trên topic `alert` mở `alerts-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy, và "`jobs` kẹt ở một lô". Chậm mà vẫn tiến thì chỉ thấy ở số đo lag. Partition nhóm chưa commit lần nào thì không canh. Trí nhớ ở trong tiến trình, và bỏ khi việc không chạy quá 2 phút: một nhóm rảnh cả quãng đó, vừa có việc, trông y như kẹt.
 
-Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào".
+Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào", không hiện lỗi hay lần ngắt của bộ lập lịch còn sót từ lúc nó chạy theo lịch, và không có khoảng "đang hỏng" tính từ mốc (khoảng đó đã nằm trong `rule_gaps`).
 
 ### 3.9 Phần chưa đọc bị xoá
 
-Cả hai consumer commit offset kèm metadata là giờ của bản ghi cuối đã xử lý. Bản ghi đầu của một lô có offset **lớn hơn** offset đã commit nghĩa là phần giữa đã bị Kafka xoá trước khi đọc. `matcher` gửi `rule_health{lost}` cho mọi luật tức thời đang bật; `jobs` tự ghi khoảng hở `alert_lost` cho chúng. Khoảng là từ giờ trong metadata tới giờ của bản ghi đầu còn lại.
+Cả hai consumer commit offset kèm metadata là giờ của bản ghi cuối đã xử lý. `kafkax.Consumer` nhớ offset kế tiếp nó chờ ở mỗi partition (từ offset đã commit lúc được giao, rồi theo những bản đã đưa ra); bản ghi đầu của một lần đọc có offset **lớn hơn** số đó nghĩa là phần giữa đã bị Kafka xoá trước khi đọc (`TakeLost`). `matcher` gửi `rule_health{lost}` cho mọi luật tức thời đang bật, trước khi commit; `jobs` tự ghi khoảng hở `alert_lost` cho chúng. Khoảng là từ giờ trong metadata (không có thì một mili giây trước đầu kia) tới giờ của bản ghi đầu còn lại.
 
 Không bắt được: nhóm nghỉ lâu tới mức Kafka xoá cả offset (mặc định 7 ngày) hoặc topic bị tạo lại (TD-85).
 
@@ -288,10 +297,10 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | INV-05 | `TestMatch_KillBeforeCommit_INV05`; `TestAlerts_KilledBeforeCommit_INV05` và `TestRealtime_DiesAfterSignals_INV05` (`jobs` chết giữa ghi tín hiệu và commit: một cảnh báo); `TestRealtime_ReplayCountsOnce_INV05`, `TestRealtime_TwoInstances_INV05` |
 | T-77 | `TestAlerts_BadRecords`: bản ghi lạ, hỏng, của bản cài khác |
 | INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow` |
-| INV-10 | `TestMatch_FlushLimit_INV10`; trần 2.000 luật |
-| T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả); luật khác vẫn khớp, `event-sink` không chậm |
+| INV-10 | `TestMatch_FlushLimit_INV10`, `TestBreaker_SignalCap_INV10`, `TestRealtime_Truncated_INV10`; trần số luật: `TestRules_RealtimeLimit_INV10`, `TestPlanSync_RealtimeLimit_INV10` |
+| T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả), `TestBreaker_*`, `TestRealtime_Report_T16`: luật khác vẫn khớp. Giá trị panic không vào log: `TestBreaker_PanicLogHasNoValue_T17`. "`event-sink` không chậm" **chưa đo**: nó là nhóm đọc và đường ghi riêng, nhưng vẫn chung CPU với `matcher` (và chung tiến trình ở `-target=all`) |
 | NFR-04 | `TestE2E_RealtimeAlert_NFR04`: 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây (đo 30/12/2026: 100/100, trung vị 0,5 giây, chậm nhất 2,6 giây, một máy, gần như không tải) |
-| 3.9 | Xoá phần đầu topic bằng `kafka-delete-records` rồi đọc: có khoảng hở |
+| INV-06, 3.8, 3.9 | `TestConsumer_TakeLost_DeletedBeforeRead_INV06`, `TestMatch_LostEvents_INV06`, `TestAlerts_Lost_INV06`, `TestRealtime_Lost_INV06` (xoá phần đầu topic rồi đọc: có khoảng hở); `TestMatcherCheck_INV06`, `TestRuleCheck_Realtime_INV06` |
 
 ## 11. Phương án đã loại
 
@@ -300,6 +309,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 - **Đếm lại trong kho cho cảnh báo gộp:** `jobs` đọc `alert` nhanh hơn `event-sink` ghi, nên đếm thiếu.
 - **Ngân sách CPU theo đồng hồ treo tường:** ngắt nhầm luật lành khi đọc bù.
 - **Ngắt theo một lần đo:** một lần GC 50 ms nhân 64 đã quá ngân sách.
+- **Một `recover` cho cả lô:** một luật panic làm mất kết quả của mọi luật trên sự kiện đó, và không biết luật nào để ngắt.
 - **Đọc trạng thái luật hỏng từ đĩa để giữ qua khởi động lại:** thêm trạng thái bền cho một tiến trình không cần nó; khởi động lại thử lại một lần là đủ.
 - **Bảng ở PostgreSQL ghi vị trí đã đọc** (để phát hiện mất): metadata của commit Kafka làm được mà không thêm bảng.
 - **Gửi bảng tra kèm trong từng câu SQL**, **lọc bằng Go sau:** như G3B-7.
@@ -312,4 +322,4 @@ Chờ ddevtk (chặn ticket 29 tới 31, **không** chặn 26 tới 28):
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 
-Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86).
+Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86); số tín hiệu đã bỏ (`rule_gaps.dropped`) chưa hiện ở API và trang web (thêm trường là đổi hợp đồng API, cần ADR); đổi một luật từ theo lịch sang tức thời không ghi khoảng hở cho quãng từ lần chạy cuối tới lúc `matcher` nạp bản mới (dưới một chu kỳ cộng vài giây).

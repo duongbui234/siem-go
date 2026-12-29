@@ -152,7 +152,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ                                         | có          |
-| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật; đường của luật tức thời từ lần khớp tới cảnh báo (ngoại lệ, tín hiệu, cộng dồn) | có          |
+| `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật; đường của luật tức thời từ lần khớp tới cảnh báo (ngoại lệ, tín hiệu, cộng dồn), bản tin sức khoẻ của `matcher` thành khoảng hở, và việc `matcher-check` canh hai nhóm đọc | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
 | `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật, ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source`; `HealthDesk` dựng trang sức khoẻ theo phạm vi người xem, khai `HealthStore` để không import `lease`, `monitor`, `reconcile` | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
@@ -161,7 +161,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói              | có          |
-| `match`     | Khớp luật tức thời trên từng sự kiện của `events.norm` bằng bộ tính của `query`, ghi tín hiệu vào topic `alert`, chờ Kafka xác nhận rồi mới commit. Chưa ngắt riêng luật hỏng (ticket 28 của giai đoạn 3B) | có          |
+| `match`     | Khớp luật tức thời trên từng sự kiện của `events.norm` bằng bộ tính của `query`, ghi tín hiệu vào topic `alert`, chờ Kafka xác nhận rồi mới commit; ngắt riêng luật panic hay quá CPU, chặn số tín hiệu mỗi phút, và báo cả hai cùng phần Kafka đã xoá trước khi đọc | có          |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
@@ -179,7 +179,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `mcp` | Công cụ cho agent AI bên ngoài; chỉ gọi REST của `api` | mới (06) |
 | `app`       | Ghép target, vòng đời tiến trình, cổng quản trị; cài `api.SourceStore` trên `source.Store`, `api.ParserStore` trên `content.ParserStore`, sáu cổng và đường chuẩn hoá, `web.Channels` trên `notify` và `api.HealthStore` trên các hàm đọc của `lease`, `monitor`, `reconcile`, `detect`, ghi số lô, địa chỉ lạ và số gói UDP của `ingest` và hạn chứng chỉ mà `ingest`, `api` đang dùng; bộ đọc topic `alert` của `jobs` (giải bản ghi, giao cho `detect`, commit) | có          |
 | `e2e`       | Bài thử đi hết đường, gồm bài cần nhiều tiến trình. Chỉ có tệp test                                                   | có          |
-| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka, PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
+| `platform`  | Cấu hình, log, sức khoẻ, phân loại lỗi, Kafka (gồm việc nhận ra phần bị xoá trước khi nhóm đọc), PostgreSQL, S3, phép tính trên dải offset, múi giờ của bản cài, TLS (đọc lại chứng chỉ khi đang chạy) và trần số kết nối của các cổng, trợ giúp test | có          |
 | `contract`  | Mã lỗi công khai của API, `Scope` và hằng của topic `alert`| có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |

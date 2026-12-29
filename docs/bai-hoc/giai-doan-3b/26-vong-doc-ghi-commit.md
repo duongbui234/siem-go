@@ -11,7 +11,7 @@ rtk proxy go test -race -count=1 -tags integration ./internal/match/ ./internal/
 
 Bài `TestMatcher_SignalsFromRuleTable` chạy đúng `-target=matcher`: tạo một luật trong bảng, ghi một sự kiện vào `events.norm`, và đọc được tín hiệu ở `alert`.
 
-Một điều chưa có ở ticket này: một luật panic làm **cả tiến trình** tắt, và một luật chậm làm mọi luật chậm theo. Ticket 28 cách ly từng luật.
+Một điều chưa có ở ticket này: một luật panic làm **cả tiến trình** tắt, và một luật chậm làm mọi luật chậm theo. Ticket 28 cách ly từng luật ([bài 28](28-recover-quanh-tung-luat.md)).
 
 ## Đi theo một đầu vào
 
@@ -27,7 +27,7 @@ luật:    xoa-nhat-ky  class_uid=1003 device.hostname=dc-01
 **Vòng đọc** (`Service.Run` và `Service.handle` trong `internal/match/service.go`):
 
 ```go
-recs, err := s.cons.PollMax(ctx, batchRecords) // tới 500 bản ghi; rebalance bị giữ từ đây
+recs, err := s.cons.PollMax(pctx, batchRecords) // tới 500 bản ghi, chờ tối đa pollWait; rebalance bị giữ từ đây
 // …
 for i, r := range recs {
 	ev, err := s.decode(r)        // đúng phép kiểm của event-sink; sự kiện này qua
@@ -37,6 +37,7 @@ for i, r := range recs {
 	events[i] = ev
 }
 set := s.rules.Current()          // một tập luật cho cả lô
+s.guard.use(set)                  // bộ ngắt chuyển theo tập (bài 28)
 ```
 
 **Sự kiện thành một dòng** (`EventRow` trong `row.go`), đúng dạng chữ mà kho sẽ trả khi tìm:
@@ -49,7 +50,7 @@ v[query.FieldSrcIP] = address(…)  // "10.0.0.7": IPv4 bọc trong IPv6 đượ
 v[query.FieldEventID] = …         // "6576742d303030302d3030302d303031"
 ```
 
-**Chọn luật rồi khớp** (`Set.Match` trong `match.go`):
+**Chọn luật rồi khớp** (`Set.match` trong `match.go`):
 
 ```go
 source := row.Values[query.FieldSourceID]     // "win-dc01"
@@ -57,12 +58,14 @@ if source == query.FindingsSource { … }       // không phải tín hiệu do 
 for _, rules := range [2][]*Rule{s.byClass[1003], s.anyClass} {
 	// byClass[1003] = [xoa-nhat-ky]; anyClass = [moi-lop]. Luật ssh nằm ở byClass[3002], không được thử.
 	for _, r := range rules {
-		if (!audit || r.Audit) && r.Plan.MatchRow(row) { // xoa-nhat-ky: đúng ("DC-01" = "dc-01", gập A–Z)
+		if (!audit || r.Audit) && eval(r, row) {         // eval gọi r.Plan.MatchRow; xoa-nhat-ky: đúng ("DC-01" = "dc-01", gập A–Z)
 			out = append(out, r)                          // moi-lop: sai, không có process.name
 		}
 	}
 }
 ```
+
+`eval` là tham số để `Service` chen bộ ngắt luật vào ([bài 28](28-recover-quanh-tung-luat.md)); `Set.Match` công khai truyền phép khớp trần.
 
 **Ghi rồi mới commit:**
 
@@ -85,12 +88,12 @@ return s.commitBatch(ctx, p, recs)    // giờ mới commit
 ```go
 var hit []*Rule
 for i, ev := range events {
-	hit = set.Match(ev.GetClassUid(), &row, hit[:0]) // dài về 0, mảng bên dưới giữ nguyên
+	hit = set.match(ev.GetClassUid(), &row, hit[:0], s.eval) // dài về 0, mảng bên dưới giữ nguyên
 ```
 
 `hit[:0]` là slice dài 0 nhưng cùng mảng, nên `append` ghi đè lên chỗ cũ thay vì xin mảng mới. 500 sự kiện dùng chung một mảng. Trong TypeScript gần giống `hit.length = 0`. Bẫy: nếu ai đó còn giữ `hit` của sự kiện trước, họ sẽ thấy nó bị ghi đè. Ở đây `hit` được dùng hết ngay trong vòng.
 
-`Match` nhận slice và trả slice, giống `strconv.AppendInt` của thư viện chuẩn: `append` có thể đổi mảng, nên người gọi phải giữ giá trị trả về.
+`match` nhận slice và trả slice, giống `strconv.AppendInt` của thư viện chuẩn: `append` có thể đổi mảng, nên người gọi phải giữ giá trị trả về.
 
 ### Gán cả struct để xoá trường riêng của gói khác
 
@@ -121,7 +124,7 @@ Test truyền `match.WithCommit(...)` trả về một hàm chỉ báo lỗi: đ
 
 1. Trong `Service.handle`, gọi `s.commitBatch` **trước** `s.flush` cuối. `TestMatch_NotDurable_INV02` đỏ: "đã commit tới 1 trong lúc alert chưa bền".
 2. Trong `address` của `row.go`, đổi `a.Unmap().String()` thành `a.String()`. `TestMatch_SameAsStore_INV08` đỏ ở ba câu (`src_endpoint.ip=45.9.1.2`, `src_endpoint.ip=::ffff:45.9.1.2`, `ioc=45.9.1.2`): kho tìm ra các sự kiện, matcher không khớp sự kiện nào, vì nó giữ địa chỉ ở dạng `::ffff:45.9.1.2`.
-3. Trong `Set.Match`, bỏ nhánh `FindingsSource`. `TestSet_Match` đỏ ở ca "nguồn findings". Trên bản cài thật đó là vòng lặp: tín hiệu quay lại `events.norm`, khớp luật, sinh tín hiệu mới.
+3. Trong `Set.match`, bỏ nhánh `FindingsSource`. `TestSet_Match` đỏ ở ca "nguồn findings". Trên bản cài thật đó là vòng lặp: tín hiệu quay lại `events.norm`, khớp luật, sinh tín hiệu mới.
 
 ## Tự kiểm
 

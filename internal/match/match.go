@@ -23,6 +23,11 @@ type Rule struct {
 	// Audit: câu gọi tên nguồn audit (source_id=audit). Chỉ luật như vậy mới được thấy bản sao nhật ký kiểm toán,
 	// cùng quy tắc với luật theo lịch.
 	Audit bool
+	// Entity là các trường thực thể của luật. Chỉ trần tín hiệu dùng, để nhận ra thực thể mới; thực thể của cảnh báo do
+	// jobs tính lại.
+	Entity []query.Field
+
+	index int // chỗ của luật trong Set, để bộ ngắt tra trạng thái không qua map
 }
 
 // Set là tập luật matcher khớp trong một lô, xếp sẵn theo lớp OCSF để một sự kiện không phải thử luật của lớp
@@ -30,15 +35,17 @@ type Rule struct {
 type Set struct {
 	byClass  map[uint32][]*Rule // luật có điều kiện class_uid ở tầng ngoài cùng
 	anyClass []*Rule            // luật không giới hạn lớp: thử trên mọi sự kiện
-	n        int
+	rules    []*Rule            // mọi luật, theo Rule.index
 }
 
 // NewSet xếp rules vào Set. Set giữ bản sao của từng Rule, nên người gọi sửa slice của mình sau đó không ảnh
 // hưởng. Luật mà hai điều kiện lớp trái nhau không nằm ở đâu cả: không sự kiện nào khớp được nó.
 func NewSet(rules []Rule) *Set {
-	s := &Set{byClass: map[uint32][]*Rule{}, n: len(rules)}
+	s := &Set{byClass: map[uint32][]*Rule{}, rules: make([]*Rule, 0, len(rules))}
 	for _, r := range rules {
 		rule := &r
+		rule.index = len(s.rules)
+		s.rules = append(s.rules, rule)
 		classes, limited := rule.Plan.Classes()
 		if !limited {
 			s.anyClass = append(s.anyClass, rule)
@@ -54,14 +61,20 @@ func NewSet(rules []Rule) *Set {
 }
 
 // Len trả số luật của tập.
-func (s *Set) Len() int { return s.n }
+func (s *Set) Len() int { return len(s.rules) }
 
 // Match thêm vào out các luật khớp sự kiện row thuộc lớp class rồi trả slice mới, để người gọi dùng lại bộ nhớ
 // giữa các sự kiện. row phải dựng bằng EventRow; Match chỉ ghi đè các cột động của nó.
 //
 // Nguồn findings không luật nào đọc: đó là tín hiệu mà jobs ghi ngược vào events.norm, khớp lại chúng là vòng lặp
-// không có đáy. Nguồn audit chỉ luật gọi tên nó mới đọc. Dùng được từ nhiều goroutine, mỗi goroutine một row.
+// không có đáy. Nguồn audit chỉ luật gọi tên nó mới đọc. Dùng được từ nhiều goroutine, mỗi goroutine một row. Không ngắt
+// luật hỏng: đó là việc của Service.
 func (s *Set) Match(class uint32, row *query.Row, out []*Rule) []*Rule {
+	return s.match(class, row, out, matchPlan)
+}
+
+// match là Match với phép thử eval cho từng luật, để Service chen bộ ngắt vào.
+func (s *Set) match(class uint32, row *query.Row, out []*Rule, eval EvaluateFunc) []*Rule {
 	source := row.Values[query.FieldSourceID]
 	if source == query.FindingsSource {
 		return out
@@ -69,7 +82,7 @@ func (s *Set) Match(class uint32, row *query.Row, out []*Rule) []*Rule {
 	audit := source == query.AuditSource
 	for _, rules := range [2][]*Rule{s.byClass[class], s.anyClass} {
 		for _, r := range rules {
-			if (!audit || r.Audit) && r.Plan.MatchRow(row) {
+			if (!audit || r.Audit) && eval(r, row) {
 				out = append(out, r)
 			}
 		}

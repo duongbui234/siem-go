@@ -45,7 +45,7 @@ func TestSplit_TopicID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c := &Consumer{topicIDs: map[string][16]byte{}}
+			c := &Consumer{topicIDs: map[string][16]byte{}, expect: map[topicPartition]Position{}}
 			var recs []*kgo.Record
 			var err error
 			for i, f := range tt.polls {

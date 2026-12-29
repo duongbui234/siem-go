@@ -22,7 +22,7 @@ hit("hong", 3, "binh", "web01", at.Add(2*time.Second)), // sự kiện 3
 hit("hong", 2, "an", "web02", at.Add(time.Second)),   // lại sự kiện 2
 ```
 
-**Phần Kafka** (`alertReader.handle` trong `internal/app/alertreader.go`): mỗi bản ghi qua `decode`, lô được đưa cho `Apply`, và chỉ commit khi `Apply` trả `nil`. Bản ghi hỏng thì đếm và bỏ qua; bản ghi của bản cài khác thì dừng tiến trình.
+**Phần Kafka** (`alertReader.handle` trong `internal/app/alertreader.go`): mỗi bản ghi qua `decode`, lô được đưa cho `deliver` (gọi `Apply`; từ ticket 28 gọi thêm `Lost` và `Report` cho bản tin sức khoẻ, ở đây không có), và chỉ commit khi `deliver` trả `nil`. Bản ghi hỏng thì đếm và bỏ qua; bản ghi của bản cài khác thì dừng tiến trình.
 
 **Chia theo luật** (`byRule` trong `internal/detect/realtime.go`): lần thứ tư trùng (luật, sự kiện) nên bị bỏ. Còn một nhóm `{hong, bản 1}` có ba lần khớp.
 

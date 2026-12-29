@@ -415,7 +415,7 @@ func TestLoad_Rejects(t *testing.T) {
 		{"rỗng", fstest.MapFS{}, []string{"no rule files"}},
 		{"chỉ có tệp khác", fstest.MapFS{"README.md": file("x")}, []string{"no rule files"}},
 		{"id trùng", fstest.MapFS{"a.yaml": file(validRule), "b.yaml": file(validRule)}, []string{`b.yaml: id: "do-mat-khau" is already used by a.yaml`}},
-		{"quá 200 tệp", many, []string{"more than 200 rule files"}},
+		{"quá 200 luật theo lịch", many, []string{"that would make 201 scheduled rules, the limit is 200"}},
 		{"tệp quá 64 KiB", fstest.MapFS{"a.yaml": file(validRule + "# " + strings.Repeat("x", 64<<10) + "\n")}, []string{"a.yaml: larger than 65536 bytes"}},
 		{"đuôi yml", fstest.MapFS{"a.yaml": file(validRule), "b.yml": file(validRule)}, []string{"b.yml:", "rename it to .yaml"}},
 		{"thư mục con", fstest.MapFS{"a.yaml": file(validRule), "linux/b.yaml": file(validRule)}, []string{"linux:", "subdirectories are not read"}},

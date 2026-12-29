@@ -382,6 +382,9 @@ type Consumer struct {
 	// giao partition, còn topicIDs được ghi trong Poll và có thể được đọc từ goroutine khác.
 	mu        sync.Mutex
 	committed map[topicPartition]Position
+	// expect là chỗ client chờ đọc tiếp của mỗi partition, để thấy đoạn Kafka đã xoá; lost gom các đoạn chờ TakeLost.
+	expect map[topicPartition]Position
+	lost   []Lost
 	// topicIDs là mã của từng topic, lấy từ chính câu trả lời fetch mang bản ghi của topic đó.
 	topicIDs map[string][16]byte
 }
@@ -427,7 +430,7 @@ func NewConsumer(cfg Config, group string, topics ...string) (*Consumer, error) 
 	}
 	c := &Consumer{
 		ready: cfg.Ready, group: group, instance: cfg.InstanceID,
-		committed: map[topicPartition]Position{}, topicIDs: map[string][16]byte{},
+		committed: map[topicPartition]Position{}, expect: map[topicPartition]Position{}, topicIDs: map[string][16]byte{},
 	}
 	opts := append(cfg.opts(),
 		kgo.ConsumerGroup(group),
@@ -462,6 +465,7 @@ func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg
 				tp := topicPartition{t.Topic, p.Partition}
 				if p.ErrorCode != 0 || p.Offset < 0 { // -1: nhóm chưa commit partition này
 					delete(c.committed, tp)
+					delete(c.expect, tp)
 					continue
 				}
 				pos := Position{Topic: t.Topic, Partition: p.Partition, Offset: p.Offset}
@@ -469,6 +473,7 @@ func (c *Consumer) onOffsetsFetched(_ context.Context, _ *kgo.Client, resp *kmsg
 					pos.Metadata = *p.Metadata
 				}
 				c.committed[tp] = pos
+				c.expect[tp] = pos
 			}
 		}
 	}
@@ -543,6 +548,7 @@ func (c *Consumer) split(fetches kgo.Fetches) ([]*Record, error) {
 	if err := errors.Join(errs...); Unusable(err) {
 		return nil, err
 	}
+	c.noteOffsets(fetches)
 	return fetches.Records(), errors.Join(errs...)
 }
 

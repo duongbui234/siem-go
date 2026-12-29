@@ -87,7 +87,7 @@ Mọi nơi quyết định thử lại, bỏ qua hay dừng đều hỏi cùng m
 **Panic:**
 
 - Chỉ panic khi chương trình sai (trạng thái không thể xảy ra), không bao giờ vì dữ liệu đầu vào.
-- Không `recover` để che lỗi. **Hai ngoại lệ của siem-go:** `normalize` chặn panic của **một** bản ghi và biến nó thành Base Event `panic`; bộ lập lịch chặn panic của **một** luật và giữ mốc của luật đó. Cả hai log ERROR kèm stack (không kèm giá trị panic) và tăng `siem_record_panics_total{stage}`. Lý do: một dòng log lạ hay một luật hỏng không được làm dừng phần còn lại (NFR-17). Mỗi lần metric này tăng là một lỗi phải sửa và một ca fuzz phải thêm.
+- Không `recover` để che lỗi. **Ba ngoại lệ của siem-go:** `normalize` chặn panic của **một** bản ghi và biến nó thành Base Event `panic`; bộ lập lịch chặn panic của **một** luật theo lịch và giữ mốc của luật đó; `matcher` chặn panic của **một** luật tức thời và ngắt riêng luật đó. Cả ba log ERROR kèm stack (không kèm giá trị panic). `normalize` và `matcher` tăng `siem_record_panics_total{stage}`, bộ lập lịch đếm vào `siem_detect_runs_total{result="panic"}`. Lý do: một dòng log lạ hay một luật hỏng không được làm dừng phần còn lại (NFR-17). Mỗi lần các số này tăng là một lỗi phải sửa và một ca fuzz phải thêm.
 - Panic không được lọt qua biên gói: hàm công khai trả lỗi.
 
 **Thoát chương trình:**

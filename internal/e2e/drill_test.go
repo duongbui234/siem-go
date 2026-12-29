@@ -33,13 +33,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/enrich/mmdb/mmdbtest"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
 	pinstall "github.com/duongbui234/siem-go/internal/platform/install"
@@ -91,6 +97,9 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"kiem-toan-gay":       (*drill).auditBroken,
 			"kiem-toan-viet-lai":  (*drill).auditRewritten,
 			"kiem-toan-tre":       (*drill).auditCopyLate,
+			"matcher-ngat-luat":   (*drill).ruleDisabledByMatcher,
+			"matcher-dung":        (*drill).matcherStuck,
+			"alerts-dung":         (*drill).alertsStuck,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -661,6 +670,95 @@ func (d *drill) ruleDisabledAndGap() {
 	d.exec("INSERT INTO siem.rule_gaps (rule_id, kind, from_time, to_time, reason) " +
 		"VALUES ('thu-duong-di', 'event_window', now() - interval '5 minutes', now(), 'too_many_entities')")
 	d.waitSent(20*time.Minute, "rule-disabled:", "rule-gap:", "rule-uncovered:")
+}
+
+// liveRuleID là luật tức thời mà các kịch bản của matcher thêm vào bảng.
+const liveRuleID = "dien-tap-tuc-thoi"
+
+// addLiveRule đưa một luật tức thời đang ghi nhận vào bảng bằng `siemctl rule sync`, như người vận hành giữ luật trong
+// Git (luật mới không vào thẳng cảnh báo). Mọi lần đăng nhập hỏng đều khớp; ghi nhận cũng đi hết đường của jobs.
+func (d *drill) addLiveRule() {
+	d.t.Helper()
+	dir := d.t.TempDir()
+	rule := "id: " + liveRuleID + "\nversion: 1\nname: Diễn tập luật tức thời\nseverity: low\nmode: record\nkind: realtime\n" +
+		"entity: [user.name]\nquery: \"class_uid=3002 status_id=2\"\ntests:\n" +
+		"  - match: {class_uid: 3002, status_id: 2, user.name: an}\n  - no_match: {class_uid: 3002, status_id: 1, user.name: an}\n"
+	if err := os.WriteFile(filepath.Join(dir, liveRuleID+".yaml"), []byte(rule), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	d.siemctl(d.t, "rule", "sync", dir)
+}
+
+// ruleDisabledByMatcher: matcher báo đã ngắt một luật. Bản tin được ghi thẳng vào topic alert như matcher ghi; việc ngắt
+// thật (panic, quá CPU) thử ở TestMatch_PanicRule_T16 và TestMatch_SlowRule_T16.
+func (d *drill) ruleDisabledByMatcher() {
+	d.t.Helper()
+	d.addLiveRule()
+	d.run("jobs", nil)
+	d.noneYet("rule-matcher:")
+	id := uuid.MustParse(installID)
+	now := time.Now()
+	body, err := proto.Marshal(&alertv1.RuleHealth{
+		InstallId: id[:], RuleId: liveRuleID, RuleVersion: 1, State: alertv1.RuleState_RULE_STATE_DISABLED,
+		Reason: contract.ReasonMatcherPanic, From: timestamppb.New(now.Add(-time.Minute)), To: timestamppb.New(now),
+	})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	record := &kgo.Record{
+		Topic: kafkax.NewNames(d.prefix).Alert, Key: []byte(liveRuleID), Value: body,
+		Headers: []kgo.RecordHeader{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindRuleHealth)}},
+	}
+	if err := testkit.Producer(d.t).ProduceSync(d.t.Context(), record).FirstErr(); err != nil {
+		d.t.Fatalf("ghi bản tin vào alert: %v", err)
+	}
+	d.waitSent(20*time.Minute, "rule-matcher:")
+}
+
+// matcherStuck: matcher chạy, chốt được một đoạn rồi chết, còn log vẫn vào. Không việc nào khác thấy chuyện đó.
+func (d *drill) matcherStuck() {
+	d.t.Helper()
+	addr := d.pipeline()
+	d.run("jobs", nil)
+	_, stop := d.run("matcher", nil)
+	d.send(addr, 100)
+	group, topic := kafkax.Group(d.prefix, match.Group), kafkax.NewNames(d.prefix).EventsNorm
+	d.waitFor(2*time.Minute, "thấy matcher chốt offset", func() bool {
+		return len(testkit.FetchOffsets(d.t, testkit.Admin(d.t), group)[topic]) > 0
+	})
+	stop()
+	d.noneYet("matcher-stuck")
+	d.send(addr, 100)
+	d.waitSent(20*time.Minute, "matcher-stuck")
+}
+
+// alertsStuck: jobs kẹt ở một lô của alert vì dòng trạng thái của luật bị một giao dịch khác giữ, như khi một lần ghi
+// treo. Tín hiệu vẫn nằm trong Kafka, chưa thành cảnh báo.
+func (d *drill) alertsStuck() {
+	d.t.Helper()
+	d.addLiveRule()
+	addr := d.pipeline()
+	d.run("matcher", nil)
+	d.run("jobs", nil)
+	d.send(addr, 5)
+	d.waitFor(2*time.Minute, "thấy tín hiệu đầu tiên của luật tức thời", func() bool {
+		return d.count("SELECT count(*) FROM siem.rule_state WHERE rule_id = $1 AND matches > 0", liveRuleID) == 1
+	})
+	hold, err := pgx.Connect(d.t.Context(), d.pg.Reveal())
+	if err != nil {
+		d.t.Fatalf("PostgreSQL: %v", err)
+	}
+	// Đăng ký sau các run nên chạy trước lúc tắt tiến trình: tắt khi dòng còn bị giữ thì jobs chờ hết hạn của lần ghi.
+	d.t.Cleanup(func() { _ = hold.Close(context.Background()) })
+	if _, err := hold.Exec(d.t.Context(), "BEGIN"); err != nil {
+		d.t.Fatal(err)
+	}
+	if _, err := hold.Exec(d.t.Context(), "SELECT 1 FROM siem.rule_state WHERE rule_id = $1 FOR UPDATE", liveRuleID); err != nil {
+		d.t.Fatal(err)
+	}
+	d.noneYet("alerts-stuck")
+	d.send(addr, 5)
+	d.waitSent(20*time.Minute, "alerts-stuck")
 }
 
 // archiveEnv là mục archive.* trỏ vào bucket, kèm một người nhận age mới sinh.

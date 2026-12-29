@@ -201,7 +201,7 @@ func compileRule(s detect.Stored) *match.Rule {
 	}
 	return &match.Rule{
 		ID: r.ID, Version: uint32(r.Version), Plan: r.Plan, //nolint:gosec // G115: version của luật luôn dương
-		Audit: r.Plan.Names(query.FieldSourceID, query.AuditSource),
+		Audit: r.Plan.Names(query.FieldSourceID, query.AuditSource), Entity: r.EntityFields(),
 	}
 }
 

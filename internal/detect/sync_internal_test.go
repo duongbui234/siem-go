@@ -46,6 +46,28 @@ func gone(row syncRow) syncRow {
 	return row
 }
 
+// TestPlanSync_RealtimeLimit_INV10: trần luật tức thời đang bật tính theo loại và chế độ sau khi áp kế hoạch: thêm một
+// luật đang ghi nhận vào bảng đã đủ thì từ chối, thêm luật nháp thì được.
+func TestPlanSync_RealtimeLimit_INV10(t *testing.T) {
+	t.Parallel()
+	rows := make([]syncRow, MaxRealtimeRules)
+	for i := range rows {
+		rows[i] = syncRow{ID: "r" + strconv.Itoa(i), Version: 1, Mode: ModeRecord, Realtime: true}
+	}
+	add := func(mode Mode) error {
+		r := parsedFile(t, syncFile("moi", 1, mode, 10))
+		r.Realtime = true
+		_, err := planSync([]Rule{r}, rows, SyncOptions{})
+		return err
+	}
+	if err := add(ModeRecord); err == nil || !strings.Contains(err.Error(), "that would make 2001 enabled realtime rules, the limit is 2000") {
+		t.Errorf("thêm luật đang ghi nhận = %v, muốn từ chối vì trần", err)
+	}
+	if err := add(ModeDraft); err != nil {
+		t.Errorf("thêm luật nháp = %v, muốn được", err)
+	}
+}
+
 // summary viết kế hoạch thành một chuỗi mỗi việc: "việc mã bản-cũ>bản-mới chế-độ".
 func summary(plan SyncPlan) []string {
 	var out []string
@@ -217,7 +239,7 @@ func TestPlanSync_Limit(t *testing.T) {
 		rows = append(rows, syncRow{ID: id, Version: 1, Mode: ModeRecord, Source: syncFile(id, 1, ModeRecord, 10)})
 	}
 	one := []Rule{parsedFile(t, syncFile("moi", 1, ModeRecord, 10))}
-	if _, err := planSync(one, rows, SyncOptions{}); err == nil || !strings.Contains(err.Error(), "that would make 201 rules: the limit is 200") {
+	if _, err := planSync(one, rows, SyncOptions{}); err == nil || !strings.Contains(err.Error(), "that would make 201 scheduled rules, the limit is 200") {
 		t.Fatalf("planSync = %v, muốn từ chối vì trần", err)
 	}
 	rows[1].Managed = true

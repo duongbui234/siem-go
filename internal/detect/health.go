@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/contract"
 )
 
 // Sức khoẻ của một luật (LLD 09 mục 3.8, ADR-0034): jobs ghi vào siem.rule_state sau mỗi lần chạy, ai đọc luật thì thấy
@@ -48,7 +50,10 @@ const (
 
 // Health là sức khoẻ của một luật lúc được đọc.
 type Health struct {
-	State     HealthState
+	State HealthState
+	// Realtime là luật tức thời: matcher xét từng sự kiện, không có lần chạy, nên LastRun, LastOK và DisabledAt luôn zero
+	// và không bao giờ là "chưa chạy lần nào".
+	Realtime  bool
 	LastRun   time.Time // zero: chưa chạy lần nào
 	LastOK    time.Time // lần gần nhất chạy trọn vẹn
 	LastMatch time.Time // lần gần nhất ra tín hiệu mới
@@ -83,7 +88,7 @@ func healthState(mode Mode, h Health, firstSaved, now time.Time) HealthState {
 		return HealthDisabled
 	case !h.ErrorSince.IsZero():
 		return HealthBroken
-	case h.LastRun.IsZero():
+	case h.LastRun.IsZero() && !h.Realtime:
 		return HealthNeverRan
 	case !h.PartialAt.IsZero() && now.Sub(h.PartialAt) < partialFor:
 		return HealthPartial
@@ -93,13 +98,24 @@ func healthState(mode Mode, h Health, firstSaved, now time.Time) HealthState {
 	return HealthOK
 }
 
+// forRealtime bỏ khỏi h những gì chỉ bộ lập lịch mới nói: dòng trạng thái của một luật tức thời có thể còn mang lỗi hay
+// lần ngắt của lúc nó chạy theo lịch, và giờ chạy cuối của nó là nhịp của một lần ngắt chứ không phải một lần chạy.
+func (h *Health) forRealtime() {
+	h.LastRun, h.LastOK, h.DisabledAt = time.Time{}, time.Time{}, time.Time{}
+	if !matcherError(h.Error) {
+		h.Error, h.ErrorSince = "", time.Time{}
+	}
+}
+
 // gapCause xếp một lý do khoảng hở vào nhóm. Lý do chưa biết tính là "bị cắt": thà nói thừa còn hơn giấu một chỗ mù.
 func gapCause(reason string) string {
 	switch reason {
 	case reasonPaused:
 		return causePaused
-	case reasonCatchUp, reasonTooOld:
+	case reasonCatchUp, reasonTooOld, contract.ReasonEventsLost, contract.ReasonAlertLost:
 		return causeLate
+	case contract.ReasonMatcherPanic, contract.ReasonMatcherCPU:
+		return causeBroken
 	}
 	return causeCut
 }
@@ -113,7 +129,7 @@ const (
 	// coalesce với last_ok_at: dòng của bản trước chưa có last_run_at, luật đã chạy thì không được thành "chưa từng".
 	allHealth = `SELECT r.rule_id, r.mode, v.first_saved, coalesce(s.last_run_at, s.last_ok_at), s.last_ok_at, s.last_match_at,
     coalesce(s.last_error, ''), s.error_since, s.disabled_at, s.partial_at, coalesce(s.matches, 0), coalesce(s.empty_entities, 0),
-    s.covered_until, now()
+    s.covered_until, now(), r.realtime
 FROM siem.rules r
 JOIN (SELECT rule_id, min(created_at) AS first_saved FROM siem.rule_versions GROUP BY rule_id) v USING (rule_id)
 LEFT JOIN siem.rule_state s USING (rule_id)
@@ -142,14 +158,18 @@ func ReadHealth(ctx context.Context, db DB) (map[string]Health, error) {
 	)
 	out := map[string]Health{}
 	if _, err := pgx.ForEachRow(rows, []any{
-		&id, &mode, &first, &lastRun, &lastOK, &lastMatch, &h.Error, &since, &disabled, &partial, &h.Matches, &h.EmptyEntities, &mark, &now,
+		&id, &mode, &first, &lastRun, &lastOK, &lastMatch, &h.Error, &since, &disabled, &partial, &h.Matches, &h.EmptyEntities, &mark, &now, &h.Realtime,
 	}, func() error {
 		h.LastRun, h.LastOK, h.LastMatch = orZero(lastRun), orZero(lastOK), orZero(lastMatch)
 		h.ErrorSince, h.DisabledAt, h.PartialAt = orZero(since), orZero(disabled), orZero(partial)
+		if h.Realtime {
+			h.forRealtime()
+		}
 		h.State = healthState(mode, h, first, now)
 		h.Gaps = nil
-		// Luật đang mù thì phần từ mốc tới giờ là một chỗ hở còn mở, chưa dòng nào trong rule_gaps.
-		if (h.State == HealthBroken || h.State == HealthDisabled) && mark != nil {
+		// Luật đang mù thì phần từ mốc tới giờ là một chỗ hở còn mở, chưa dòng nào trong rule_gaps. Luật tức thời thì có
+		// rồi: matcher báo lại quãng bị ngắt mỗi phút, còn mốc của nó không nói gì về chỗ đã xét.
+		if (h.State == HealthBroken || h.State == HealthDisabled) && !h.Realtime && mark != nil {
 			h.Gaps = []HealthGap{{Cause: causeBroken, From: *mark, To: now}}
 		}
 		out[id] = h

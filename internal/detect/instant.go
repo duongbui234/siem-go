@@ -135,6 +135,10 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 	return over, firings, matches, err
 }
 
+// EntityFields trả bản sao các trường làm thực thể của luật khớp từng sự kiện, cho matcher áp trần tín hiệu theo thực
+// thể. Luật có stats trả rỗng.
+func (r Rule) EntityFields() []query.Field { return slices.Clone(r.entity) }
+
 // eventEntity trả thực thể của một sự kiện theo các trường fields. Mọi giá trị đều rỗng thì thực thể là chính event_id:
 // mười máy cùng thiếu một trường không phải một thực thể, không được dồn vào một cảnh báo (ADR-0036 mục 2). empty nói
 // đúng chuyện đó đã xảy ra, vì nhìn thực thể trả về thì không phân biệt được với luật lấy event_id làm thực thể.

@@ -62,10 +62,15 @@ var (
 		"store-unavailable": "kho sự kiện không trả lời", "kafka-unavailable": "Kafka không trả lời",
 		"kafka-full": "Kafka hết chỗ", "clock-skew": "đồng hồ lệch", "query-error": "câu truy vấn lỗi",
 		"panic": "siem-go gặp lỗi (panic)", "crash": "tiến trình jobs chết giữa lần chạy",
+		"matcher_panic": "matcher gặp lỗi (panic) khi khớp luật này", "matcher_cpu": "luật tốn quá nhiều CPU nên matcher ngắt tạm",
 		"error": "lỗi khác, xem log của jobs",
 	}
 	gapNames   = map[string]string{"paused": "tạm dừng", "broken": "đang hỏng", "late": "bỏ vì trễ", "cut": "bị cắt vì chạm trần"}
-	gapReasons = map[string]string{"catch_up_limit": "quá hạn chạy bù", "too_old": "dữ liệu quá cũ"}
+	gapReasons = map[string]string{
+		"catch_up_limit": "quá hạn chạy bù", "too_old": "dữ liệu quá cũ",
+		"matcher_panic": "matcher gặp lỗi với luật này", "matcher_cpu": "luật tốn quá nhiều CPU", "rate_limit": "quá nhiều tín hiệu trong một phút",
+		"events_lost": "Kafka xoá sự kiện trước khi xét", "alert_lost": "Kafka xoá tín hiệu trước khi thành cảnh báo",
+	}
 	// warningNames đổi hai lời nhắc của api; lời khác thì in như nó đến.
 	warningNames = map[string]string{
 		api.WarnAbsence: absenceText,

@@ -7,7 +7,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 - **Gấp** là đang mất gì đó, hay sắp mất trong ngày. **Nhẹ** là cần xem trong tuần. Nhẹ thành gấp thì có thêm một tin; đã gấp thì giữ gấp tới khi hết.
 - Hết thì tự đóng, không có tin nào. Còn mở sau 24 giờ thì nhắc một lần.
 - "Bao lâu" chỉ tính lúc siem-go chạy. Tắt máy qua đêm không sinh báo động nào.
-- Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-uncovered:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
+- Khoá kết thúc bằng `:` hay `-` là có tên đi sau, ví dụ `source-silent:bastion`. Riêng nguồn im (`source-silent:`) và luật (`rule-late:`, `rule-disabled:`, `rule-matcher:`, `rule-uncovered:`, `rule-gap:`) thì từ bốn cái cùng loại gom thành một, `…:many`.
 - **Một nguyên nhân, một tin.** ClickHouse chết thì chỉ `store-late` thành tin. Mốc đối soát đứng (`reconcile-late`) cũng không thành tin khi `reconcile-stuck` hay `job-late:reconcile` đã nói vì sao, và khi nó mở thì `archive-late` đi theo. Luật trễ và việc nền trễ vì nó vẫn hiện ở `siemctl issues`, và chỉ thành tin khi còn mở 10 phút sau khi kho đã sống lại (`search-late` là 45 phút, vì nó tính trên nửa giờ gần nhất). Chúng luôn đợi 6 phút trước khi được nói, để nguyên nhân kịp lộ ra. `search-late` và `queue-unmeasured` cũng là loại đi sau một nguyên nhân (`store-late`, `ingest-failing`), nên cũng đợi 6 phút: tin của chúng tới khoảng 11 phút sau khi hỏng. `reconcile-late` và `archive-late` cũng đợi 6 phút như vậy.
 
 ## Log có vào không
@@ -42,8 +42,11 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 |---|---|---|---|---|
 | `rule-late:` | Nhẹ sau 5 phút, gấp sau 1 giờ | Luật chưa xét tới bây giờ, nên chuyện vừa xảy ra chưa thành cảnh báo | `siemctl rule status`; kho có chậm không | Mới chỉ bài diễn tập làm được: cắt đường riêng từ `jobs` tới ClickHouse lúc không có log nào đang tới. Dừng cả ClickHouse thì tin là `store-late` |
 | `rule-disabled:` | Gấp | Luật bị ngắt vì ba lần hết giờ hay hết bộ nhớ, và không tự chạy lại | Viết câu truy vấn nhẹ hơn, tăng `version` | Một luật thử quét cả kho |
+| `rule-matcher:` | Gấp | `matcher` đã ngắt riêng một luật tức thời vì nó làm chương trình panic hay tốn quá hạn mức CPU; sự kiện không được luật đó xét. Tự thử lại sau 5 phút, 30 phút, rồi 6 giờ một lần | Sửa luật rồi tăng `version` là chạy lại ngay; `siemctl rule status` và log của `matcher` nói vì sao | Mới chỉ bài diễn tập làm được: ghi thẳng bản tin ngắt vào topic `alert` |
+| `matcher-stuck` | Gấp | Nhóm đọc của `matcher` đứng 5 phút trong khi còn log chưa khớp: luật tức thời không ra cảnh báo. Log vẫn vào kho | `matcher` có chạy không; log của nó; PostgreSQL và Kafka | Cho `matcher` chạy rồi dừng nó, gửi log, chờ sáu phút |
+| `alerts-stuck` | Gấp | `jobs` đứng ở topic `alert` 5 phút: tín hiệu của luật tức thời chưa thành cảnh báo | Log của `jobs` (dòng `apply the alert batch, retrying`); PostgreSQL | Khoá dòng `rule_state` của một luật tức thời bằng một giao dịch quản trị để ngỏ, rồi gửi log khớp luật đó |
 | `rule-gap:` | Nhẹ, tự đóng sau 24 giờ | Có quãng mà luật không xét, và sẽ không xét nữa | `siemctl rule status` nói quãng nào và vì sao; cần thì tự truy vấn quãng đó | Tắt máy hơn 72 giờ, hay gửi log có giờ cũ hơn 96 giờ |
-| `rule-uncovered:` | Gấp, tự đóng sau 24 giờ | Một luật khớp nhiều hơn một lượt chạy đọc được (hơn 2.000 máy hay người, hay hơn 1 triệu sự kiện trong một cửa sổ), nên có cái khớp mà không thành cảnh báo | Thu hẹp bộ lọc của luật, hay thêm ngoại lệ cho phần vô hại; quãng bị cắt xem ở `siemctl rule status` | Một luật chỉ có bộ lọc rất rộng, rồi gửi log từ hơn 2.000 địa chỉ trong 5 phút |
+| `rule-uncovered:` | Gấp, tự đóng sau 24 giờ | Một luật khớp nhiều hơn một lượt chạy đọc được (hơn 2.000 máy hay người, hay hơn 1 triệu sự kiện trong một cửa sổ), hay một luật tức thời chạm trần tín hiệu mỗi phút, nên có cái khớp mà không thành cảnh báo | Thu hẹp bộ lọc của luật, hay thêm ngoại lệ cho phần vô hại; quãng bị cắt xem ở `siemctl rule status` | Một luật chỉ có bộ lọc rất rộng, rồi gửi log từ hơn 2.000 địa chỉ trong 5 phút |
 
 ## Bản lưu và sao lưu
 
@@ -133,6 +136,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `geoip-old:`, `geoip-broken:` và `geoip-missing:` thêm ngày 30/12/2026 (ticket 16 của 3B) và **chưa có thư thật**: chỉ kịch bản `tep-geoip` chạy với máy nhận giả. Tệp cũ đi sau 35 giây, tệp hỏng sau 1 phút 30 giây, tệp thiếu sau khi thiếu đủ 10 phút. Tệp trong bài là tệp thử nhỏ, dựng ngày lùi 100 ngày rồi bị ghi rác đè.
 
+`rule-matcher:`, `matcher-stuck` và `alerts-stuck` thêm ngày 30/12/2026 (ticket 28 của 3B) và **chưa có thư thật**: chỉ ba kịch bản `matcher-ngat-luat`, `matcher-dung` và `alerts-dung` chạy với máy nhận giả. Tin đi lần lượt sau 1 phút 5 giây, 6 phút và 6 phút kể từ lúc bài bắt đầu chờ.
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -144,6 +149,9 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `audit-rewritten`, `audit-chain-broken` | Dòng bị xoá hay sửa bằng tài khoản quản trị của lab; chưa thử một lần khôi phục PostgreSQL thật |
 | `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
 | `raw-dlq` | Bản ghi vào topic lỗi là byte rác ghi thẳng vào `ingest.raw`, không phải một parser panic |
+| `rule-matcher:` | Bản tin ngắt được ghi thẳng vào topic `alert`; không tệp luật nào làm được `matcher` panic thật. Phần `matcher` ngắt luật thử riêng ở `TestMatch_PanicRule_T16` |
+| `matcher-stuck` | `matcher` không được chạy, không phải một `matcher` đang chạy mà đứng |
+| `alerts-stuck` | `jobs` bị chặn bằng một khoá dòng trên `rule_state`; khoá đó cũng làm việc `rule-check` đứng nên `job-late:rule-check` kêu theo |
 | `parser:` | Tệp hỏng được ghi thẳng vào PostgreSQL; chưa thử một lần nâng cấp làm một tệp cũ hết biên dịch được |
 | `reconcile-stuck` | Kho bị che bằng một row policy |
 | `reconcile-late` | Mốc cũ được ghi thẳng cho một partition không có thật |

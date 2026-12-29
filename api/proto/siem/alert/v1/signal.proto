@@ -1,6 +1,6 @@
 // Bản ghi của topic alert (LLD 12 mục 3.4, ADR-0022, ADR-0036 mục 5): matcher ghi, jobs đọc. Header "kind" của bản ghi
-// Kafka nói thân là message nào: "signal" là Signal. Khoá của Signal là signal_id (16 byte, ids.InstantSignalID), để
-// đọc lại một lô ra đúng những khoá cũ.
+// Kafka nói thân là message nào: "signal" là Signal, "rule_health" là RuleHealth. Khoá của Signal là signal_id (16
+// byte, ids.InstantSignalID), để đọc lại một lô ra đúng những khoá cũ; khoá của RuleHealth là mã luật.
 //
 // Bản N và N-1 chạy cùng lúc khi nâng cấp, nên chỉ được thêm trường với số mới (F-08, xem alert.proto).
 
@@ -10,10 +10,36 @@ package siem.alert.v1;
 
 option go_package = "github.com/duongbui234/siem-go/gen/siem/alert/v1;alertv1";
 
+import "google/protobuf/timestamp.proto";
+
 // Signal là một sự kiện khớp một luật tức thời.
 message Signal {
   bytes install_id = 1;    // 16 byte: bản cài đã khớp
   string rule_id = 2;
   uint32 rule_version = 3; // phiên bản đã khớp; jobs đọc đúng phiên bản đó từ rule_versions
   bytes event = 4;         // nguyên văn bản ghi events.norm (siem.event.v1.NormalizedEvent)
+}
+
+// RuleState là chuyện mà RuleHealth báo.
+enum RuleState {
+  RULE_STATE_UNSPECIFIED = 0;
+  RULE_STATE_DISABLED = 1;  // luật đang bị ngắt; gửi lại mỗi phút tới khi bật
+  RULE_STATE_RESUMED = 2;   // luật được thử lại
+  RULE_STATE_TRUNCATED = 3; // luật chạm trần tín hiệu, một phần bị bỏ
+  RULE_STATE_LOST = 4;      // Kafka đã xoá một đoạn events.norm trước khi matcher đọc
+}
+
+// RuleHealth là một chuyện về sức khoẻ của một luật tức thời mà matcher báo cho jobs (LLD 12 mục 3.6 và 3.9). jobs đổi nó
+// thành khoảng hở và lỗi của luật; nhận lại cùng bản tin không đổi gì.
+message RuleHealth {
+  bytes install_id = 1;
+  string rule_id = 2;
+  uint32 rule_version = 3;
+  RuleState state = 4;
+  string reason = 5; // một trong các hằng contract.Reason*
+  // [from, to] là quãng theo giờ NHẬN của sự kiện (received_at) mà luật không xét đủ.
+  google.protobuf.Timestamp from = 6;
+  google.protobuf.Timestamp to = 7;
+  uint64 dropped = 8;                     // TRUNCATED: số tín hiệu đã bỏ trong quãng này, cộng dồn
+  google.protobuf.Timestamp retry_at = 9; // DISABLED: lúc thử lại
 }

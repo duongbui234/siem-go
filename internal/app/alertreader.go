@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -42,11 +43,26 @@ var (
 	errAlertKind   = errors.New("unknown record kind")
 	errAlertDecode = errors.New("record body does not decode")
 	errAlertRule   = errors.New("record names no rule version")
+	errAlertHealth = errors.New("record has a state, reason or time range that does not fit together")
 )
 
-// matchApplier đưa các lần khớp tới cảnh báo; *detect.Realtime thoả nó.
+// healthStates đổi trạng thái trên dây thành của detect, kèm những lý do mỗi trạng thái được mang. Cặp ngoài bảng là bản
+// ghi hỏng: lý do đi vào cột của PostgreSQL và lên trang web, nên chỉ nhận chữ trong danh sách đóng.
+var healthStates = map[alertv1.RuleState]struct {
+	state   detect.ReportState
+	reasons []string
+}{
+	alertv1.RuleState_RULE_STATE_DISABLED:  {detect.RuleDisabled, []string{contract.ReasonMatcherPanic, contract.ReasonMatcherCPU}},
+	alertv1.RuleState_RULE_STATE_RESUMED:   {detect.RuleResumed, []string{contract.ReasonMatcherPanic, contract.ReasonMatcherCPU}},
+	alertv1.RuleState_RULE_STATE_TRUNCATED: {detect.RuleTruncated, []string{contract.ReasonRateLimit}},
+	alertv1.RuleState_RULE_STATE_LOST:      {detect.RuleLost, []string{contract.ReasonEventsLost}},
+}
+
+// matchApplier đưa những gì matcher gửi tới cảnh báo và sức khoẻ luật; *detect.Realtime thoả nó.
 type matchApplier interface {
 	Apply(ctx context.Context, matches []detect.Match) (detect.Applied, error)
+	Report(ctx context.Context, reports []detect.Report) (detect.Applied, error)
+	Lost(ctx context.Context, from, to time.Time) error
 }
 
 // alertReader đọc topic alert cho jobs. Run chạy trên đúng một goroutine; close gọi sau khi Run đã trả về.
@@ -133,13 +149,24 @@ func (r *alertReader) Run(ctx context.Context) error {
 	}
 }
 
+// alertBatchItems là một lô đã giải: lần khớp, bản tin sức khoẻ, và những đoạn Kafka đã xoá trước khi đọc.
+type alertBatchItems struct {
+	matches []detect.Match
+	reports []detect.Report
+	lost    []kafkax.Lost
+}
+
 // handle xử lý một lô rồi commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được đọc lại. Bản ghi hỏng thì
 // đếm, log và bỏ qua, để một bản ghi không chặn cả topic.
 func (r *alertReader) handle(ctx context.Context, recs []*kafkax.Record) error {
 	defer r.cons.AllowRebalance()
-	matches := make([]detect.Match, 0, len(recs))
+	items := alertBatchItems{matches: make([]detect.Match, 0, len(recs)), lost: r.cons.TakeLost()}
+	for _, l := range items.lost {
+		r.log.ErrorContext(ctx, "kafka deleted alert records before they were read", logging.KeyPartition, l.Partition,
+			logging.KeyCount, l.Records)
+	}
 	for _, rec := range recs {
-		m, kind, err := r.decode(rec)
+		kind, err := r.decode(rec, &items)
 		if _, foreign := errors.AsType[*install.MismatchError](err); foreign {
 			return fmt.Errorf("read %s partition %d offset %d: %w", rec.Topic, rec.Partition, rec.Offset, err)
 		}
@@ -147,26 +174,21 @@ func (r *alertReader) handle(ctx context.Context, recs []*kafkax.Record) error {
 			r.records.WithLabelValues(kind, "invalid").Inc()
 			r.log.WarnContext(ctx, "skipping an alert record that cannot be used", logging.KeyError, err,
 				logging.KeyPartition, rec.Partition, logging.KeyOffset, rec.Offset)
-			continue
 		}
-		matches = append(matches, m)
 	}
 
 	backoff := 100 * time.Millisecond
 	for {
-		applied, err := r.apply.Apply(ctx, matches)
+		err := r.deliver(ctx, items)
 		if err == nil {
-			r.count(contract.AlertKindSignal, "unknown_rule", applied.Unknown)
-			r.count(contract.AlertKindSignal, "removed_rule", applied.Removed)
-			r.count(contract.AlertKindSignal, "ok", len(matches)-applied.Unknown-applied.Removed)
 			break
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
 		// Thử lại mãi: bỏ qua là mất cảnh báo trong im lặng. Đứng lâu thì thấy ở tồn đọng của nhóm (TD-89).
-		r.log.ErrorContext(ctx, "apply realtime matches, retrying", logging.KeyError, err,
-			logging.KeyCount, len(matches), logging.KeyRetryIn, backoff)
+		r.log.ErrorContext(ctx, "apply the alert batch, retrying", logging.KeyError, err,
+			logging.KeyCount, len(recs), logging.KeyRetryIn, backoff)
 		t := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -190,6 +212,34 @@ func (r *alertReader) handle(ctx context.Context, recs []*kafkax.Record) error {
 	return nil
 }
 
+// deliver đưa một lô cho detect và đếm kết quả khi mọi phần đã bền. Gọi lại với cùng lô không đổi gì ở PostgreSQL, nên
+// hỏng ở phần sau thì làm lại cả lô.
+func (r *alertReader) deliver(ctx context.Context, items alertBatchItems) error {
+	for _, l := range items.lost {
+		if err := r.apply.Lost(ctx, l.From, l.To); err != nil {
+			return err
+		}
+	}
+	applied, err := r.apply.Apply(ctx, items.matches)
+	if err != nil {
+		return err
+	}
+	reported, err := r.apply.Report(ctx, items.reports)
+	if err != nil {
+		return err
+	}
+	r.tally(contract.AlertKindSignal, len(items.matches), applied)
+	r.tally(contract.AlertKindRuleHealth, len(items.reports), reported)
+	return nil
+}
+
+// tally đếm n bản ghi loại kind theo kết quả detect trả về.
+func (r *alertReader) tally(kind string, n int, applied detect.Applied) {
+	r.count(kind, "unknown_rule", applied.Unknown)
+	r.count(kind, "removed_rule", applied.Removed)
+	r.count(kind, "ok", n-applied.Unknown-applied.Removed)
+}
+
 // count cộng n bản ghi loại kind có kết quả result; n bằng 0 thì không tạo chuỗi số đo.
 func (r *alertReader) count(kind, result string, n int) {
 	if n > 0 {
@@ -197,37 +247,75 @@ func (r *alertReader) count(kind, result string, n int) {
 	}
 }
 
-// decode kiểm một bản ghi của alert và đổi nó thành một lần khớp. kind là nhãn số đo, lấy từ một tập đóng chứ không
+// decode kiểm một bản ghi của alert và thêm nó vào items. kind là nhãn số đo, lấy từ một tập đóng chứ không
 // chép header, vì header là byte của bên ghi. Bên đọc không tin khoá hay thân hơn mức cần (LLD 12 mục 3.4): signal_id
 // được detect tự tính lại từ mã luật và mã sự kiện, mã bản cài phải đúng, và sự kiện qua cùng phép kiểm của
 // event-sink. *install.MismatchError là bản ghi của bản cài khác: người gọi phải dừng.
-func (r *alertReader) decode(rec *kafkax.Record) (m detect.Match, kind string, err error) {
+func (r *alertReader) decode(rec *kafkax.Record, items *alertBatchItems) (kind string, err error) {
 	for _, h := range rec.Headers {
 		if h.Key == contract.AlertKindHeader {
 			kind = string(h.Value)
 		}
 	}
-	if kind != contract.AlertKindSignal {
-		return detect.Match{}, "other", errAlertKind
+	switch kind {
+	case contract.AlertKindSignal:
+		m, err := r.decodeSignal(rec)
+		if err == nil {
+			items.matches = append(items.matches, m)
+		}
+		return contract.AlertKindSignal, err
+	case contract.AlertKindRuleHealth:
+		report, err := r.decodeHealth(rec)
+		if err == nil {
+			items.reports = append(items.reports, report)
+		}
+		return contract.AlertKindRuleHealth, err
 	}
-	var msg alertv1.Signal
+	return "other", errAlertKind
+}
+
+// decodeHealth kiểm một bản tin sức khoẻ: mã bản cài, mã và phiên bản luật, cặp trạng thái với lý do, và hai mốc giờ đọc
+// được. Giờ sai mà lọt xuống thì ràng buộc của bảng từ chối mãi và giữ cả lô.
+func (r *alertReader) decodeHealth(rec *kafkax.Record) (detect.Report, error) {
+	var msg alertv1.RuleHealth
 	if err := proto.Unmarshal(rec.Value, &msg); err != nil {
-		return detect.Match{}, kind, errAlertDecode
+		return detect.Report{}, errAlertDecode
 	}
 	if err := r.gate.Check(msg.GetInstallId()); err != nil {
-		return detect.Match{}, kind, err
+		return detect.Report{}, err
 	}
 	version := msg.GetRuleVersion()
 	if msg.GetRuleId() == "" || version == 0 || version > math.MaxInt32 {
-		return detect.Match{}, kind, errAlertRule
+		return detect.Report{}, errAlertRule
+	}
+	known, ok := healthStates[msg.GetState()]
+	if !ok || !slices.Contains(known.reasons, msg.GetReason()) || msg.GetFrom().CheckValid() != nil || msg.GetTo().CheckValid() != nil {
+		return detect.Report{}, errAlertHealth
+	}
+	return detect.Report{
+		RuleID: msg.GetRuleId(), Version: int32(version), State: known.state, Reason: msg.GetReason(),
+		From: msg.GetFrom().AsTime(), To: msg.GetTo().AsTime(), Dropped: msg.GetDropped(),
+	}, nil
+}
+
+// decodeSignal kiểm một tín hiệu và đổi nó thành một lần khớp.
+func (r *alertReader) decodeSignal(rec *kafkax.Record) (detect.Match, error) {
+	var msg alertv1.Signal
+	if err := proto.Unmarshal(rec.Value, &msg); err != nil {
+		return detect.Match{}, errAlertDecode
+	}
+	if err := r.gate.Check(msg.GetInstallId()); err != nil {
+		return detect.Match{}, err
+	}
+	version := msg.GetRuleVersion()
+	if msg.GetRuleId() == "" || version == 0 || version > math.MaxInt32 {
+		return detect.Match{}, errAlertRule
 	}
 	ev, err := eventDecoder(r.gate)(&kafkax.Record{Value: msg.GetEvent(), Partition: rec.Partition, Offset: rec.Offset})
 	if err != nil {
-		return detect.Match{}, kind, err
+		return detect.Match{}, err
 	}
 	row := &query.Row{}
 	match.EventRow(row, ev)
-	return detect.Match{
-		RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row,
-	}, kind, nil
+	return detect.Match{RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row}, nil
 }

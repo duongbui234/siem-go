@@ -29,7 +29,7 @@ const (
 	// lockAllRules khoá mọi hàng trước khi đọc, bằng câu riêng: ở READ COMMITTED câu đọc đi sau thấy đúng bản đã nằm sau
 	// khoá, còn gộp FOR UPDATE vào câu ghép hai bảng thì không thấy dòng phiên bản người khác vừa thêm.
 	lockAllRules = `SELECT 1 FROM siem.rules ORDER BY rule_id FOR UPDATE`
-	syncRows     = `SELECT r.rule_id, r.version, r.mode, r.managed, r.removed_at IS NOT NULL, v.source
+	syncRows     = `SELECT r.rule_id, r.version, r.mode, r.managed, r.removed_at IS NOT NULL, v.source, r.realtime
 FROM siem.rules r JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version ORDER BY r.rule_id`
 	syncInsert = `INSERT INTO siem.rules (rule_id, version, mode, managed, realtime) VALUES ($1, $2, $3, true, $4)
 ON CONFLICT (rule_id) DO NOTHING`
@@ -103,6 +103,7 @@ type syncRow struct {
 	Mode             Mode
 	Managed, Removed bool
 	Source           string
+	Realtime         bool
 }
 
 // readSyncRows đọc mọi luật theo mã cho planSync.
@@ -113,7 +114,7 @@ func readSyncRows(ctx context.Context, db DB) ([]syncRow, error) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (syncRow, error) {
 		var r syncRow
-		return r, row.Scan(&r.ID, &r.Version, &r.Mode, &r.Managed, &r.Removed, &r.Source)
+		return r, row.Scan(&r.ID, &r.Version, &r.Mode, &r.Managed, &r.Removed, &r.Source, &r.Realtime)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read rules: %w", err)
@@ -207,13 +208,14 @@ func Release(ctx context.Context, tx pgx.Tx, id string) (released bool, err erro
 // gồm những việc làm được, cho diff in ra, và Sync không được ghi nó.
 func planSync(files []Rule, rows []syncRow, opts SyncOptions) (SyncPlan, error) {
 	byID := make(map[string]syncRow, len(rows))
-	live := 0
+	var before ruleCounts
 	for _, row := range rows {
 		byID[row.ID] = row
 		if !row.Removed {
-			live++
+			before.add(row.Realtime, row.Mode, 1)
 		}
 	}
+	after := before // số luật sau khi kế hoạch được ghi
 	var (
 		plan     SyncPlan
 		problems []error
@@ -238,9 +240,10 @@ func planSync(files []Rule, rows []syncRow, opts SyncOptions) (SyncPlan, error) 
 		if change == nil {
 			continue
 		}
-		if change.Kind == SyncAdd || change.Kind == SyncRevive {
-			live++
+		if exists && !row.Removed {
+			after.add(row.Realtime, row.Mode, -1)
 		}
+		after.add(r.Realtime, r.Mode, 1)
 		plan.Changes = append(plan.Changes, *change)
 	}
 	for _, row := range rows {
@@ -256,15 +259,15 @@ func planSync(files []Rule, rows []syncRow, opts SyncOptions) (SyncPlan, error) 
 		if _, ok := opts.Shipped[row.ID]; ok {
 			kind = SyncRelease
 		} else {
-			live--
+			after.add(row.Realtime, row.Mode, -1)
 		}
 		plan.Changes = append(plan.Changes, SyncChange{
 			Kind: kind, ID: row.ID, Version: row.Version, PreviousVersion: row.Version,
 			Mode: row.Mode, PreviousMode: row.Mode, Previous: row.Source,
 		})
 	}
-	if live > maxRules {
-		problems = append(problems, fmt.Errorf("that would make %d rules: the limit is %d", live, maxRules))
+	if err := after.exceeds(before); err != nil {
+		problems = append(problems, err)
 	}
 	if len(problems) > 0 {
 		return plan, &RefusedError{Err: errors.Join(problems...)}

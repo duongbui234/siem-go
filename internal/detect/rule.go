@@ -185,7 +185,7 @@ type FileResult struct {
 
 // ScanDir đọc từng tệp *.yaml của thư mục dir bằng phép kiểm check (Parse, Check hay ParseUntested) và trả kết quả của
 // từng tệp, để lệnh kiểm nói được có bao nhiêu tệp và tệp nào sai. Lỗi trả về là lỗi của cả thư mục: không có, không
-// đọc được, không có tệp luật nào, hay quá maxRules tệp.
+// đọc được, không có tệp luật nào, hay quá MaxRuleRows tệp.
 func ScanDir(dir string, check func(file string, data []byte) (Rule, error)) ([]FileResult, error) {
 	// Hỏi trước để thư mục gõ sai ra lỗi nêu đúng đường dẫn, không phải "open .".
 	if _, err := os.Stat(dir); err != nil {
@@ -224,7 +224,8 @@ func Load(fsys fs.FS) ([]Rule, error) {
 	return Collect(results)
 }
 
-// Collect gom luật của các kết quả đọc tệp: có một tệp sai là trả mọi chỗ sai, không trả luật nào.
+// Collect gom luật của các kết quả đọc tệp: có một tệp sai là trả mọi chỗ sai, không trả luật nào. Bộ luật vượt một trần
+// số luật cũng bị từ chối ở đây, để thư mục qua được lệnh kiểm thì gieo và sync được.
 func Collect(results []FileResult) ([]Rule, error) {
 	rules := make([]Rule, 0, len(results))
 	var errs []error
@@ -237,6 +238,13 @@ func Collect(results []FileResult) ([]Rule, error) {
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
+	}
+	var counts ruleCounts
+	for _, r := range rules {
+		counts.add(r.Realtime, r.Mode, 1)
+	}
+	if err := counts.exceeds(ruleCounts{}); err != nil {
+		return nil, err
 	}
 	return rules, nil
 }
@@ -268,8 +276,8 @@ func scan(fsys fs.FS, check func(file string, data []byte) (Rule, error)) ([]Fil
 		case path.Ext(name) != ".yaml":
 			continue
 		}
-		if files++; files > maxRules {
-			return nil, fmt.Errorf("more than %d rule files", maxRules)
+		if files++; files > MaxRuleRows {
+			return nil, fmt.Errorf("more than %d rule files", MaxRuleRows)
 		}
 		data, err := readFile(fsys, name)
 		if err != nil {

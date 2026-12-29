@@ -43,9 +43,6 @@ var ErrRuleExists = errors.New("a rule with this id already exists")
 // từ web.
 var ErrRuleRemoved = errors.New(`a rule with this id was removed by "siemctl rule sync -prune": add its file again, or pick another id`)
 
-// ErrTooManyRules là bảng luật đã đầy trần.
-var ErrTooManyRules = fmt.Errorf("there are already %d rules", maxRules)
-
 // ModeError là lần đổi chế độ không có trong bảng chuyển (Mode.CanBecome).
 type ModeError struct{ From, To Mode }
 
@@ -123,7 +120,6 @@ WHERE rule_id = $1 AND version = $2 - 1 AND NOT managed AND removed_at IS NULL`
 	currentVersion = `SELECT version, mode, managed FROM siem.rules WHERE rule_id = $1 AND removed_at IS NULL`
 	createRule     = `INSERT INTO siem.rules (rule_id, version, mode, realtime) VALUES ($1, 1, $2, $3) ON CONFLICT (rule_id) DO NOTHING`
 	ruleRemoved    = `SELECT removed_at IS NOT NULL FROM siem.rules WHERE rule_id = $1`
-	countRules     = `SELECT count(*) FROM siem.rules WHERE removed_at IS NULL`
 	// Đổi chế độ khoá hàng rồi mới đọc nguyên văn bằng câu riêng: nội dung mới tính từ bản đang chạy, nên không được để
 	// ai đổi nó giữa chừng. Ghép hai bảng trong một câu FOR UPDATE thì người chờ khoá sẽ không thấy dòng phiên bản mới.
 	lockRule      = `SELECT version, mode, managed FROM siem.rules WHERE rule_id = $1 AND removed_at IS NULL FOR UPDATE`
@@ -190,6 +186,10 @@ func Revisions(ctx context.Context, db DB, id string) ([]Revision, error) {
 // siemctl gọi, bằng tài khoản quản trị.
 func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 	var out Seeded
+	before, err := countByKind(ctx, tx)
+	if err != nil {
+		return Seeded{}, err
+	}
 	for _, r := range rules {
 		tag, err := tx.Exec(ctx, seedRule, r.ID, r.Version, r.Mode, r.Realtime)
 		if err != nil {
@@ -213,21 +213,19 @@ func Seed(ctx context.Context, tx pgx.Tx, rules []Rule) (Seeded, error) {
 			out.Differing = append(out.Differing, Drift{ID: r.ID, File: r.File, Version: stored.Version})
 		}
 	}
-	var n int
-	if err := tx.QueryRow(ctx, countRules).Scan(&n); err != nil {
-		return Seeded{}, fmt.Errorf("count rules: %w", err)
+	after, err := countByKind(ctx, tx)
+	if err != nil {
+		return Seeded{}, err
 	}
-	if n > maxRules {
-		return Seeded{}, fmt.Errorf("more than %d rules", maxRules)
-	}
-	return out, nil
+	return out, after.exceeds(before)
 }
 
 // Save lưu data làm phiên bản kế của luật id trong giao dịch tx, do author sửa. data qua đúng phép kiểm của tệp luật,
 // kể cả tests; id trong tệp phải là id, mode phải giữ nguyên (đổi chế độ là việc khác), và version phải bằng bản đang
 // chạy cộng một. Người gọi đã kiểm quyền và ghi kiểm toán trong cùng tx.
 //
-// Lỗi: ErrNoRule, ErrManaged, *InvalidError, *VersionError, hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
+// Lỗi: ErrNoRule, ErrManaged, *InvalidError, *VersionError, ErrTooManyRules (bản mới đổi loại luật mà loại kia đã đầy),
+// hay lỗi của PostgreSQL. Có lỗi thì người gọi huỷ tx.
 func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string) (Change, error) {
 	r, err := Parse(id+".yaml", data)
 	if err != nil {
@@ -250,6 +248,10 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	if int64(r.Version) != int64(current)+1 {
 		return Change{}, &VersionError{Current: current}
 	}
+	before, err := countByKind(ctx, tx)
+	if err != nil {
+		return Change{}, err
+	}
 	tag, err := tx.Exec(ctx, advanceRule, id, r.Version, r.Realtime)
 	if err != nil {
 		return Change{}, fmt.Errorf("save rule: %w", err)
@@ -264,7 +266,11 @@ func Save(ctx context.Context, tx pgx.Tx, id string, data []byte, author string)
 	if _, err := tx.Exec(ctx, insertVersion, id, r.Version, r.Source, author); err != nil {
 		return Change{}, fmt.Errorf("save rule version: %w", err)
 	}
-	return Change{From: current, To: r.Version}, nil
+	after, err := countByKind(ctx, tx)
+	if err != nil {
+		return Change{}, err
+	}
+	return Change{From: current, To: r.Version}, after.exceeds(before)
 }
 
 // editable đọc bản đang chạy và chế độ của luật id cho một lần sửa từ web hay REST: ErrNoRule khi không có hay đã gỡ,
@@ -303,6 +309,10 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 	if len(errs) > 0 {
 		return "", "", &InvalidError{Err: errors.Join(errs...)}
 	}
+	before, err := countByKind(ctx, tx)
+	if err != nil {
+		return "", "", err
+	}
 	tag, err := tx.Exec(ctx, createRule, r.ID, r.Mode, r.Realtime)
 	if err != nil {
 		return "", "", fmt.Errorf("create rule: %w", err)
@@ -320,14 +330,12 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 	if _, err := tx.Exec(ctx, insertVersion, r.ID, 1, r.Source, author); err != nil {
 		return "", "", fmt.Errorf("create rule version: %w", err)
 	}
-	// Đếm sau khi chèn. Hai người tạo đúng lúc bảng gần đầy thì có thể lố một: trần này canh bộ nhớ của jobs, không
-	// phải một lời hứa với người dùng.
-	var n int
-	if err := tx.QueryRow(ctx, countRules).Scan(&n); err != nil {
-		return "", "", fmt.Errorf("count rules: %w", err)
+	after, err := countByKind(ctx, tx)
+	if err != nil {
+		return "", "", err
 	}
-	if n > maxRules {
-		return "", "", ErrTooManyRules
+	if err := after.exceeds(before); err != nil {
+		return "", "", err
 	}
 	return r.ID, r.Mode, nil
 }
@@ -339,8 +347,8 @@ func Create(ctx context.Context, tx pgx.Tx, data []byte, author string) (string,
 // expect khác 0 là phiên bản người bấm đang nhìn: hàng đã khoá mà ở bản khác thì trả *VersionError, để nút "bật cảnh
 // báo" trên một trang cũ không bật một câu truy vấn mà người bấm chưa đọc. 0 là không hỏi (REST).
 //
-// Lỗi: ErrNoRule, ErrManaged, *VersionError, *ModeError, *InvalidError (tệp không sửa tại chỗ được), hay lỗi của
-// PostgreSQL.
+// Lỗi: ErrNoRule, ErrManaged, *VersionError, *ModeError, *InvalidError (tệp không sửa tại chỗ được), ErrTooManyRules
+// (bật thêm một luật tức thời khi đã đủ), hay lỗi của PostgreSQL.
 func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, author string) (Switch, error) {
 	var (
 		current int32
@@ -374,13 +382,21 @@ func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, a
 		return Switch{}, &InvalidError{Err: err}
 	}
 	resumed := !from.Runs() && to.Runs()
+	before, err := countByKind(ctx, tx)
+	if err != nil {
+		return Switch{}, err
+	}
 	if _, err := tx.Exec(ctx, switchMode, id, next, to, resumed); err != nil {
 		return Switch{}, fmt.Errorf("change rule mode: %w", err)
 	}
 	if _, err := tx.Exec(ctx, insertVersion, id, next, source, author); err != nil {
 		return Switch{}, fmt.Errorf("save rule version: %w", err)
 	}
-	return Switch{Change: Change{From: current, To: next}, From: from}, nil
+	after, err := countByKind(ctx, tx)
+	if err != nil {
+		return Switch{}, err
+	}
+	return Switch{Change: Change{From: current, To: next}, From: from}, after.exceeds(before)
 }
 
 // Loader đọc bộ luật đang chạy cho jobs và biên dịch mỗi phiên bản một lần. Không dùng đồng thời được.

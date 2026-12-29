@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -28,6 +29,55 @@ const (
 	groupFrom = 4
 )
 
+// Luật tức thời không qua bộ lập lịch, nên việc này làm thay phần giữ trạng thái (LLD 12 mục 3.8). Với luật tức thời,
+// covered_until nghĩa là "lần gần nhất thấy luật đang bật": lần sau thấy resumed_at mới hơn mốc đó thì quãng giữa là
+// lúc luật tạm dừng hay về nháp, không được xét và không chạy bù (INV-06). Hai phần chung một câu để đọc cùng một mốc cũ.
+const (
+	keepState = `WITH wanted AS (
+    SELECT * FROM unnest($1::text[], $2::int[], $3::timestamptz[]) AS w(rule_id, version, resumed_at)
+), paused AS (
+    INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason)
+    SELECT s.rule_id, 'event_window', s.covered_until, w.resumed_at, 'paused'
+    FROM siem.rule_state AS s JOIN wanted AS w USING (rule_id) WHERE w.resumed_at > s.covered_until
+    ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
+)
+INSERT INTO siem.rule_state (rule_id, rule_version, config_version, covered_until)
+SELECT rule_id, 1, version, now() FROM wanted
+ON CONFLICT (rule_id) DO UPDATE SET covered_until = now()`
+	// Bản matcher giữ một lần ngắt chết thì không ai gửi "bật lại": lỗi không còn nhịp 5 phút thì xoá, vì bản đọc tiếp
+	// partition của nó đang thử luật bình thường, và ngắt lại nếu vẫn hỏng.
+	forgetSilent = `UPDATE siem.rule_state SET last_error = NULL, error_since = NULL
+WHERE rule_id = ANY($1) AND last_error = ANY($2) AND coalesce(last_run_at, error_since) < now() - interval '5 minutes'`
+)
+
+// keepRealtime tạo hay dời mốc trạng thái của mọi luật tức thời đang bật trong active, ghi khoảng hở của lần vừa bật lại
+// và quên lỗi matcher đã im. Luật hỏng không tính: bộ lập lịch ghi lỗi của nó.
+func keepRealtime(ctx context.Context, db lease.DB, active map[string]Rule) error {
+	var ids []string
+	var versions []int32
+	var resumed []*time.Time
+	for id, r := range active {
+		if !r.Realtime || r.Broken != nil {
+			continue
+		}
+		var at *time.Time
+		if !r.ResumedAt.IsZero() {
+			at = &r.ResumedAt
+		}
+		ids, versions, resumed = append(ids, id), append(versions, r.Version), append(resumed, at)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := db.Exec(ctx, keepState, ids, versions, resumed); err != nil {
+		return fmt.Errorf("keep state of realtime rules: %w", err)
+	}
+	if _, err := db.Exec(ctx, forgetSilent, ids, matcherErrors); err != nil {
+		return fmt.Errorf("forget silent matcher errors: %w", err)
+	}
+	return nil
+}
+
 // recentGaps gom khoảng hở ghi trong 24 giờ qua theo luật. Sau đó sự cố tự đóng; khoảng hở vẫn còn trong `siemctl rule status`.
 const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), string_agg(DISTINCT reason, ', ' ORDER BY reason)
 FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
@@ -45,6 +95,9 @@ func CheckJob(db DB, log *slog.Logger) lease.Job {
 			if r.Mode.Runs() {
 				active[r.ID] = r
 			}
+		}
+		if err := keepRealtime(ctx, db, active); err != nil {
+			return lease.Outcome{}, err
 		}
 		problems, err := check(ctx, db, active)
 		if err != nil {
@@ -66,15 +119,18 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 	if err != nil {
 		return nil, err
 	}
-	var late, disabled, gaps, uncovered []lease.Problem
+	var late, disabled, broken, gaps, uncovered []lease.Problem
 	for _, s := range status {
 		r, ok := active[s.ID]
 		if !ok {
 			continue
 		}
-		// Luật tức thời không chạy theo lịch nên không trễ và không bị bộ lịch ngắt; mốc của nó là của lần còn chạy theo
-		// lịch, nếu nó từng là luật như vậy.
+		// Luật tức thời không chạy theo lịch nên không trễ và không bị bộ lịch ngắt; chỉ matcher ngắt được nó.
 		if r.Realtime && r.Broken == nil {
+			if matcherError(s.LastError) {
+				broken = append(broken, lease.Problem{Key: "rule-matcher:" + s.ID, Urgent: true, Text: fmt.Sprintf(
+					"luật %s đang bị matcher ngắt (%s) nên sự kiện không được xét; matcher tự thử lại, sửa luật thì chạy lại ngay", s.ID, s.LastError)})
+			}
 			continue
 		}
 		if !s.Disabled.IsZero() {
@@ -123,9 +179,16 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 			"luật %s bỏ %d quãng trong khoảng %s tới %s (%s); xem siemctl rule status", id, n, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339), reasons)})
 		// Trần cắt mất hẳn một số thực thể, hay có thể đã cắt: chúng không có cảnh báo lẫn tín hiệu (ADR-0034).
 		list := strings.Split(reasons, ", ")
-		if slices.Contains(list, reasonTooManyEntities) || slices.Contains(list, reasonTooManyEvents) {
+		why := ""
+		switch {
+		case slices.Contains(list, reasonTooManyEntities) || slices.Contains(list, reasonTooManyEvents):
+			why = fmt.Sprintf("khớp nhiều hơn một lượt chạy đọc được (quá %d thực thể, hay quá nhiều sự kiện trong một cửa sổ)", maxAlertsPerRun)
+		case slices.Contains(list, contract.ReasonRateLimit):
+			why = "khớp quá trần tín hiệu mỗi phút của matcher"
+		}
+		if why != "" {
 			uncovered = append(uncovered, lease.Problem{Key: "rule-uncovered:" + id, Urgent: true, Text: fmt.Sprintf(
-				"luật %s không phủ hết: khớp nhiều hơn một lượt chạy đọc được (quá %d thực thể, hay quá nhiều sự kiện trong một cửa sổ), phần dư không có cảnh báo; thu hẹp bộ lọc của luật", id, maxAlertsPerRun)})
+				"luật %s không phủ hết: %s, phần dư không có cảnh báo; thu hẹp bộ lọc của luật", id, why)})
 		}
 		return nil
 	}); err != nil {
@@ -133,6 +196,7 @@ func check(ctx context.Context, db lease.DB, active map[string]Rule) ([]lease.Pr
 	}
 	var out []lease.Problem
 	out = append(out, group("rule-disabled:", "đã bị ngắt và không tự chạy lại", disabled)...)
+	out = append(out, group("rule-matcher:", "đang bị matcher ngắt", broken)...)
 	out = append(out, group("rule-late:", "chạy trễ quá 5 phút so với chu kỳ", late)...)
 	out = append(out, group("rule-uncovered:", "không phủ hết thực thể khớp", uncovered)...)
 	return append(out, group("rule-gap:", "có quãng không xét trong 24 giờ qua", gaps)...), nil

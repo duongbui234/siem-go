@@ -24,6 +24,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/platform/egress"
@@ -129,6 +130,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
 		monitor.GeoIPJob(pool),
 		parserCheck(pool), rawDLQCheck(kafka, d.Topics.IngestRawDLQ, time.Now),
+		detect.MatcherCheckJob(kafka, detect.Stream{Group: d.Group(match.Group), Topic: d.Topics.EventsNorm},
+			detect.Stream{Group: d.Group(alertGroup), Topic: d.Topics.Alert}, time.Now),
 	}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
@@ -200,7 +203,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
 		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
-		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName},
+		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.
 		ArchiveEvery: cmp.Or(d.Config.Archive.Every, archive.DefaultEvery),
@@ -477,6 +480,12 @@ func (k reportingKafka) Bounds(ctx context.Context, topic string, since time.Tim
 	b, err := k.insp.Bounds(ctx, topic, since)
 	k.asked(ctx, err)
 	return b, err
+}
+
+// Ends là offset sẽ cấp cho bản ghi kế tiếp ở mỗi partition của topic, cho việc canh tiến độ đọc.
+func (k reportingKafka) Ends(ctx context.Context, topic string) (map[int32]int64, error) {
+	b, err := k.Bounds(ctx, topic, time.Time{})
+	return b.End, err
 }
 
 // Committed như kafkax.Inspector.Committed.
