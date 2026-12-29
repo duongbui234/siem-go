@@ -96,10 +96,15 @@ vuln: ## govulncheck: phụ thuộc có lỗ hổng đã biết (F-09)
 
 # Lịch sử: mọi ref trừ refs/t3/*, nơi T3 Code giữ ảnh chụp cây làm việc của máy này. Ảnh đó không
 # bao giờ được push, và cây làm việc hiện tại đã quét ở bước trên.
+#
+# Ở git worktree, .git chỉ là một tệp trỏ sang kho git chung. Không gắn kho đó vào container, đúng đường dẫn cũ, thì
+# gitleaks quét 0 commit mà vẫn báo xanh.
+GIT_COMMON_DIR = $(shell git rev-parse --path-format=absolute --git-common-dir)
+
 .PHONY: secrets
 secrets: ## gitleaks: cây làm việc và toàn bộ lịch sử git (T-11)
 	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) dir /repo --config /repo/.gitleaks.toml --redact --no-banner
-	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner --log-opts="--full-history --exclude=refs/t3/* --all"
+	docker run --rm -v "$(CURDIR):/repo:ro" -v "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --redact --no-banner --log-opts="--full-history --exclude=refs/t3/* --all"
 
 .PHONY: docs-check
 docs-check: ## Mọi sơ đồ Mermaid dựng được; bảng target và gói khớp mã (F-10)
