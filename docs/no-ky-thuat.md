@@ -2,6 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 17):** thêm TD-72.
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 06):** trả TD-34; TD-09 còn `syslog5424` và `syslog3164` viết bằng Go.
 **Thay đổi 29/12/2026 (giai đoạn 3A, ticket 60):** TD-62 đã có mã; thêm TD-71.
 
@@ -182,3 +183,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-69 | Cửa OTLP từ chối cả lô khi một chuỗi không phải UTF-8 (400), và mọi cửa HTTP từ chối cả lô quá trần (413). Vector, Fluent Bit và OTel Collector coi đó là hỏng hẳn và bỏ lô, gồm dòng lành (rsyslog ghi ra errorfile). Mẫu của repo tránh được, cấu hình tự viết thì không; siem-go không nói nguồn nào vừa mất lô, chỉ có bộ đếm theo mã trả lời | Đặc tả OTLP đòi 400 cho chuỗi hỏng (LLD 10 mục 3.10); nhận rồi thay byte hỏng là đổi hợp đồng của cửa, cần quyết riêng | Khi có người dùng collector tự cấu hình, hay khi thêm báo động cho lô bị từ chối theo nguồn | Vàng | Đang nợ |
 | TD-70 | rsyslog bị `kill -9` (hay bị nhân giết vì hết RAM) giữa lúc đang đọc thì mất được vài dòng, siem-go không thấy gì: máy CI mất 3 trên 100.500 với mẫu của repo, rsyslog tự báo `lost 1 messages from diskqueue (invalid .qi file)`. Bài e2e chỉ đòi mất không quá 50 dòng | Chưa thấy khoá cấu hình nào chặn được: bật `queue.syncQueueFiles` vẫn mất 0 tới 2 và chậm hơn ba mươi lần. Ba collector kia chưa được thử bị giết giữa lúc đọc, nên chưa nói được bên nào hơn | Khi rsyslog sửa hàng đĩa, hay khi có bên cần không mất dòng nào ở phía gửi | Vàng | Đang nợ |
 | TD-71 | Trang sức khoẻ nói "bản sao kiểm toán đang ở cùng máy" chỉ khi địa chỉ kho đối tượng là của đúng máy này. Kho nằm trên máy ảo cùng máy thật, trên máy khác cùng phòng, hay sau một proxy ngược thì được nói là "ở nơi khác", dù mất cùng lúc với máy này | Từ một tên miền không biết được máy đứng sau nó ở đâu. Trang chỉ chặn nhầm lẫn hay gặp nhất: kho lab hay MinIO chạy cạnh siem-go | Khi có kiểu ba máy, lúc đó bản cài phải khai miền lỗi của từng máy | Xanh | Đang nợ |
+| TD-72 | `siemctl rule test` chỉ chạy mẫu viết trong tệp luật. Không có lệnh nào chạy một luật trên log đang nằm trong kho; việc đó chỉ có ở nút "Thử" trên web và `POST /api/v1/rules/test` | Lệnh kiểm phải chạy được trong CI và trên máy người viết, không có khoá nào của kho. Chạy trên kho từ dòng lệnh cần khoá API và địa chỉ máy chủ, là một mặt mới của CLI | Khi có người viết luật trong Git cần thấy số khớp trước khi đẩy | Xanh | Đang nợ |

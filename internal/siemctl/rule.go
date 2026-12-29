@@ -17,11 +17,13 @@ const defaultRulesDir = "content/rules"
 // gapLimit là số khoảng hở mới nhất mà rule status in ra (LLD 04 mục 3.11).
 const gapLimit = 20
 
-// runRule chạy `siemctl rule validate [dir]` hay `siemctl rule status`; args là phần đứng sau "rule".
+// runRule chạy `siemctl rule validate|test|status`; args là phần đứng sau "rule".
 func runRule(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	switch {
 	case len(args) > 0 && args[0] == "validate":
 		return validateRules(args[1:], out)
+	case len(args) > 0 && args[0] == "test":
+		return testRules(args[1:], out)
 	case len(args) == 1 && args[0] == "status":
 		return ruleStatus(ctx, env, out, errOut)
 	case len(args) > 1 && args[0] == "status":
@@ -31,20 +33,29 @@ func runRule(ctx context.Context, args, env []string, out, errOut io.Writer) err
 	}
 }
 
-// validateRules đọc bộ luật bằng đúng hàm mà jobs dùng lúc khởi động. Không đọc cấu hình và không
-// nối tới kho nào, nên chạy được trong CI. Bộ luật sai là *UsageError (mã thoát 2) mang mọi chỗ
-// sai, mỗi chỗ một dòng.
-func validateRules(args []string, out io.Writer) error {
-	dir := defaultRulesDir
+// rulesDirArg trả thư mục luật của một lệnh nhận nhiều nhất một đối số; không có đối số là thư mục luật đi kèm.
+func rulesDirArg(args []string) (string, error) {
 	switch {
 	case len(args) > 1:
-		return &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", args[1], usage)}
+		return "", &UsageError{Err: fmt.Errorf("unexpected argument %q; %s", args[1], usage)}
 	case len(args) == 1:
-		dir = args[0]
+		return args[0], nil
+	default:
+		return defaultRulesDir, nil
 	}
-	rules, err := detect.LoadDir(dir)
+}
+
+// validateRules kiểm thư mục luật bằng detect.Check: mọi điều jobs đòi, cộng mẫu. Không đọc cấu hình và không nối tới
+// kho nào, nên chạy được trên máy người viết và trong CI. Bộ luật sai là *UsageError (mã thoát 2) mang mọi chỗ sai, mỗi
+// chỗ một dòng, và số tệp sai trên tổng số tệp.
+func validateRules(args []string, out io.Writer) error {
+	dir, err := rulesDirArg(args)
 	if err != nil {
-		return &UsageError{Err: err}
+		return err
+	}
+	rules, err := checkedRules(dir)
+	if err != nil {
+		return err
 	}
 	for _, r := range rules {
 		if _, err := fmt.Fprintf(out, "%s\tv%d\t%s\n", r.ID, r.Version, r.Mode); err != nil {
@@ -53,6 +64,87 @@ func validateRules(args []string, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "valid rules: %d\n", len(rules))
 	return err
+}
+
+// checkedRules đọc thư mục dir bằng detect.Check, cho validate, diff và sync: ba lệnh nhận đúng cùng một bộ tệp. Lỗi là
+// *UsageError nêu thư mục, mọi chỗ sai, và bao nhiêu trên bao nhiêu tệp sai.
+func checkedRules(dir string) ([]detect.Rule, error) {
+	results, err := detect.ScanDir(dir, detect.Check)
+	if err != nil {
+		return nil, &UsageError{Err: err}
+	}
+	rules, err := detect.Collect(results)
+	if err != nil {
+		invalid := 0
+		for _, r := range results {
+			if r.Err != nil {
+				invalid++
+			}
+		}
+		return nil, &UsageError{Err: fmt.Errorf("rules in %s:\n%w\nchecked %d files, %d invalid", dir, err, len(results), invalid)}
+	}
+	return rules, nil
+}
+
+// testRules chạy khoá tests của từng luật trong thư mục và in số mẫu đạt của mỗi bên, rồi từng mẫu trượt. Khác validate,
+// nó không coi một mẫu trượt là tệp hỏng và không dừng ở đó: người đang viết luật cần thấy cả bảng. Có mẫu trượt thì trả
+// lỗi thường (mã thoát 1), để CI đỏ; tệp không đọc được là *UsageError (mã 2) và không có bảng nào.
+func testRules(args []string, out io.Writer) error {
+	dir, err := rulesDirArg(args)
+	if err != nil {
+		return err
+	}
+	results, err := detect.ScanDir(dir, detect.ParseUntested)
+	if err != nil {
+		return &UsageError{Err: err}
+	}
+	rules, err := detect.Collect(results)
+	if err != nil {
+		return &UsageError{Err: fmt.Errorf("rules in %s:\n%w", dir, err)}
+	}
+	var (
+		failures []string
+		passed   int
+	)
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "RULE\tMATCH\tNO_MATCH")
+	for _, r := range rules {
+		samples, err := detect.RunSamples(r)
+		if err != nil {
+			return &UsageError{Err: fmt.Errorf("%s: tests: %w", r.File, err)}
+		}
+		var ok, total [2]int // [0] là match, [1] là no_match
+		for _, s := range samples {
+			side := 0
+			if !s.Match {
+				side = 1
+			}
+			total[side]++
+			if s.Err != nil {
+				failures = append(failures, fmt.Sprintf("%s:%d: tests: %v", r.File, s.Line, s.Err))
+				continue
+			}
+			ok[side]++
+			passed++
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%d/%d\t%d/%d\n", r.ID, ok[0], total[0], ok[1], total[1])
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, f := range failures {
+		// Tên tệp và tên trường do người viết đặt: thoát ký tự điều khiển trước khi ra terminal (T-42).
+		if _, err := fmt.Fprintln(out, cell(f)); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(out, "samples: %d passed, %d failed\n", passed, len(failures)); err != nil {
+		return err
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%d samples failed", len(failures))
+	}
+	return nil
 }
 
 // ruleStatus in mỗi luật đã đăng ký một dòng, rồi các khoảng hở mới nhất, bằng tài khoản quản trị

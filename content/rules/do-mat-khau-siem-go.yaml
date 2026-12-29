@@ -6,6 +6,8 @@
 id: do-mat-khau-siem-go
 version: 1
 name: Dò mật khẩu đăng nhập siem-go
+author: siem-go
+license: MIT
 severity: high
 mode: alert
 every: 1m
@@ -16,3 +18,8 @@ query: |
   source_id=audit class_uid=3002 status_id=2
   | stats count() as lan by src_endpoint.ip
   | where lan >= 5
+tests:
+  - match: {source_id: audit, class_uid: 3002, status_id: 2, src_endpoint.ip: 203.0.113.7}
+  - match: {source_id: audit, class_uid: 3002, status_id: 2, src_endpoint.ip: 127.0.0.1, user.name: admin}
+  - no_match: {source_id: web-01, class_uid: 3002, status_id: 2, src_endpoint.ip: 203.0.113.7} # đăng nhập SSH, luật khác lo
+  - no_match: {source_id: audit, class_uid: 3002, status_id: 1, src_endpoint.ip: 203.0.113.7}

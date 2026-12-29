@@ -50,6 +50,10 @@ const (
 // idRe là dạng của id luật. id đi vào khoá cảnh báo và nhãn metric, nên chỉ có ký tự an toàn.
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
+// licenseRe là dạng của một mã giấy phép SPDX, như MIT hay DRL-1.1. Chỉ kiểm dạng: giấy phép nào được phép đi kèm
+// siem-go là việc của TestContent_License_F22, còn luật của người dùng mang giấy phép nào là việc của họ.
+var licenseRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$`)
+
 // techniqueRe là dạng của mã kỹ thuật hay kỹ thuật con của MITRE ATT&CK. Chỉ kiểm dạng: siem-go không mang theo danh
 // sách kỹ thuật, nên một mã đúng dạng mà không tồn tại vẫn qua.
 var techniqueRe = regexp.MustCompile(`^T[0-9]{4}(\.[0-9]{3})?$`)
@@ -76,6 +80,8 @@ type Rule struct {
 	Plan   *query.Plan
 	entity []query.Field // thực thể của luật khớp từng sự kiện, theo khoá entity
 	Author string        // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
+	// License là mã SPDX của khoá license; rỗng khi không khai. Luật đi kèm repo bắt buộc có (F-22).
+	License string
 	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
 	Cooldown time.Duration
 	// Wait chỉ có nghĩa khi WaitsForClose: cửa sổ đóng xong còn chờ chừng này rồi mới tính, để log tới muộn kịp vào kho.
@@ -156,20 +162,42 @@ func (e *FieldError) Unwrap() error { return e.Err }
 var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "window", "entity", "query"}
 
 // optionalKeys là các khoá được bỏ.
-var optionalKeys = []string{"author", "cooldown", "step", "technique", "tests", "wait"}
+var optionalKeys = []string{"author", "cooldown", "kind", "license", "step", "technique", "tests", "wait"}
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
 var laterKeys = map[string]bool{"dataset": true}
 
-// LoadDir đọc mọi luật trong thư mục dir trên đĩa. Đây là hàm mà siemctl rule validate và target
-// jobs cùng dùng, nên tệp qua được lệnh kiểm thì jobs đọc được.
-func LoadDir(dir string) ([]Rule, error) {
+// FileResult là kết quả đọc một tệp của thư mục luật. Err nil thì Rule dùng được.
+type FileResult struct {
+	File string
+	Rule Rule
+	Err  error // mọi chỗ sai của riêng tệp này, mỗi chỗ một dòng
+}
+
+// ScanDir đọc từng tệp *.yaml của thư mục dir bằng phép kiểm check (Parse, Check hay ParseUntested) và trả kết quả của
+// từng tệp, để lệnh kiểm nói được có bao nhiêu tệp và tệp nào sai. Lỗi trả về là lỗi của cả thư mục: không có, không
+// đọc được, không có tệp luật nào, hay quá maxRules tệp.
+func ScanDir(dir string, check func(file string, data []byte) (Rule, error)) ([]FileResult, error) {
 	// Hỏi trước để thư mục gõ sai ra lỗi nêu đúng đường dẫn, không phải "open .".
 	if _, err := os.Stat(dir); err != nil {
 		return nil, fmt.Errorf("rules directory: %w", err)
 	}
-	rules, err := Load(os.DirFS(dir))
+	results, err := scan(os.DirFS(dir), check)
+	if err != nil {
+		return nil, fmt.Errorf("rules in %s:\n%w", dir, err)
+	}
+	return results, nil
+}
+
+// LoadDir đọc mọi luật trong thư mục dir trên đĩa. Đây là hàm mà siemctl migrate up dùng để gieo bảng luật; phép kiểm
+// của "siemctl rule validate" chặt hơn nó, nên tệp qua được lệnh kiểm thì gieo được.
+func LoadDir(dir string) ([]Rule, error) {
+	results, err := ScanDir(dir, Parse)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := Collect(results)
 	if err != nil {
 		return nil, fmt.Errorf("rules in %s:\n%w", dir, err)
 	}
@@ -181,26 +209,53 @@ func LoadDir(dir string) ([]Rule, error) {
 // cũng là lỗi, vì cả ba đều là luật người viết tưởng đang chạy. Tên mở đầu bằng "." bị bỏ qua (tệp
 // tạm của trình soạn thảo, thư mục ..data khi Kubernetes gắn ConfigMap).
 func Load(fsys fs.FS) ([]Rule, error) {
+	results, err := scan(fsys, Parse)
+	if err != nil {
+		return nil, err
+	}
+	return Collect(results)
+}
+
+// Collect gom luật của các kết quả đọc tệp: có một tệp sai là trả mọi chỗ sai, không trả luật nào.
+func Collect(results []FileResult) ([]Rule, error) {
+	rules := make([]Rule, 0, len(results))
+	var errs []error
+	for _, r := range results {
+		if r.Err != nil {
+			errs = append(errs, r.Err)
+			continue
+		}
+		rules = append(rules, r.Rule)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return rules, nil
+}
+
+// scan là thân chung của Load và ScanDir: quy tắc "thư mục luật gồm những gì" chỉ nằm ở đây.
+func scan(fsys fs.FS, check func(file string, data []byte) (Rule, error)) ([]FileResult, error) {
 	entries, err := fs.ReadDir(fsys, ".") // đã sắp theo tên
 	if err != nil {
 		return nil, fmt.Errorf("read rules directory: %w", err)
 	}
 	var (
-		rules []Rule
-		errs  []error
-		files int
-		seen  = map[string]string{} // id → tệp đã dùng nó
+		results []FileResult
+		files   int
+		seen    = map[string]string{} // id → tệp đã dùng nó
 	)
+	// fail ghi một tệp không dùng được.
+	fail := func(name string, err error) { results = append(results, FileResult{File: name, Err: err}) }
 	for _, e := range entries {
 		name := e.Name()
 		switch {
 		case strings.HasPrefix(name, "."):
 			continue
 		case e.IsDir():
-			errs = append(errs, fmt.Errorf("%s: subdirectories are not read, move its rules up", name))
+			fail(name, fmt.Errorf("%s: subdirectories are not read, move its rules up", name))
 			continue
 		case path.Ext(name) == ".yml":
-			errs = append(errs, fmt.Errorf("%s: only *.yaml is read, rename it to .yaml", name))
+			fail(name, fmt.Errorf("%s: only *.yaml is read, rename it to .yaml", name))
 			continue
 		case path.Ext(name) != ".yaml":
 			continue
@@ -210,29 +265,26 @@ func Load(fsys fs.FS) ([]Rule, error) {
 		}
 		data, err := readFile(fsys, name)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			fail(name, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
-		r, err := Parse(name, data)
-		r.File = name
+		r, err := check(name, data)
 		if err != nil {
-			errs = append(errs, err)
+			fail(name, err)
 			continue
 		}
 		if other, ok := seen[r.ID]; ok {
-			errs = append(errs, fmt.Errorf("%s: id: %q is already used by %s", name, r.ID, other))
+			fail(name, fmt.Errorf("%s: id: %q is already used by %s", name, r.ID, other))
 			continue
 		}
 		seen[r.ID] = name
-		rules = append(rules, r)
+		r.File = name
+		results = append(results, FileResult{File: name, Rule: r})
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-	if len(rules) == 0 {
+	if len(results) == 0 {
 		return nil, errors.New("no rule files (*.yaml): jobs would watch nothing")
 	}
-	return rules, nil
+	return results, nil
 }
 
 // readFile đọc tệp name, không quá MaxFileBytes byte: một tệp lạ cỡ lớn trong thư mục không được
@@ -255,9 +307,13 @@ func readFile(fsys fs.FS, name string) ([]byte, error) {
 
 // Parse đọc một tệp luật; file là tên dùng trong lỗi. Mọi chỗ sai được gom lại, mỗi chỗ một dòng
 // dạng "tệp:dòng: khoá: sai gì" (*FieldError), để người viết sửa một lượt. Các sự kiện giả của khoá
-// tests được chạy thử: đây là cách đọc của lúc lưu, lúc gieo và của "siemctl rule validate". Không I/O,
-// gọi được đồng thời.
+// tests được chạy thử, nhưng không đòi có: đây là cách đọc của lúc lưu trên web và lúc gieo. Lệnh làm việc
+// với tệp trong Git dùng Check, chặt hơn. Không I/O, gọi được đồng thời.
 func Parse(file string, data []byte) (Rule, error) { return parse(file, data, true) }
+
+// ParseUntested đọc tệp như Parse nhưng không chạy khoá tests, cho "siemctl rule test": lệnh đó chạy từng mẫu bằng
+// RunSamples và in cả mẫu đạt lẫn mẫu trượt, thay vì coi một mẫu trượt là tệp hỏng.
+func ParseUntested(file string, data []byte) (Rule, error) { return parse(file, data, false) }
 
 // parse là Parse với việc chạy tests chọn được. jobs đọc luật từ bảng mà không chạy tests (LLD 09 mục 3.1): một sự
 // kiện giả hết đúng sau khi đổi phiên bản phần mềm không được làm tắt một luật đang canh.
@@ -345,68 +401,21 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			`(<, <=, =, !=, NOT, sum, avg, percentiles): this one never stops matching, so it fires as soon as it matches`))
 	}
 	if tests != nil && samples {
-		runSamples(tests, r.Plan, func(line int, err error) { fail(line, "tests", err) })
+		results, err := samplesOf(tests, r.Plan)
+		if err != nil {
+			fail(tests.Line, "tests", err)
+		}
+		for _, s := range results {
+			if s.Err != nil {
+				fail(s.Line, "tests", s.Err)
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return Rule{}, errors.Join(errs...)
 	}
 	r.lines = seen
 	return r, nil
-}
-
-// runSamples kiểm dạng của khoá tests và chạy từng sự kiện giả qua bộ lọc của plan; fail nhận từng chỗ sai cùng dòng
-// của mục đó. plan nil (câu sai) thì chỉ kiểm dạng.
-func runSamples(node *yaml.Node, plan *query.Plan, fail func(line int, err error)) {
-	if node.Kind != yaml.SequenceNode || len(node.Content) > maxSamples {
-		fail(node.Line, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples))
-		return
-	}
-	for i, item := range node.Content {
-		want, event, err := sample(item)
-		if err == nil && plan != nil {
-			var got bool
-			got, err = plan.MatchEvent(event)
-			switch {
-			case err != nil:
-			case got && !want:
-				err = errors.New("the filter matches this event, but the item says no_match")
-			case !got && want:
-				err = errors.New("the filter does not match this event, but the item says match")
-			}
-		}
-		if err != nil {
-			fail(item.Line, fmt.Errorf("item %d: %w", i+1, err))
-		}
-	}
-}
-
-// sample đọc một mục của tests: want là true với "match". event là tên trường và chữ của nó; giá trị null là trường
-// không có.
-func sample(item *yaml.Node) (want bool, event map[string]string, err error) {
-	shape := errors.New("must be {match: {field: value}} or {no_match: {field: value}}")
-	if item.Kind != yaml.MappingNode || len(item.Content) != 2 {
-		return false, nil, shape
-	}
-	verdict, fields := item.Content[0].Value, item.Content[1]
-	if verdict != "match" && verdict != "no_match" || fields.Kind != yaml.MappingNode {
-		return false, nil, shape
-	}
-	event = map[string]string{}
-	for i := 0; i+1 < len(fields.Content); i += 2 {
-		name, v := fields.Content[i].Value, fields.Content[i+1]
-		if _, dup := event[name]; dup {
-			return false, nil, fmt.Errorf("%s: given twice", name)
-		}
-		if v.Kind != yaml.ScalarNode {
-			return false, nil, fmt.Errorf("%s: must be a single value", name)
-		}
-		if v.ShortTag() != "!!null" {
-			event[name] = v.Value
-		} else {
-			event[name] = ""
-		}
-	}
-	return verdict == "match", event, nil
 }
 
 // document trả đối tượng YAML duy nhất của tệp. Tài liệu thứ hai sau "---" là lỗi chứ không bị bỏ
@@ -510,6 +519,21 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return errors.New(`must be 0 or a duration from 1m to 24h, such as "60m"`)
 		}
 		r.Cooldown = d
+	case "kind":
+		// Luật tức thời cần matcher, thứ chưa có (ticket 26). Nhận "realtime" hôm nay là một luật người viết tưởng đang
+		// chạy mà không ai tính, nên từ chối.
+		switch s {
+		case "scheduled":
+		case "realtime":
+			return errors.New(`"realtime" is not supported yet: leave kind out, or write "scheduled"`)
+		default:
+			return errors.New("must be scheduled or realtime")
+		}
+	case "license":
+		if !licenseRe.MatchString(s) {
+			return errors.New("must be an SPDX license identifier, such as MIT")
+		}
+		r.License = s
 	case "author":
 		if utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl) {
 			return fmt.Errorf("must be at most %d characters without control characters", maxNameRunes)

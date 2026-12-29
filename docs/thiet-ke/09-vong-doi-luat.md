@@ -97,6 +97,8 @@ tests:
   - no_match: {class_uid: 3002, status_id: 1}
 ```
 
+**Từ ticket 17 và 18 của giai đoạn 3B** tệp luật có thêm `kind`, `license`, và tệp nằm trong Git đòi mẫu ở hai bên: [LLD 11c](11c-tep-luat-va-git.md).
+
 Mỗi mục là **một** sự kiện giả; trường không khai là rỗng; chạy bộ lọc của luật bằng đúng bộ so Go của `internal/query`. Chạy lúc lưu, lúc gieo và lúc `rule validate`; `jobs` không chạy, để một test sai không tắt luật đang canh. Ngưỡng sau `stats` không thử được.
 
 **Lệnh nào dùng được trong luật.** Một trong hai dạng:

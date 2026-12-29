@@ -4,6 +4,8 @@
 id: thu-duong-di
 version: 1
 name: Bài thử của siemctl smoke
+author: siem-go
+license: MIT
 severity: info
 mode: alert
 every: 30s
@@ -12,3 +14,8 @@ entity: [device.hostname]
 query: |
   source_id=smoke device.hostname!=siem-go
   | stats count() as lan by device.hostname
+tests:
+  - match: {source_id: smoke, device.hostname: may-thu}
+  - match: {source_id: smoke, device.hostname: web-01}
+  - no_match: {source_id: smoke, device.hostname: siem-go} # sự kiện thử mỗi mười giây của jobs
+  - no_match: {source_id: web-01, device.hostname: may-thu}

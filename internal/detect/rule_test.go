@@ -445,7 +445,14 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("a: &a [*a]\n"))
 	f.Add([]byte("query: '* | stats count() by user.name'\nentity: [user.name]\n"))
 	f.Add([]byte(validRule + "tests:\n  - match: {status_id: 2, src_endpoint.ip: 1.2.3.4}\ntechnique: [T1110]\ncooldown: 0\n"))
+	f.Add([]byte(validRule + "kind: scheduled\nlicense: MIT\ntests:\n  - no_match: {class_uid: 3001}\n"))
+	f.Add([]byte(validRule + "tests: [[], {match: 1}, {no_match: {a: [b]}}]\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
+		// Hai lệnh đọc tệp trong Git đi thêm hai đường: mức kiểm chặt và chạy riêng từng mẫu. Cả hai không được panic.
+		if r, err := detect.ParseUntested("x.yaml", data); err == nil {
+			_, _ = detect.RunSamples(r)
+		}
+		_, _ = detect.Check("x.yaml", data)
 		r, err := detect.Parse("x.yaml", data)
 		if err != nil {
 			return

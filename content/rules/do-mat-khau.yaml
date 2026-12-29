@@ -4,6 +4,8 @@
 id: do-mat-khau
 version: 2
 name: Dò mật khẩu SSH
+author: siem-go
+license: MIT
 severity: high
 mode: alert
 every: 1m
@@ -14,3 +16,8 @@ query: |
   class_uid=3002 status_id=2
   | stats count() as lan by src_endpoint.ip
   | where lan >= 10
+tests:
+  - match: {class_uid: 3002, status_id: 2, src_endpoint.ip: 45.9.1.2, user.name: root}
+  - match: {class_uid: 3002, status_id: 2, src_endpoint.ip: "2001:db8::7"}
+  - no_match: {class_uid: 3002, status_id: 1, src_endpoint.ip: 45.9.1.2, user.name: deploy} # đăng nhập được
+  - no_match: {class_uid: 3001, status_id: 2, src_endpoint.ip: 45.9.1.2}                     # không phải đăng nhập

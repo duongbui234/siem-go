@@ -63,7 +63,7 @@ var commandKinds = map[string]string{
 	"apikey create": writes, "apikey revoke": writes, "apikey list": reads,
 	"audit list": reads, "audit verify": reads, "audit restored": writesIn, // cần kho sự kiện: internal/e2e/auditcopy_test.go
 	"install timezone": writes,
-	"query":            reads, "rule validate": reads, "rule status": reads,
+	"query":            reads, "rule validate": reads, "rule test": reads, "rule status": reads,
 }
 
 // usageCommands tách tên mọi lệnh từ dòng hướng dẫn mà siemctl in ra: các chữ thường đứng đầu mỗi dòng, sau khi

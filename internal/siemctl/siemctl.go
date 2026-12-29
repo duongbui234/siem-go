@@ -5,8 +5,8 @@
 // mục 3.8). `siemctl source ...` quản nguồn log và chứng chỉ của
 // chúng, `siemctl source address` khai địa chỉ của thiết bị chỉ biết syslog không mã hoá (LLD 10 mục 3.11), `siemctl source health` nói nguồn nào im hay gửi log hỏng (LLD 06 mục 3.6), `siemctl token ...` quản token (LLD 03 mục 3.2); `block` và `unblock` của hai nhóm đó ghi tệp
 // chặn khẩn trên máy (mục 3.6). `siemctl query` gọi REST bằng khoá API (LLD 08 mục 3.2).
-// `siemctl rule validate` kiểm tệp luật, không nối tới đâu cả; `rule status` đọc trạng thái chạy
-// (mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
+// `siemctl rule validate` kiểm tệp luật và `rule test` chạy mẫu của chúng, không nối tới đâu cả (LLD 11c mục 3.3); `rule
+// status` đọc trạng thái chạy (LLD 04 mục 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bản lưu dùng
 // được không và đã tới đâu, `archive verify` tải tệp về băm lại, `archive ack` xác nhận đã xem chỗ bị phá (mục 3.10 tới 3.12). `siemctl backup run`
@@ -118,7 +118,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl audit verify [-config path] [-chain-only]
        siemctl audit restored [-config path]
        siemctl query [-url address] [-ca file] [-config path] [-from <time>] [-to <time>] '<query>'
-       siemctl rule validate [dir]
+       siemctl rule validate|test [dir]
        siemctl rule status`
 
 // installLock là khoá advisory của PostgreSQL mà `migrate up` giữ trong lúc đọc rồi ghi mã bản cài.
