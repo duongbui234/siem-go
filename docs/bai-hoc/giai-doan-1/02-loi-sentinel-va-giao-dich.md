@@ -16,9 +16,9 @@ source bastion created
 $ bin/siemctl source create web-09 -parser syslog3164 -tz Asia/Ho_Chi_Minh
 source web-09 created
 $ bin/siemctl source list
-SOURCE   PARSER      TIMEZONE          CLASS  CREATED
-bastion  sshd        UTC               0      2026-12-24T09:38:39Z
-web-09   syslog3164  Asia/Ho_Chi_Minh  0      2026-12-24T09:38:39Z
+SOURCE   PARSER      TIMEZONE          CLASS  CREATED               MASK
+bastion  sshd        UTC               0      2026-12-24T09:38:39Z  on
+web-09   syslog3164  Asia/Ho_Chi_Minh  0      2026-12-24T09:38:39Z  on
 ```
 
 Lời báo `source bastion created` đi ra stderr. Stdout chỉ có dữ liệu người dùng hỏi, như bảng của `list`.

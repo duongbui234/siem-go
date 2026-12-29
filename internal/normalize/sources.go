@@ -28,6 +28,7 @@ type Source struct {
 	Parser   string           // tên parser gán cho nguồn
 	Location *time.Location   // múi giờ cho định dạng không ghi múi giờ (RFC 3164); không nil
 	Policy   retention.Policy // lớp thời hạn
+	NoMask   bool             // nguồn tắt việc che bí mật; giá trị zero là che (T-39)
 }
 
 // Sources là thứ duy nhất Process biết về nguồn. ok = false nghĩa là không có nguồn đó; khi ấy

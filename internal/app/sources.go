@@ -138,7 +138,9 @@ func (t *sourceTable) Find(sourceID string) (normalize.Source, bool) {
 	if !ok {
 		return normalize.Source{}, false
 	}
-	return normalize.Source{Parser: src.Parser, Location: t.location(src.Timezone), Policy: policyOf(table, src.StorageClass)}, true
+	return normalize.Source{
+		Parser: src.Parser, Location: t.location(src.Timezone), Policy: policyOf(table, src.StorageClass), NoMask: src.NoMask,
+	}, true
 }
 
 // Fallback thực hiện normalize.Table: lớp thời hạn 0 của bảng đang giữ.

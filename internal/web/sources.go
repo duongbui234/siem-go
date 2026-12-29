@@ -64,6 +64,8 @@ type sourceForm struct {
 	// Was* là giá trị form đã hiện cho người dùng lúc mở trang sửa. Nút lưu chỉ ghi những trường khác chúng, nên một form
 	// mở từ lâu không đè thay đổi người khác vừa làm ở trường người này không đụng tới.
 	WasParser, WasTimezone, WasClass, WasSilent string
+	NoMask                                      bool
+	WasNoMask                                   string
 }
 
 // selectOption là một mục của ô chọn.
@@ -115,6 +117,7 @@ type tokenData struct {
 // sourceValues là chữ trên form nguồn, đúng như người dùng gửi.
 type sourceValues struct {
 	id, parser, timezone, class, silent string
+	noMask                              string // ô "không che": rỗng là che
 }
 
 // sourceAttempt là một lần gửi form nguồn không thành: chữ để điền lại và lời báo.
@@ -141,16 +144,20 @@ func durationInput(d time.Duration) string {
 
 // valuesOf trả chữ trên form của một nguồn đang lưu.
 func valuesOf(info api.SourceInfo) sourceValues {
+	noMask := ""
+	if !info.MaskSecrets {
+		noMask = "on"
+	}
 	return sourceValues{
 		id: info.ID, parser: info.Parser, timezone: info.Timezone, class: strconv.Itoa(info.StorageClass),
-		silent: durationInput(info.Silent),
+		silent: durationInput(info.Silent), noMask: noMask,
 	}
 }
 
 // settings đổi chữ trên form thành giá trị của nguồn. Lỗi là câu nói với người dùng; giá trị có hợp lệ không (parser,
 // múi giờ, ngưỡng tối thiểu) do kho kiểm.
 func (v sourceValues) settings() (api.SourceSettings, error) {
-	out := api.SourceSettings{ID: v.id, Parser: v.parser, Timezone: strings.TrimSpace(v.timezone)}
+	out := api.SourceSettings{ID: v.id, Parser: v.parser, Timezone: strings.TrimSpace(v.timezone), NoMask: v.noMask != ""}
 	class, err := strconv.Atoi(v.class)
 	if err != nil {
 		return out, errors.New("chọn một lớp thời hạn")
@@ -236,12 +243,28 @@ func unnamedText(info api.SourceInfo) string {
 	return fmt.Sprintf("%d trên %d lô", info.Unnamed, info.Batches)
 }
 
+// maskFact là dòng "Che bí mật" của trang một nguồn. Lời nào về việc che cũng phải nói nó che theo mẫu, để không ai tin
+// rằng kho không còn bí mật nào.
+func maskFact(on bool) sourceFact {
+	if !on {
+		return sourceFact{
+			Label: "Che mật khẩu, token", Value: "đã tắt", Bad: true,
+			Note: "Mật khẩu và token trong dòng log của nguồn này được lưu nguyên, ai tìm cũng thấy.",
+		}
+	}
+	return sourceFact{
+		Label: "Che mật khẩu, token", Value: "đang che",
+		Note: "Che theo mẫu, không phải che hết: bí mật viết dạng lạ hay đã mã hoá thì vẫn vào kho.",
+	}
+}
+
 // sourceForms dựng form tạo (info nil) hay sửa của một nguồn từ chữ values và các lựa chọn của bản cài. Giá trị đang
 // chọn mà bản cài không còn khai vẫn có trong ô, để bấm lưu không đổi nó lúc nào không hay.
 func sourceForms(opts api.SourceOptions, values, was sourceValues, create bool) *sourceForm {
 	form := &sourceForm{
 		Action: "/sources", Create: create, ID: values.id, Timezone: values.timezone, SilentAfter: values.silent,
 		WasParser: was.parser, WasTimezone: was.timezone, WasClass: was.class, WasSilent: was.silent,
+		NoMask: values.noMask != "", WasNoMask: was.noMask,
 	}
 	if !create {
 		form.Action = "/sources/" + url.PathEscape(was.id)
@@ -351,7 +374,7 @@ func postedValues(r *http.Request, prefix string) sourceValues {
 	return sourceValues{
 		id: r.PostForm.Get(prefix + "id"), parser: r.PostForm.Get(prefix + "parser"),
 		timezone: r.PostForm.Get(prefix + "timezone"), class: r.PostForm.Get(prefix + "class"),
-		silent: r.PostForm.Get(prefix + "silent_after"),
+		silent: r.PostForm.Get(prefix + "silent_after"), noMask: r.PostForm.Get(prefix + "no_mask"),
 	}
 }
 
@@ -437,6 +460,7 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		{Label: "Sự kiện đọc không ra, 24 giờ", Value: errorsText, Bad: errorsBad},
 		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info)},
 		{Label: "Tạo lúc", Value: localtime.Format(info.CreatedAt, zone)},
+		maskFact(info.MaskSecrets),
 	}
 	if info.Unnamed > 0 {
 		data.Facts[4].Note = "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +

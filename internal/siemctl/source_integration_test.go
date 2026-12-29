@@ -51,14 +51,14 @@ func listSources(t *testing.T, env []string) []string {
 		t.Fatalf("source list: %v\n%s", err, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	if got := strings.Fields(lines[0]); !cmp.Equal(got, []string{"SOURCE", "PARSER", "TIMEZONE", "CLASS", "CREATED"}) {
+	if got := strings.Fields(lines[0]); !cmp.Equal(got, []string{"SOURCE", "PARSER", "TIMEZONE", "CLASS", "CREATED", "MASK"}) {
 		t.Fatalf("dòng tiêu đề = %q", lines[0])
 	}
 	var rows []string
 	for _, l := range lines[1:] {
 		f := strings.Fields(l)
-		if len(f) != 5 {
-			t.Fatalf("dòng %q không đủ năm cột", l)
+		if len(f) != 6 {
+			t.Fatalf("dòng %q không đủ sáu cột", l)
 		}
 		rows = append(rows, strings.Join(f[:4], " "))
 	}
@@ -244,6 +244,39 @@ func TestSourceUpdate_ChangesOnlyGivenFlags(t *testing.T) {
 		})
 	}
 	unchanged(t, pg, before, int64(len(steps)))
+}
+
+// TestSourceMask_Flag_T39: nguồn mới được che, `-mask=false` tắt, `-mask` bật lại, và `update` không nhắc cờ thì giữ
+// nguyên. Cột MASK của `source list` là chỗ người vận hành thấy nguồn nào đang giữ nguyên mật khẩu.
+func TestSourceMask_Flag_T39(t *testing.T) {
+	t.Parallel()
+	env := sourceEnv(testkit.MigratedPostgres(t))
+	column := func(args ...string) string {
+		t.Helper()
+		if _, stderr, err := ctl(t, env, append([]string{"source"}, args...)...); err != nil {
+			t.Fatalf("source %v: %v\n%s", args, err, stderr)
+		}
+		out, stderr, err := ctl(t, env, "source", "list")
+		if err != nil {
+			t.Fatalf("source list: %v\n%s", err, stderr)
+		}
+		f := strings.Fields(strings.Split(out, "\n")[1])
+		return f[len(f)-1]
+	}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"create", "web", "-parser", "sshd", "-mask=false"}, "off"},
+		{[]string{"update", "web", "-tz", "Asia/Tokyo"}, "off"},
+		{[]string{"update", "web", "-mask"}, "on"},
+		{[]string{"update", "web", "-parser", "syslog5424"}, "on"},
+		{[]string{"update", "web", "-mask=false"}, "off"},
+	} {
+		if got := column(tt.args...); got != tt.want {
+			t.Errorf("sau source %v: cột MASK = %q, muốn %q", tt.args, got, tt.want)
+		}
+	}
 }
 
 // TestSourceCreate_AtCeiling: đủ trần số nguồn thì `source create` từ chối với mã 1 và không ghi gì.

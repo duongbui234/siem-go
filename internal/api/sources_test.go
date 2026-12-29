@@ -154,15 +154,19 @@ func TestSources_Create(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"vắng ngưỡng": {
 			`{"id":"web-1","parser":"sshd"}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:false}",
 		},
 		"không canh": {
 			`{"id":"web-1","parser":"sshd","timezone":"Asia/Ho_Chi_Minh","storage_class":1,"silent_after":""}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:0s}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:0s NoMask:false}",
+		},
+		"tắt che bí mật": {
+			`{"id":"web-1","parser":"sshd","mask_secrets":false}`,
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:true}",
 		},
 		"ngưỡng riêng": {
 			`{"id":"web-1","parser":"sshd","silent_after":"38h"}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:38h0m0s}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:38h0m0s NoMask:false}",
 		},
 	} {
 		f := &fakeSourceStore{}

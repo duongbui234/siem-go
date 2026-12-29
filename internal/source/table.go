@@ -155,13 +155,14 @@ func readClasses(ctx context.Context, tx pgx.Tx, into map[int]int) error {
 // đứng.
 func (l *Loader) readSources(ctx context.Context, tx pgx.Tx, into map[string]Source) error {
 	rows, err := tx.Query(ctx,
-		"SELECT source_id, parser, timezone, storage_class, created_at FROM siem.sources LIMIT $1", MaxSources+1)
+		"SELECT source_id, parser, timezone, storage_class, created_at, NOT mask_secrets FROM siem.sources LIMIT $1",
+		MaxSources+1)
 	if err != nil {
 		return err
 	}
 	var src Source
 	var bad []string
-	_, err = pgx.ForEachRow(rows, []any{&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.NoMask}, func() error {
 		if _, err := time.LoadLocation(src.Timezone); err != nil {
 			bad = append(bad, src.ID)
 			src.Timezone = "UTC"

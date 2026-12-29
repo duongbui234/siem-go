@@ -30,7 +30,7 @@ func AddressDetail(sourceID string, ch Channel, cidr netip.Prefix) map[string]st
 func CreateDetail(src Source) map[string]any {
 	return map[string]any{
 		"parser": src.Parser, "timezone": src.Timezone, "storage_class": src.StorageClass,
-		"silent_after": silentText(src.SilentAfter),
+		"silent_after": silentText(src.SilentAfter), "mask_secrets": !src.NoMask,
 	}
 }
 
@@ -48,6 +48,9 @@ func ChangeDetail(c Change) map[string]any {
 	}
 	if c.SilentAfter != nil {
 		detail["silent_after"] = silentText(*c.SilentAfter)
+	}
+	if c.Mask != nil {
+		detail["mask_secrets"] = *c.Mask
 	}
 	return detail
 }

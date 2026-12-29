@@ -65,6 +65,7 @@ type SourceSettings struct {
 	Timezone     string
 	StorageClass int
 	SilentAfter  time.Duration // 0 là không canh im lặng
+	NoMask       bool          // tắt che mật khẩu và token; giá trị zero là che (T-39)
 }
 
 // SourceIdentity là một token hay chứng chỉ của nguồn, gọi bằng mã ngắn. Kho không giữ token nên không có gì để lộ.
@@ -150,6 +151,7 @@ type SourceInfo struct {
 	Timezone     string           `json:"timezone"`
 	StorageClass int              `json:"storage_class"`
 	SilentAfter  string           `json:"silent_after,omitempty"` // vắng là không canh
+	MaskSecrets  bool             `json:"mask_secrets"`           // che mật khẩu và token trước khi lưu
 	CreatedAt    time.Time        `json:"created_at"`
 	Identities   []SourceIdentity `json:"identities"`
 	LastSeen     *time.Time       `json:"last_seen,omitempty"`
@@ -220,7 +222,7 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 		out[i] = SourceInfo{
 			ID: r.ID, Parser: r.Parser, Timezone: r.Timezone, StorageClass: r.StorageClass, CreatedAt: r.CreatedAt.UTC(),
 			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
-			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0,
+			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0, MaskSecrets: !r.NoMask,
 		}
 		if r.SilentAfter > 0 {
 			out[i].SilentAfter = r.SilentAfter.String()

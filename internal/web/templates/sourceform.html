@@ -8,6 +8,7 @@
 <input type="hidden" name="was_timezone" value="{{.WasTimezone}}">
 <input type="hidden" name="was_class" value="{{.WasClass}}">
 <input type="hidden" name="was_silent_after" value="{{.WasSilent}}">
+<input type="hidden" name="was_no_mask" value="{{.WasNoMask}}">
 {{- end}}
 <label for="parser">Parser</label>
 <select id="parser" name="parser" required>
@@ -25,6 +26,7 @@
 </select>
 <label for="silent_after">Báo khi im quá (như 8m hay 38h; để trống là không canh)</label>
 <input id="silent_after" type="text" name="silent_after" value="{{.SilentAfter}}">
+<label><input type="checkbox" name="no_mask" value="on"{{if .NoMask}} checked{{end}}> Không che mật khẩu và token (mặc định là che, theo mẫu)</label>
 <p class="actions"><button type="submit">{{if .Create}}Tạo nguồn{{else}}Lưu{{end}}</button></p>
 </form>
 {{- end}}

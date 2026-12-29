@@ -118,7 +118,7 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 
 // settingsOf đổi một nguồn của kho thành phần người dùng đặt được.
 func settingsOf(s source.Source) api.SourceSettings {
-	out := api.SourceSettings{ID: s.ID, Parser: s.Parser, Timezone: s.Timezone, StorageClass: s.StorageClass}
+	out := api.SourceSettings{ID: s.ID, Parser: s.Parser, Timezone: s.Timezone, StorageClass: s.StorageClass, NoMask: s.NoMask}
 	if s.SilentAfter != nil {
 		out.SilentAfter = *s.SilentAfter
 	}
@@ -151,6 +151,7 @@ func (a sourceAdmin) record(ctx context.Context, by api.Caller, action, object s
 func (a sourceAdmin) Create(ctx context.Context, by api.Caller, in api.SourceSettings) error {
 	src := source.Source{
 		ID: in.ID, Parser: in.Parser, Timezone: in.Timezone, StorageClass: in.StorageClass, SilentAfter: silence(in.SilentAfter),
+		NoMask: in.NoMask,
 	}
 	return a.record(ctx, by, source.ActionCreate, in.ID, func(store *source.Store, e *audit.Entry) error {
 		e.Detail = source.CreateDetail(src)
@@ -172,6 +173,9 @@ func (a sourceAdmin) Update(ctx context.Context, by api.Caller, was, in api.Sour
 	}
 	if in.StorageClass != was.StorageClass {
 		c.StorageClass = &in.StorageClass
+	}
+	if in.NoMask != was.NoMask {
+		c.Mask = new(!in.NoMask)
 	}
 	if in.SilentAfter != was.SilentAfter {
 		c.SilentAfter = new(silence(in.SilentAfter))

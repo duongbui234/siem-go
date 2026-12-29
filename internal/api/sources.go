@@ -51,13 +51,14 @@ func (h *Handler) createSource(r *http.Request, by Caller) ([]byte, *apiError) {
 	if apiErr := h.checkReady(); apiErr != nil {
 		return nil, apiErr
 	}
-	const want = `The body must be JSON {"id": …, "parser": …, "timezone": optional, "storage_class": optional, "silent_after": optional such as "30m", or "" to not watch}`
+	const want = `The body must be JSON {"id": …, "parser": …, "timezone": optional, "storage_class": optional, "silent_after": optional such as "30m", or "" to not watch, "mask_secrets": optional, true by default}`
 	var body struct {
 		ID           string  `json:"id"`
 		Parser       string  `json:"parser"`
 		Timezone     string  `json:"timezone"`
 		StorageClass int     `json:"storage_class"`
 		SilentAfter  *string `json:"silent_after"`
+		MaskSecrets  *bool   `json:"mask_secrets"` // vắng là che
 	}
 	if apiErr := decodeObject(r.Body, &body, want); apiErr != nil {
 		return nil, apiErr
@@ -81,7 +82,10 @@ func (h *Handler) createSource(r *http.Request, by Caller) ([]byte, *apiError) {
 		}
 		silent = options.DefaultSilentAfter
 	}
-	in := SourceSettings{ID: body.ID, Parser: body.Parser, Timezone: body.Timezone, StorageClass: body.StorageClass, SilentAfter: silent}
+	in := SourceSettings{
+		ID: body.ID, Parser: body.Parser, Timezone: body.Timezone, StorageClass: body.StorageClass, SilentAfter: silent,
+		NoMask: body.MaskSecrets != nil && !*body.MaskSecrets,
+	}
 	if err := h.sourceDesk.Create(r.Context(), by, in); err != nil {
 		return nil, h.deskError(r.Context(), err)
 	}

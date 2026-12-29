@@ -5,6 +5,7 @@ package source_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -346,5 +347,61 @@ func TestStore_UserParserIsAccepted(t *testing.T) {
 	err := store.UpdateSource(ctx, bastion.ID, source.Change{Parser: &missing})
 	if !errors.Is(err, source.ErrUnknownParser) || !strings.Contains(err.Error(), "this binary has sshd; added here: app-login") {
 		t.Errorf("sửa sang tên lạ: %v", err)
+	}
+}
+
+// TestStore_MaskSwitch_T39: nguồn mới được che, công tắc đi qua kho và bản chụp, và role siem_api (web và REST) đổi được
+// nó: cột mới cần GRANT riêng (migration 00044).
+func TestStore_MaskSwitch_T39(t *testing.T) {
+	t.Parallel()
+	admin := testkit.MigratedPostgres(t)
+	testkit.InstallPostgres(t, admin) // bản chụp cần mã bản cài
+	api := source.NewStore(connect(t, testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword)), parsers)
+	ctx := t.Context()
+	noMask := func(id string) bool {
+		t.Helper()
+		list, err := api.Sources(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, _, err := source.NewLoader(connect(t, admin), slog.New(slog.DiscardHandler)).Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range list {
+			if s.ID == id {
+				if loaded.Sources[id].NoMask != s.NoMask {
+					t.Fatalf("bản chụp nói NoMask=%v, bảng nói %v", loaded.Sources[id].NoMask, s.NoMask)
+				}
+				return s.NoMask
+			}
+		}
+		t.Fatalf("không thấy nguồn %s", id)
+		return false
+	}
+
+	open := bastion
+	open.ID, open.NoMask = "gateway", true
+	if err := api.CreateSource(ctx, bastion); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.CreateSource(ctx, open); err != nil {
+		t.Fatal(err)
+	}
+	if noMask(bastion.ID) || !noMask(open.ID) {
+		t.Fatal("nguồn tạo ra không mang đúng công tắc")
+	}
+	off, on := false, true
+	if err := api.UpdateSource(ctx, bastion.ID, source.Change{Mask: &off}); err != nil {
+		t.Fatalf("tắt che bằng siem_api: %v", err)
+	}
+	if !noMask(bastion.ID) {
+		t.Error("tắt che mà vẫn che")
+	}
+	if err := api.UpdateSource(ctx, bastion.ID, source.Change{Mask: &off}); !errors.Is(err, source.ErrUnchanged) {
+		t.Errorf("tắt lần hai: %v", err)
+	}
+	if err := api.UpdateSource(ctx, bastion.ID, source.Change{Mask: &on}); err != nil || noMask(bastion.ID) {
+		t.Errorf("bật lại: %v", err)
 	}
 }

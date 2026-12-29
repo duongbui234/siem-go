@@ -147,10 +147,10 @@ func TestSourceAdmin_SameRulesAndAuditAsSiemctl(t *testing.T) {
 		revokedAt, _ = lines[len(lines)-1].Detail["revoked_at"].(string)
 	}
 	want := []auditLine{
-		{"qt-1", "source.create", "web-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": "8m0s"}},
+		{"qt-1", "source.create", "web-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": "8m0s", "mask_secrets": true}},
 		{"qt-1", "source.update", "web-1", map[string]any{"timezone": "Asia/Tokyo", "silent_after": nil}},
 		{"qt-1", "token.create", short, map[string]any{"source": "web-1"}},
-		{"qt-1", "source.create", "db-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": nil}},
+		{"qt-1", "source.create", "db-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": nil, "mask_secrets": true}},
 		{"qt-1", "token.revoke", short, map[string]any{"source": "web-1", "revoked_at": revokedAt}},
 	}
 	if diff := cmp.Diff(want, lines); diff != "" {

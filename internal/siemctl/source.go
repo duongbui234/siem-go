@@ -56,6 +56,7 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 	parser := flags.String("parser", "", "parser of the source")
 	timezone := flags.String("tz", "", "IANA timezone of log lines without one")
 	class := flags.Int("class", 0, "storage class")
+	mask := flags.Bool("mask", true, "hide passwords and tokens before storing; -mask=false keeps them")
 	silent := flags.String("silent-after", "", "open an issue when the source sends nothing for this long, for example 30m or 38h; empty stops watching it")
 	if err := parseFlags(flags, rest, 0); err != nil {
 		return sourceCommand{}, err
@@ -71,6 +72,8 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 			cmd.change.StorageClass = class
 		case "silent-after":
 			cmd.change.SilentAfter = new(*time.Duration)
+		case "mask":
+			cmd.change.Mask = mask
 		}
 	})
 	// Cờ có gõ mà rỗng là "thôi canh", khác với "0 phút", vốn không phải một ngưỡng dùng được.
@@ -101,6 +104,9 @@ func (c sourceCommand) newSource() source.Source {
 	}
 	if c.change.StorageClass != nil {
 		src.StorageClass = *c.change.StorageClass
+	}
+	if c.change.Mask != nil {
+		src.NoMask = !*c.change.Mask
 	}
 	return src
 }
@@ -221,9 +227,14 @@ func asUsage(err error) error {
 func printSources(out io.Writer, sources []source.Source) error {
 	// tabwriter giữ lại cả bảng rồi mới căn cột theo ô rộng nhất, nên lỗi ghi chỉ lộ ra ở Flush.
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "SOURCE\tPARSER\tTIMEZONE\tCLASS\tCREATED")
+	_, _ = fmt.Fprintln(w, "SOURCE\tPARSER\tTIMEZONE\tCLASS\tCREATED\tMASK")
 	for _, s := range sources {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", s.ID, s.Parser, s.Timezone, s.StorageClass, s.CreatedAt.UTC().Format(time.RFC3339))
+		mask := "on"
+		if s.NoMask {
+			mask = "off"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", s.ID, s.Parser, s.Timezone, s.StorageClass,
+			s.CreatedAt.UTC().Format(time.RFC3339), mask)
 	}
 	return w.Flush()
 }

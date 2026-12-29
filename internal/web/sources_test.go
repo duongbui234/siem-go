@@ -281,7 +281,7 @@ func TestWeb_Source_TokenShownOnce(t *testing.T) {
 	if code != http.StatusSeeOther || location != "/sources/web-1?created=1" {
 		t.Fatalf("tạo nguồn = %d %q %s", code, location, body)
 	}
-	want := []string{"create {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:38h0m0s}"}
+	want := []string{"create {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:38h0m0s NoMask:false}"}
 	if diff := cmp.Diff(want, f.store.writes); diff != "" {
 		t.Errorf("kho nhận (-muốn +có):\n%s", diff)
 	}
@@ -447,6 +447,32 @@ func TestWeb_Sources_Permissions(t *testing.T) {
 	f := newSources(t, principal("xem-1", auth.RoleViewer), &fakeSources{records: records}, nil)
 	if code, _, body := page(t, f.h, "/sources"); code != http.StatusForbidden || strings.Contains(body, `href="/sources`) {
 		t.Errorf("viewer = %d %s", code, body)
+	}
+}
+
+// TestWeb_Source_NoMask_T39: ô "không che" đi tới kho ở cả form tạo lẫn form sửa, và trang nguồn đang che nói rõ che theo
+// mẫu chứ không che hết.
+func TestWeb_Source_NoMask_T39(t *testing.T) {
+	t.Parallel()
+	f := newSources(t, admin(), &fakeSources{}, nil)
+	code, _, _, body := post(t, f.h, "/sources", url.Values{
+		"id": {"web-1"}, "parser": {"sshd"}, "timezone": {"UTC"}, "class": {"0"}, "no_mask": {"on"},
+	})
+	if code != http.StatusSeeOther {
+		t.Fatalf("tạo nguồn = %d %s", code, body)
+	}
+	want := []string{"create {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:0s NoMask:true}"}
+	if diff := cmp.Diff(want, f.store.writes); diff != "" {
+		t.Errorf("kho nhận (-muốn +có):\n%s", diff)
+	}
+
+	on := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{sourceRecord("web-1", 8*time.Minute, -1)}}, nil)
+	_, doc, body := page(t, on.h, "/sources/web-1")
+	if !strings.Contains(body, "không phải che hết") {
+		t.Errorf("trang nguồn không nói che theo mẫu:\n%s", body)
+	}
+	if got := hiddenValue(t, doc, "/sources/web-1", "was_no_mask"); !slices.Equal(got, []string{""}) {
+		t.Errorf("was_no_mask = %v", got)
 	}
 }
 

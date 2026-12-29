@@ -147,7 +147,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `ingest`    | Cửa nhận HTTP và syslog (TLS, và TCP, UDP không mã hoá theo địa chỉ đã khai), hạn mức, ghi Kafka; đếm lô theo nguồn, địa chỉ lạ và gói UDP theo phút trong bộ nhớ     | có          |
 | `source`    | Nguồn, token, chứng chỉ, địa chỉ syslog đã khai và địa chỉ lạ trong PostgreSQL; đọc cả bảng cho bản chụp; số lô theo ngày; số gói UDP theo phút; tên việc và chi tiết kiểm toán của nguồn | có          |
 | `snapshot`  | Bản chụp có phiên bản: đọc cả bảng, kiểm, đổi nguyên tử, lưu đĩa. Dùng cho nguồn, parser, luật | có          |
-| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding) và bản sao của dòng kiểm toán. Gói con `decl` chạy tệp parser, `gate` chạy sáu cổng kiểm parser | có          |
+| `normalize` | Bản ghi thô → sự kiện OCSF. Hàm thuần nằm riêng, không I/O; dựng cả tín hiệu (Detection Finding) và bản sao của dòng kiểm toán; che bí mật trước khi parser đọc. Gói con `decl` chạy tệp parser, `gate` chạy sáu cổng kiểm parser | có          |
 | `retention` | Quy tắc hạn giữ log: sự kiện hết hạn lúc nào, kho có giữ đúng số ngày đã khai không. Không I/O | có          |
 | `sink`      | Khai báo dải offset, gom lô, ghi kho; ghi lại cùng dải thì không nhân đôi                               | có          |
 | `query`     | Ngôn ngữ truy vấn: biên dịch, ngữ nghĩa lọc, bộ tính bằng Go. Không I/O                                | có          |

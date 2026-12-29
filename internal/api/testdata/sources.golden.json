@@ -6,6 +6,7 @@
       "timezone": "UTC",
       "storage_class": 0,
       "silent_after": "8m0s",
+      "mask_secrets": true,
       "created_at": "2026-12-28T09:00:00Z",
       "identities": [
         {
@@ -23,6 +24,7 @@
       "parser": "sshd",
       "timezone": "Asia/Ho_Chi_Minh",
       "storage_class": 1,
+      "mask_secrets": true,
       "created_at": "2026-12-28T09:00:00Z",
       "identities": [],
       "batches_7d": 0,

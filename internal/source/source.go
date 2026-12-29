@@ -66,6 +66,9 @@ type Source struct {
 	Timezone     string    `json:"timezone"`      // tên IANA như "UTC" hay "Asia/Ho_Chi_Minh", cho log không ghi múi giờ
 	StorageClass int       `json:"storage_class"` // lớp thời hạn, 0 tới 7
 	CreatedAt    time.Time `json:"created_at"`
+	// NoMask tắt việc che mật khẩu và token của nguồn (T-39). Đặt ngược để giá trị zero là che: bản chụp trên đĩa của bản
+	// cũ không có trường này, và người tạo nguồn không nói gì thì phải được che.
+	NoMask bool `json:"no_mask,omitempty"`
 	// SilentAfter là ngưỡng im lặng: quá ngần ấy không có log nào thì là một sự cố. nil là không canh, và là giá trị zero, nên người tạo nguồn phải nói ra
 	// DefaultSilentAfter. Không vào bản chụp trên đĩa: chỉ jobs cần nó, và jobs đọc thẳng PostgreSQL.
 	SilentAfter *time.Duration `json:"-"`
@@ -83,6 +86,7 @@ type Change struct {
 	Parser       *string
 	Timezone     *string
 	StorageClass *int
+	Mask         *bool // che bí mật trước khi lưu
 	// SilentAfter có ba trạng thái: nil là giữ nguyên, trỏ tới nil là thôi canh, trỏ tới một số là ngưỡng mới.
 	SilentAfter **time.Duration
 }
@@ -148,8 +152,9 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 			return err
 		}
 		_, err := tx.Exec(ctx,
-			"INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after) VALUES ($1, $2, $3, $4, $5)",
-			src.ID, src.Parser, src.Timezone, src.StorageClass, src.SilentAfter)
+			`INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after, mask_secrets)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			src.ID, src.Parser, src.Timezone, src.StorageClass, src.SilentAfter, !src.NoMask)
 		return err
 	})
 	if err != nil {
@@ -178,12 +183,13 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 				parser = coalesce($2, parser),
 				timezone = coalesce($3, timezone),
 				storage_class = coalesce($4, storage_class),
-				silent_after = CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END
+				silent_after = CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END,
+				mask_secrets = coalesce($7, mask_secrets)
 			WHERE source_id = $1
-			  AND (parser, timezone, storage_class, silent_after) IS DISTINCT FROM (coalesce($2, parser),
+			  AND (parser, timezone, storage_class, silent_after, mask_secrets) IS DISTINCT FROM (coalesce($2, parser),
 				coalesce($3, timezone), coalesce($4, storage_class),
-				CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END)`,
-			id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent)
+				CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END, coalesce($7, mask_secrets))`,
+			id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent, c.Mask)
 		if err != nil {
 			return err
 		}
@@ -209,14 +215,15 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 // Sources trả mọi nguồn, xếp theo tên.
 func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 	rows, err := s.db.Query(ctx,
-		"SELECT source_id, parser, timezone, storage_class, created_at, silent_after FROM siem.sources ORDER BY source_id")
+		`SELECT source_id, parser, timezone, storage_class, created_at, silent_after, NOT mask_secrets
+		FROM siem.sources ORDER BY source_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
 	}
 	// CollectRows đóng rows và trả cả lỗi xảy ra giữa chừng khi đọc.
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Source, error) {
 		var src Source
-		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.SilentAfter)
+		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.SilentAfter, &src.NoMask)
 		return src, err
 	})
 	if err != nil {

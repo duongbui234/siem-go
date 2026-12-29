@@ -12,8 +12,16 @@
 
 **Kiểm nhanh:** gửi `password=abc123`: không tìm thấy `abc123` ở đâu trong kho
 
-- [ ] `TestMask_AllSurfaces_T39`: không còn ở `raw_data`, `ocsf_json`, `unmapped`, `events.norm`
+- [x] `TestMask_AllSurfaces_T39`: không còn ở `raw_data`, `ocsf_json`, `unmapped`, `events.norm`
 - [ ] `sample` chọn theo `event_id`: đọc lại Kafka giữ đúng những dòng cũ
 - [ ] `split_array`: mỗi sự kiện con có `event_id` theo ADR-0036 mục 1; quá 1.000 phần tử thì cả dòng là Base Event
 - [ ] `TestDecl_DottedKeyConflict` (ca nano 3) và `TestDecl_NaiveTime` (ca nano 23)
-- [ ] Tắt được theo nguồn; trang nguồn ghi "che theo mẫu, không phải che hết"
+- [x] Tắt được theo nguồn; trang nguồn ghi "che theo mẫu, không phải che hết"
+
+## Comments
+
+30/12/2026 (Claude). **Phần đầu xong: che bí mật** (LLD 11 mục 3.6). Còn lại: `drop`, `mask`, `split_array`, `sample` và số đếm theo nguồn.
+
+- `TestMask_AllSurfaces_T39` kiểm sự kiện `events.norm` (raw_data, ocsf_json, unmapped_json, cột); kho ghi đúng những byte đó.
+- "Kiểm nhanh" bằng cách gửi log thật vào bản cài chưa chạy (ddevtk thử sau).
+- `ingest.raw`, `ingest.raw.dlq` giữ dòng gốc; sự kiện đã vào kho không được che lại.

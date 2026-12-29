@@ -40,11 +40,12 @@ func newFakeTable(t testing.TB) *fakeTable {
 	short := retention.Policy{StorageClass: 0, RetentionDays: 30}
 	long := retention.Policy{StorageClass: 2, RetentionDays: 365}
 	f := &fakeTable{loaded: make(chan struct{}), sources: map[string]normalize.Source{
-		"web01":  {Parser: "sshd", Location: saigon, Policy: short},
-		"plain":  {Parser: "syslog5424", Location: time.UTC, Policy: short},
-		"legacy": {Parser: "syslog3164", Location: time.UTC, Policy: short},
-		"nop":    {Parser: "auto", Location: time.UTC, Policy: short},
-		"dc01":   {Parser: "sshd", Location: time.UTC, Policy: long},
+		"web01":     {Parser: "sshd", Location: saigon, Policy: short},
+		"plain":     {Parser: "syslog5424", Location: time.UTC, Policy: short},
+		"legacy":    {Parser: "syslog3164", Location: time.UTC, Policy: short},
+		"nop":       {Parser: "auto", Location: time.UTC, Policy: short},
+		"dc01":      {Parser: "sshd", Location: time.UTC, Policy: long},
+		"khong-che": {Parser: "sshd", Location: time.UTC, Policy: short, NoMask: true},
 	}}
 	close(f.loaded)
 	return f

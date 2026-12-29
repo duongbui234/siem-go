@@ -276,6 +276,10 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 		return Result{}, fmt.Errorf("look up source %s: %w", env.GetSourceId(), err)
 	}
 
+	// Che trước mọi thứ đọc nội dung, để raw_data, ocsf_json, unmapped và cột đều là bản đã che (T-39). Nguồn lạ thì che.
+	// event_id đã tính ở cửa nhận trên dòng gốc nên không đổi.
+	hidden := !src.NoMask && maskRecord(&env)
+
 	receivedAt := env.GetReceivedAt().AsTime()
 	ev, parserName, parserVersion, parseErr := ocsf.Event{}, "", "", ParseErrorNoParser
 	if !known {
@@ -316,7 +320,7 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 		// Phần vỏ hỏng không làm mất phần parser đã đọc được.
 		parseErr = ParseErrorEnvelope
 	}
-	event := n.build(&env, withShell(ev, &env), src.Policy, parserName, parserVersion, parseErr)
+	event := n.build(&env, withShell(ev, &env), src.Policy, parserName, parserVersion, parseErr, hidden)
 	// Chữ parser chép từ dòng nằm trong ocsf_json, unmapped_json và cột, và một byte điều khiển thành
 	// sáu ký tự \u00XX, nên dòng 256 KiB có thể ra sự kiện 2 MB. Dựng lại không mang gì đã phân tích:
 	// còn dòng gốc, không quá trần một bản ghi, nên vừa. Để nguyên thì Kafka từ chối và dòng chỉ còn
@@ -324,7 +328,7 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 	if proto.Size(event) > maxEventBytes {
 		parseErr = ParseErrorTooBig
 		// Phần vỏ vẫn đi theo: nó có trần (256 thuộc tính, 64 KiB) và không nằm trong dòng gốc.
-		event = n.build(&env, withShell(ocsf.Event{}, &env), src.Policy, parserName, parserVersion, parseErr)
+		event = n.build(&env, withShell(ocsf.Event{}, &env), src.Policy, parserName, parserVersion, parseErr, hidden)
 	}
 	// Đếm sau khi đã biết kết cục, để một bản ghi vào chỉ được đếm một lần.
 	result, label := "event", env.GetSourceId()
@@ -399,7 +403,7 @@ func parseErrorKind(err error) string {
 
 // build điền trường hệ thống từ envelope và cấu hình rồi dựng NormalizedEvent. Mọi giá trị ở
 // đây ghi đè đầu ra của parser (T-19).
-func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string) *eventv1.NormalizedEvent {
+func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string, hidden bool) *eventv1.NormalizedEvent {
 	receivedAt := env.GetReceivedAt().AsTime()
 
 	// Lớp 2: khoá siem.* đến từ log bị xoá trước khi Normalizer ghi phần của nó.
@@ -436,6 +440,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		ReceivedAt:    receivedAt.UnixMilli(),
 		ParseError:    parseErr,
 		TimeSuspect:   timeSuspect,
+		Masked:        hidden,
 	}
 
 	return &eventv1.NormalizedEvent{

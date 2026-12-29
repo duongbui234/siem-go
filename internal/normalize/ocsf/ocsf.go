@@ -128,4 +128,5 @@ type Siem struct {
 	ReceivedAt    int64  `json:"received_at"` // mili giây epoch, cùng đơn vị với time
 	ParseError    string `json:"parse_error,omitempty"`
 	TimeSuspect   bool   `json:"time_suspect,omitempty"`
+	Masked        bool   `json:"masked,omitempty"` // có giá trị bí mật bị thay bằng "***" trước khi parser đọc (T-39)
 }
