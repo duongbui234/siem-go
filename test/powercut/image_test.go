@@ -350,8 +350,8 @@ func installDisk(ctx context.Context, t *testing.T, base, key, work string) *ins
 	v := boot(ctx, t, in.disk, key, "")
 	image := exec.CommandContext(ctx, "docker", "save", "siem-go:local", "siem-go-postgres:local")
 	v.pipe(ctx, t, image, "docker load -q")
-	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", work, "-c", "siem-go"), "tar -C /etc --no-same-owner -x")                                     //nolint:gosec // G204: thư mục của bài
-	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", repo(t, "."), "-c", "deploy/single", "deploy/clickhouse"), "tar -C /root --no-same-owner -x") //nolint:gosec // G204: thư mục của repo
+	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", work, "-c", "siem-go"), "tar -C /etc --no-same-owner -x")                                                     //nolint:gosec // G204: thư mục của bài
+	v.pipe(ctx, t, exec.CommandContext(ctx, "tar", "-C", repo(t, "."), "-c", "deploy/single", "deploy/clickhouse", "deploy/kafka"), "tar -C /root --no-same-owner -x") //nolint:gosec // G204: thư mục của repo
 	v.must(ctx, t, "up.sh", nil, "/root/deploy/single/up.sh /etc/siem-go 2>&1")
 	for _, name := range []string{sourceNoise, sourceAttack} {
 		v.must(ctx, t, "tạo nguồn "+name, nil, siemctl+"source create "+name+" -parser sshd")

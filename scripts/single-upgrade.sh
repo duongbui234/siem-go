@@ -43,7 +43,7 @@ release=$dir/releases/$version
 if [ "$(readlink "$dir/current" 2>/dev/null || true)" != "releases/$version" ]; then
   rm -rf "$release" # của một lần trước hỏng ở migrate; bản đang chạy thì không bao giờ vào nhánh này
   mkdir -p "$release"
-  cp -R deploy/single deploy/clickhouse "$release/"
+  cp -R deploy/single deploy/clickhouse deploy/kafka "$release/"
   cp scripts/certs.sh "$release/single/" # renew-ca.sh và missing-secrets.sh của bản triển khai dùng nó
   printf 'SINGLE_IMAGE=%s\nSINGLE_LOGGEN_IMAGE=%s\nSINGLE_POSTGRES_IMAGE=%s\n' "$image" "$loggen" "$postgres" >"$release/image.env.tmp"
   mv "$release/image.env.tmp" "$release/single/image.env"

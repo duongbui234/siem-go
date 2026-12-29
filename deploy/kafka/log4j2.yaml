@@ -1,0 +1,23 @@
+# Log của Kafka cho lab và mọi kiểu cài: chỉ ra stdout, nơi Docker cắt theo cỡ (mục logging của tệp Compose).
+#
+# Cấu hình đi kèm image còn ghi thêm năm tệp trong container, xoay mỗi giờ và không bao giờ xoá: đã đo ngày
+# 29/12/2026, sau bốn ngày chạy test mỗi broker của lab giữ 1,3 GB. Kafka và Docker không nhắc gì khi đĩa đầy dần.
+# Cái mất: không còn tách controller, state-change và log-cleaner ra tệp riêng; dòng của chúng nằm chung ở
+# `docker logs`, mỗi dòng ghi tên logger ở cuối.
+Configuration:
+  Appenders:
+    Console:
+      name: STDOUT
+      PatternLayout:
+        pattern: "[%d] %p %m (%c)%n"
+  Loggers:
+    Root:
+      level: INFO
+      AppenderRef:
+        - ref: STDOUT
+    Logger:
+      # Hai logger ghi theo từng yêu cầu: để ở WARN như cấu hình đi kèm.
+      - name: kafka.request.logger
+        level: WARN
+      - name: kafka.network.RequestChannel$
+        level: WARN

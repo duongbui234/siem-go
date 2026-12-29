@@ -522,6 +522,21 @@ Cấu hình máy chủ, thay phần `cold`, `siem_tiered`, `remote_servers` và 
 </clickhouse>
 ```
 
+**Log của hai kho về chính chúng đều có hạn** (thêm ngày 29/12/2026). Để mặc định thì đĩa đầy dần mà không ai nhắc: sau bốn ngày, bản cài hằng ngày có 1,9 GB bảng `system.*_log` của ClickHouse cho 185 MB sự kiện thật.
+
+| Thứ | Cấu hình | Giữ |
+|---|---|---|
+| ClickHouse `query_log`, `part_log` | `siem.xml` | 7 ngày |
+| ClickHouse `crash_log` | `siem.xml` | 30 ngày |
+| Mọi bảng log khác của ClickHouse | `siem.xml`, `remove="1"` | tắt |
+| Tệp log của ClickHouse | mức `information` | 3 tệp 100 MB cho mỗi loại |
+| Kafka | [`deploy/kafka/log4j2.yaml`](../../deploy/kafka/log4j2.yaml): chỉ stdout | theo Docker |
+| Stdout của container | `logging: local` trong tệp Compose | bản cài 5 tệp 20 MB, lab 3 tệp |
+
+Cái mất: không còn xem lại được số đo nội bộ (`metric_log`), vết CPU (`trace_log`) và từng dòng log (`text_log`) của ClickHouse bằng SQL. `TestClickHouse_SystemLogsExpire` đỏ khi một bảng log không có hạn, kể cả bảng mà bản ClickHouse sau thêm vào.
+
+Đổi cấu hình không xoá bảng đã có: ClickHouse để nguyên chúng (đổi tên thành `query_log_0` nếu bảng đó vẫn bật). `deploy/single/up.sh` xoá mọi bảng log ngoài ba bảng trên (và ba bảng đó nếu thiếu hạn) sau khi ClickHouse lên, nên nâng bản cài cũ là dọn luôn.
+
 ```sql
 CREATE TABLE IF NOT EXISTS ${db}.events
 (

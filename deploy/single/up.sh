@@ -52,6 +52,17 @@ mv "$dir/siemctl.new" "$dir/siemctl"
 compose up -d --wait --wait-timeout 300 kafka clickhouse postgres
 compose run --rm -T siemctl migrate up -config /etc/siem-go/siem.yaml
 
+# Bảng log mà ClickHouse viết về chính nó từ cấu hình trước: đổi cấu hình không xoá bảng đã có, nên chúng nằm đó chiếm
+# đĩa (đã đo 1,9 GB sau bốn ngày). siem.xml chỉ giữ crash_log, part_log và query_log, đều có hạn, nên mọi bảng log khác,
+# hay ba bảng đó mà thiếu hạn, là bảng cũ. TestClickHouse_SystemLogsExpire canh cho danh sách này khớp siem.xml. Đây là
+# số đo nội bộ của ClickHouse, không phải log gửi vào siem-go. Hỏng thì đi tiếp: chỉ tốn chỗ.
+# </dev/null vì sh đọc chính đoạn lệnh này từ stdin, clickhouse-client mà đọc theo thì nuốt mất phần còn lại.
+compose exec -T clickhouse sh -s <<'SH' || echo "up: CHƯA xoá được bảng log cũ của ClickHouse; lần chạy up.sh sau thử lại" >&2
+ch() { clickhouse-client --user "$CLICKHOUSE_USER" --password "$(cat /run/secrets/password)" "$@" </dev/null; }
+ch -q "SELECT name FROM system.tables WHERE database = 'system' AND match(name, '_log(_[0-9]+)?\$') AND engine LIKE '%MergeTree' AND (name NOT IN ('crash_log', 'part_log', 'query_log') OR position(engine_full, ' TTL ') = 0)" |
+  while read -r t; do ch -q "DROP TABLE system.$t SYNC" && echo "up: đã xoá bảng log cũ của ClickHouse: $t"; done
+SH
+
 # Khai múi giờ của bản cài mới, một lần (ADR-0048): -if-unset không đè giá trị đã có. Bản cài sinh trước không có dòng này
 # trong compose.env, nên vẫn là UTC cho tới khi người vận hành tự khai. Hỏng thì đi tiếp: đó chỉ là cách in giờ.
 zone=$(sed -n 's/^SINGLE_TIME_ZONE=//p' "$dir/compose.env")

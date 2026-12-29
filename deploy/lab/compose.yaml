@@ -13,7 +13,13 @@
 #   bản cài có install.profile khác lab từ chối khởi động nếu gặp chúng (quy-tac-code.md mục 6).
 name: siem-go-lab
 
+# Docker mặc định giữ mọi dòng stdout của container mãi mãi; cắt ở 3 tệp 20 MB, như bản cài hằng ngày.
+x-logging: &logging
+  driver: local
+  options: {max-size: 20m, max-file: "3"}
+
 x-kafka: &kafka
+  logging: *logging
   # 4.3.2, không phải 4.4.0: thư viện snappy đóng kèm 4.4.0 làm broker chết (ADR-0038, TD-25).
   # Trước khi đổi phiên bản: `make kafka-snappy-check`.
   image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
@@ -30,6 +36,8 @@ x-kafka: &kafka
     start_interval: 5s
 
 x-kafka-env: &kafka-env
+  # Chỉ ghi stdout (deploy/kafka/log4j2.yaml).
+  KAFKA_LOG4J_OPTS: -Dlog4j2.configurationFile=/etc/siem-go-log4j2.yaml
   CLUSTER_ID: WygL1klnWGSTMc0qB6zfsg
   KAFKA_PROCESS_ROLES: broker,controller
   KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
@@ -62,7 +70,7 @@ services:
       KAFKA_BROKER_RACK: rack-1
       KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:19092
-    volumes: ["kafka-1:/var/lib/kafka/data"]
+    volumes: ["kafka-1:/var/lib/kafka/data", "../kafka/log4j2.yaml:/etc/siem-go-log4j2.yaml:ro"]
 
   kafka-2:
     <<: *kafka
@@ -74,7 +82,7 @@ services:
       KAFKA_BROKER_RACK: rack-2
       KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:29092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:29092
-    volumes: ["kafka-2:/var/lib/kafka/data"]
+    volumes: ["kafka-2:/var/lib/kafka/data", "../kafka/log4j2.yaml:/etc/siem-go-log4j2.yaml:ro"]
 
   kafka-3:
     <<: *kafka
@@ -86,9 +94,10 @@ services:
       KAFKA_BROKER_RACK: rack-3
       KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:39092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:39092
-    volumes: ["kafka-3:/var/lib/kafka/data"]
+    volumes: ["kafka-3:/var/lib/kafka/data", "../kafka/log4j2.yaml:/etc/siem-go-log4j2.yaml:ro"]
 
   clickhouse:
+    logging: *logging
     # 26.8 LTS là bản tối thiểu (ADR-0001).
     image: clickhouse/clickhouse-server:26.8.62.8-alpine@sha256:ac676ad1e567aa1a925850ded53ee614052560cbcde772229b36439d98b1da81
     restart: "no"
@@ -110,6 +119,7 @@ services:
       - ../clickhouse/config.d/siem.xml:/etc/clickhouse-server/config.d/siem.xml:ro
 
   postgres:
+    logging: *logging
     image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     restart: "no"
     ports: ["127.0.0.1:5433:5432"]
@@ -131,6 +141,7 @@ services:
   # Kho đối tượng cho bản lưu và bản sao lưu (LLD 05 mục 3.10). Dữ liệu ở đây là của lab; bản cài thật dùng
   # kho thuê ở nơi khác.
   seaweedfs:
+    logging: *logging
     image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     restart: "no"
     ports: ["127.0.0.1:8334:8334"]
@@ -181,6 +192,7 @@ services:
   # Nhà cung cấp danh tính để thử đăng nhập OIDC (LLD 10 mục 3.5). Người và mật khẩu viết sẵn trong dex/config.yaml.
   # Ghim 2.45.1: bản 2.46.1 treo ở lượt làm mới token (LLD 10 mục 3.0).
   dex:
+    logging: *logging
     image: ghcr.io/dexidp/dex:v2.45.1@sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462
     restart: "no"
     ports: ["127.0.0.1:5558:5558"]
@@ -198,6 +210,7 @@ services:
       - {type: bind, source: ./certs/dex.key, target: /certs/dex.key, read_only: true, bind: {create_host_path: false}}
 
   prometheus:
+    logging: *logging
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: "no"
     network_mode: host # để tới được cổng quản trị của siem-go, vốn chỉ nghe ở 127.0.0.1
@@ -213,6 +226,7 @@ services:
       retries: 24
 
   grafana:
+    logging: *logging
     image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     restart: "no"
     network_mode: host # Prometheus ở đó

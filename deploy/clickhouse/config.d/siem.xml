@@ -34,4 +34,41 @@
       </siem_hot>
     </policies>
   </storage_configuration>
+  <!-- Log ClickHouse viết về chính nó (LLD 02 mục 4.1). Để mặc định thì đĩa đầy dần: image ghi tệp log ở mức trace, và
+       hơn mười bảng system.*_log không có hạn giữ. Đã đo ngày 29/12/2026: bản cài hằng ngày sau bốn ngày có 1,9 GB bảng
+       log cho 185 MB sự kiện thật; lab dùng để chạy test thì 15 GB.
+
+       Giữ đúng ba bảng dùng để tìm nguyên nhân, mỗi bảng có hạn: query_log (câu nào chậm, hỏng), part_log (ghi và gộp
+       phần), crash_log (máy chủ chết vì sao). Cái mất: không còn xem lại được số đo nội bộ, vết CPU và từng dòng log
+       của ClickHouse trong bảng; tệp log vẫn còn, ở mức information. Bản ClickHouse mới thêm bảng log thì
+       TestClickHouse_SystemLogsExpire đỏ. Đổi tệp này không xoá bảng đã có: deploy/single/up.sh dọn chúng. -->
+  <logger>
+    <level>information</level>
+    <size>100M</size>
+    <count>3</count>
+  </logger>
+  <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>
+  <part_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></part_log>
+  <crash_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></crash_log>
+  <aggregated_zookeeper_log remove="1"/>
+  <asynchronous_insert_log remove="1"/>
+  <asynchronous_metric_log remove="1"/>
+  <background_schedule_pool_log remove="1"/>
+  <backup_log remove="1"/>
+  <blob_storage_log remove="1"/>
+  <delta_lake_metadata_log remove="1"/>
+  <error_log remove="1"/>
+  <iceberg_metadata_log remove="1"/>
+  <instrumentation_trace_log remove="1"/>
+  <metric_log remove="1"/>
+  <opentelemetry_span_log remove="1"/>
+  <processors_profile_log remove="1"/>
+  <query_metric_log remove="1"/>
+  <query_thread_log remove="1"/>
+  <query_views_log remove="1"/>
+  <s3queue_log remove="1"/>
+  <text_log remove="1"/>
+  <trace_log remove="1"/>
+  <zookeeper_connection_log remove="1"/>
+  <zookeeper_log remove="1"/>
 </clickhouse>

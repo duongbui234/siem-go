@@ -63,9 +63,11 @@ services:
       KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      # Chỉ ghi stdout, nơi `logging` ở x-service cắt theo cỡ (deploy/kafka/log4j2.yaml).
+      KAFKA_LOG4J_OPTS: -Dlog4j2.configurationFile=/etc/siem-go-log4j2.yaml
       # Phải trùng chỗ gắn volume; mặc định của image là /tmp, mất khi container được tạo lại.
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-    volumes: ["kafka:/var/lib/kafka/data"]
+    volumes: ["kafka:/var/lib/kafka/data", "../kafka/log4j2.yaml:/etc/siem-go-log4j2.yaml:ro"]
     # Image khai thêm hai volume mà ta không dùng. Để trống thì mỗi lần tạo container Docker sinh hai volume
     # không tên, và `down` không xoá chúng: mỗi lần lên bản mới lại sót thêm hai.
     tmpfs: [/etc/kafka/secrets, /mnt/shared/config]
