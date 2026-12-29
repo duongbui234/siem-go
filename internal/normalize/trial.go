@@ -2,6 +2,7 @@ package normalize
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -47,8 +48,34 @@ func Trial(ctx context.Context, file []byte, location *time.Location, now time.T
 	if err != nil {
 		return nil, err
 	}
-	n := NewNormalizer(trialSources{Source{Parser: program.Name(), Location: location}}, install.NewGate(trialInstall, nil, nil))
-	set := &parserSet{byName: map[string]parsers.Parser{program.Name(): program}}
+	return trial(ctx, program, "trial", location, now, lines)
+}
+
+// ErrUnknownParser báo TrialShipped được gọi với tên không phải một parser đi kèm.
+var ErrUnknownParser = errors.New("unknown parser: only the parsers that ship with siem-go can be named here")
+
+// TrialShipped chạy các dòng qua parser đi kèm tên name, như Trial, cho một nguồn mã sourceID. Mẫu dòng thô của luật
+// dùng nó: parser đi kèm gồm cả hai parser header syslog viết bằng Go, là thứ Trial không nhận vì chúng không có tệp.
+//
+// Lỗi: ErrUnknownParser, ctx huỷ, hay lỗi dựng bản ghi giả. Dùng đồng thời được.
+func TrialShipped(
+	ctx context.Context, name, sourceID string, location *time.Location, now time.Time, lines [][]byte,
+) ([]TrialLine, error) {
+	for _, p := range builtin() {
+		if p.Name() == name {
+			return trial(ctx, p, sourceID, location, now, lines)
+		}
+	}
+	return nil, ErrUnknownParser
+}
+
+// trial là thân chung của Trial và TrialShipped: một Normalizer chỉ có parser p, và mỗi dòng đóng thành một bản ghi giả
+// của nguồn sourceID.
+func trial(
+	ctx context.Context, p parsers.Parser, sourceID string, location *time.Location, now time.Time, lines [][]byte,
+) ([]TrialLine, error) {
+	n := NewNormalizer(trialSources{Source{Parser: p.Name(), Location: location}}, install.NewGate(trialInstall, nil, nil))
+	set := &parserSet{byName: map[string]parsers.Parser{p.Name(): p}}
 	out := make([]TrialLine, len(lines))
 	var id [16]byte
 	for i, line := range lines {
@@ -58,7 +85,7 @@ func Trial(ctx context.Context, file []byte, location *time.Location, now time.T
 		value, err := proto.Marshal(&ingestv1.RawRecord{
 			EnvelopeVersion: 1,
 			EventId:         id[:],
-			SourceId:        "trial",
+			SourceId:        sourceID,
 			Channel:         ingestv1.Channel_CHANNEL_HTTP,
 			ReceivedAt:      timestamppb.New(now),
 			Payload:         line,

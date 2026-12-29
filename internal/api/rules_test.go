@@ -3,9 +3,11 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Seam: các đường /v1/rules qua api.Handler, với kho luật giả. Phần ghi PostgreSQL và kiểm toán thật ở
@@ -427,6 +430,42 @@ func TestRules_ModeNeedsPublish_T56(t *testing.T) {
 				t.Errorf("kho bị gọi khi từ chối: %v", f.calls)
 			}
 			wantDenied(t, denials, "truc-1 rule.mode a")
+		})
+	}
+}
+
+// TestRules_RawSampleRefused: lưu một luật có mẫu dòng thô mà parser không cho ra đúng điều mẫu nói thì 400 trước khi
+// tới kho, ở cả đường tạo lẫn đường sửa. Không có bước này thì sửa câu trên web làm hỏng mẫu mà không ai hay, vì
+// detect.Parse chỉ kiểm dạng của mẫu dòng thô.
+func TestRules_RawSampleRefused(t *testing.T) {
+	t.Parallel()
+	const sample = "tests:\n  - match: {parser: sshd, raw: x}\n"
+	edited := storedRule("do-mat-khau")
+	for _, tt := range []struct {
+		name, method, target, body string
+	}{
+		{"tạo", http.MethodPost, "/v1/rules", newRule("draft") + sample},
+		{"sửa", http.MethodPut, "/v1/rules/do-mat-khau", strings.Replace(edited.Source, "version: 1", "version: 2", 1) + sample},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeRules{rules: []detect.Stored{edited}}
+			h := newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) {
+				c.Rules = f
+				c.Denials = &fakeDenials{}
+				c.RunRaw = func(detect.RawSample) (*query.Row, error) {
+					return nil, errors.New("parser giả không đọc được")
+				}
+				c.Session = func(*http.Request) (auth.Principal, error) { return builtin("qt-1", auth.RoleAdmin), nil }
+			})
+			w := ruleRequest(t, h, tt.method, tt.target, tt.body)
+			wantProblem(t, w, http.StatusBadRequest, "invalid-rule")
+			if !strings.Contains(w.Body.String(), "parser giả không đọc được") {
+				t.Errorf("thân không nói mẫu nào trượt: %s", w.Body)
+			}
+			if slices.ContainsFunc(f.calls, func(c string) bool { return !strings.HasPrefix(c, "get ") }) {
+				t.Errorf("luật vẫn tới kho: %v", f.calls)
+			}
 		})
 	}
 }

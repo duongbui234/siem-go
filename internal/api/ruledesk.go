@@ -46,6 +46,7 @@ type RuleDesk struct {
 	searches Searches // nil: tiến trình này không thử luật được
 	denials  Denials
 	shipped  map[string]bool // mã luật đi kèm binary; chỉ đọc sau khi tạo
+	runRaw   detect.RunRaw   // nil: lưu luật không chạy mẫu dòng thô, chỉ kiểm dạng
 }
 
 // RuleDeskOption chỉnh một RuleDesk lúc tạo.
@@ -59,6 +60,23 @@ func ShippedRules(ids []string) RuleDeskOption {
 			d.shipped[id] = true
 		}
 	}
+}
+
+// RawSamples đưa vào bộ chạy mẫu dòng thô, để lưu một luật có mẫu như vậy cũng chạy chúng qua parser thật.
+func RawSamples(run detect.RunRaw) RuleDeskOption {
+	return func(d *RuleDesk) { d.runRaw = run }
+}
+
+// checkRawSamples chạy mẫu dòng thô của rule, thứ detect.Parse không chạy; nil khi mọi mẫu đạt hay không có bộ chạy.
+// Mẫu bảng trường đã được Parse chạy rồi, nên chạy lại ở đây không thêm lỗi nào cho chúng.
+func (d *RuleDesk) checkRawSamples(file string, rule detect.Rule) error {
+	if d.runRaw == nil {
+		return nil
+	}
+	if err := detect.SampleErrors(file, rule, d.runRaw); err != nil {
+		return refused(ruleProblem(&detect.InvalidError{Err: err}))
+	}
+	return nil
 }
 
 // NewRuleDesk trả bàn làm việc trên kho luật rules. searches nil thì Test trả lỗi.
@@ -274,8 +292,13 @@ func (d *RuleDesk) Create(ctx context.Context, by Caller, source []byte) (RuleCh
 	if apiErr := checkSource(source); apiErr != nil {
 		return RuleChange{}, refused(apiErr)
 	}
-	if rule, err := detect.Parse("rule.yaml", source); err == nil && rule.Mode != detect.ModeDraft && !by.Allows(auth.RulesPublish) {
-		return RuleChange{}, d.forbid(ctx, by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
+	if rule, err := detect.Parse("rule.yaml", source); err == nil {
+		if rule.Mode != detect.ModeDraft && !by.Allows(auth.RulesPublish) {
+			return RuleChange{}, d.forbid(ctx, by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
+		}
+		if no := d.checkRawSamples("rule.yaml", rule); no != nil {
+			return RuleChange{}, no
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -332,6 +355,12 @@ func (d *RuleDesk) Update(ctx context.Context, by Caller, id string, source []by
 	}
 	if apiErr := checkSource(source); apiErr != nil {
 		return RuleChange{}, refused(apiErr)
+	}
+	// Tệp sai thì để kho nói chỗ sai; ở đây chỉ chạy mẫu của tệp đã đọc được.
+	if rule, err := detect.Parse(id+".yaml", source); err == nil {
+		if no := d.checkRawSamples(id+".yaml", rule); no != nil {
+			return RuleChange{}, no
+		}
 	}
 	change, err := d.rules.Update(ctx, by, id, source)
 	if err != nil {

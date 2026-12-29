@@ -26,6 +26,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/reconcile"
+	"github.com/duongbui234/siem-go/internal/rulesample"
 	"github.com/duongbui234/siem-go/internal/sink"
 	"github.com/duongbui234/siem-go/internal/storage"
 	"github.com/duongbui234/siem-go/internal/storage/chquery"
@@ -200,6 +201,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		Parsers:      func(db *pgxpool.Pool) api.ParserStore { return parserAdmin{db} },
 		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db: db, oidc: d.Config.OIDC.Enabled()} },
 		Pages:        content.Dashboards,
+		RunRaw:       rulesample.Run,
 		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
 			reportCerts(ctx, db, instance, status, d.Logger)
 		},

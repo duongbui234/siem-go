@@ -111,6 +111,11 @@ docs-check: ## Mọi sơ đồ Mermaid dựng được; bảng target và gói k
 	scripts/mermaid-check.sh $(MERMAID_IMAGE)
 	scripts/kien-truc-check.sh
 
+.PHONY: rules-check
+rules-check: ## Mẫu của luật đi kèm qua parser thật, rồi bỏ từng trường luật cần và đòi mẫu đỏ (F-21)
+	$(GO) run ./cmd/siemctl rule test content/rules
+	$(GO) test -count=1 -run '^TestRules_' ./internal/rulesample/
+
 .PHONY: toolchain-check
 toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
 	scripts/toolchain-check.sh

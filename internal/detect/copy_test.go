@@ -53,7 +53,8 @@ func TestCopyOf(t *testing.T) {
 	}
 }
 
-// TestShipped: luật nhúng trong binary đọc được và mang đủ mẫu, như tệp trong kho Git của người dùng phải có.
+// TestShipped: luật nhúng trong binary đọc được. Mẫu của chúng là dòng thô, chạy ở rulesample
+// (TestRules_RawSamples_F21) vì gói này không biết normalizer.
 func TestShipped(t *testing.T) {
 	t.Parallel()
 	shipped, err := detect.Shipped(content.Rules, "rules")
@@ -61,8 +62,8 @@ func TestShipped(t *testing.T) {
 		t.Fatalf("Shipped = %d luật, %v", len(shipped), err)
 	}
 	for id, source := range shipped {
-		if _, err := detect.Check(id+".yaml", []byte(source)); err != nil {
-			t.Errorf("luật đi kèm không qua rule validate: %v", err)
+		if _, err := detect.Parse(id+".yaml", []byte(source)); err != nil {
+			t.Errorf("luật đi kèm không đọc được: %v", err)
 		}
 	}
 	if _, err := detect.Shipped(content.Rules, "khong-co"); err == nil {

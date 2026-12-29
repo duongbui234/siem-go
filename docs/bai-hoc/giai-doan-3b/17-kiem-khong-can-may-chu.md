@@ -14,12 +14,12 @@ go run ./cmd/siemctl rule validate content/rules
 go run ./cmd/siemctl rule test content/rules
 # RULE                 MATCH  NO_MATCH
 # …
-# samples: 12 passed, 0 failed
+# samples: 13 passed, 0 failed
 ```
 
 ## 2. Đi theo một đầu vào
 
-Lấy `do-mat-khau.yaml`, sửa mẫu "đăng nhập được" thành `status_id: 2` rồi chạy `rule test`:
+Lấy một bản của `do-mat-khau.yaml` viết mẫu bằng bảng trường (từ [bài 19](19-bai-thu-cua-bai-thu.md), tệp đi kèm viết mẫu bằng dòng thô; cả hai cách vẫn chạy), sửa mẫu "đăng nhập được" thành `status_id: 2` rồi chạy `rule test`:
 
 ```yaml
 query: |
@@ -38,7 +38,7 @@ tests:
 ```go
 results, err := detect.ScanDir(dir, detect.ParseUntested) // đọc cả tệp, biên dịch câu, KHÔNG chạy mẫu
 rules, err := detect.Collect(results)                     // tệp đúng → 1 Rule; sai thì dừng ở đây, mã thoát 2
-samples, err := detect.RunSamples(r)                      // đọc lại khoá tests từ r.Source
+samples, err := detect.RunSamples(r, rulesample.Run)      // đọc lại khoá tests từ r.Source; tham số sau chạy dòng thô (bài 19)
 ```
 
 `RunSamples` gọi `samplesOf`, mỗi mục một vòng:

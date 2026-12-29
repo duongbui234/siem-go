@@ -21,6 +21,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/retention"
+	"github.com/duongbui234/siem-go/internal/rulesample"
 )
 
 // Tệp này nối nhật ký kiểm toán vào đường log (LLD 10 mục 3.13): audit nói "những dòng này cần rời khỏi PostgreSQL",
@@ -78,12 +79,11 @@ func (c *auditCopier) write(ctx context.Context, rows []audit.Record) error {
 	return c.norm.write(ctx, func(now time.Time, policy retention.Policy) []*eventv1.NormalizedEvent {
 		events := make([]*eventv1.NormalizedEvent, len(rows))
 		for i, r := range rows {
-			events[i] = normalize.BuildAudit(normalize.Audit{
-				InstallID: c.install, SourceID: contract.AuditSource,
-				EventID: ids.AuditEventID(c.install, uint64(r.Seq), r.Hash), //nolint:gosec // G115: seq từ 1 trở lên
-				Seq:     r.Seq, At: r.At, Actor: r.Actor, Action: r.Action, Object: r.Object, OK: r.Result == audit.OK,
-				ClientIP: r.ClientIP, RequestID: r.RequestID, Count: r.Folded(), Raw: raw[i], ReceivedAt: now, Policy: policy,
-			})
+			a := rulesample.AuditFields(r)
+			a.InstallID, a.SourceID = c.install, contract.AuditSource
+			a.EventID = ids.AuditEventID(c.install, uint64(r.Seq), r.Hash) //nolint:gosec // G115: seq từ 1 trở lên
+			a.Raw, a.ReceivedAt, a.Policy = raw[i], now, policy
+			events[i] = normalize.BuildAudit(a)
 		}
 		return events
 	})

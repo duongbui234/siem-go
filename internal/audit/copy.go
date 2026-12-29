@@ -60,8 +60,8 @@ func (r Record) Copy() ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
-// parseCopy đọc lại một dòng của bản sao. Lỗi khi không phải dạng Copy viết ra.
-func parseCopy(raw []byte) (Record, error) {
+// ParseCopy đọc lại một dòng của bản sao. Lỗi khi không phải dạng Copy viết ra.
+func ParseCopy(raw []byte) (Record, error) {
 	var c copyRow
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return Record{}, err
@@ -91,7 +91,7 @@ type Copies struct {
 // Add thêm một dòng đọc từ kho; dòng trùng hẳn một dòng đã thêm thì không đổi gì, vì kho không tự bỏ dòng trùng. Dòng
 // không đọc được, hay không khớp băm của chính nó, được ghi lại để Compare báo.
 func (c *Copies) Add(raw []byte) {
-	r, err := parseCopy(raw)
+	r, err := ParseCopy(raw)
 	if err != nil {
 		c.broken++
 		return

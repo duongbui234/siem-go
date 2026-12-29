@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/rulesample"
 )
 
 // defaultRulesDir là thư mục luật đi kèm repo, cùng giá trị mặc định với jobs.rules_dir.
@@ -75,7 +76,7 @@ func validateRules(args []string, out io.Writer) error {
 // checkedRules đọc thư mục dir bằng detect.Check, cho validate, diff và sync: ba lệnh nhận đúng cùng một bộ tệp. Lỗi là
 // *UsageError nêu thư mục, mọi chỗ sai, và bao nhiêu trên bao nhiêu tệp sai.
 func checkedRules(dir string) ([]detect.Rule, error) {
-	results, err := detect.ScanDir(dir, detect.Check)
+	results, err := detect.ScanDir(dir, detect.Check(rulesample.Run))
 	if err != nil {
 		return nil, &UsageError{Err: err}
 	}
@@ -115,7 +116,7 @@ func testRules(args []string, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "RULE\tMATCH\tNO_MATCH")
 	for _, r := range rules {
-		samples, err := detect.RunSamples(r)
+		samples, err := detect.RunSamples(r, rulesample.Run)
 		if err != nil {
 			return &UsageError{Err: fmt.Errorf("%s: tests: %w", r.File, err)}
 		}

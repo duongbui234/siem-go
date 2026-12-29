@@ -74,6 +74,11 @@ jobs:
           PROTO_AGAINST_REF: ${{ github.event.before }}
         run: make check
 
+      # Bảng số mẫu của từng luật đi kèm và phép phá parser (F-21); `make test` đã chạy hai bài, bước này in bảng và chạy
+      # đúng lệnh mà người viết luật chạy trên máy.
+      - name: make rules-check
+        run: make rules-check
+
   # Test integration (build tag `integration`) trên lab Compose dựng ngay trên runner, giống
   # máy dev. Tách khỏi `check` để lỗi hạ tầng không che lỗi lint.
   integration:

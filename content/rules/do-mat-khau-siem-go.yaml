@@ -19,7 +19,10 @@ query: |
   | stats count() as lan by src_endpoint.ip
   | where lan >= 5
 tests:
-  - match: {source_id: audit, class_uid: 3002, status_id: 2, src_endpoint.ip: 203.0.113.7}
-  - match: {source_id: audit, class_uid: 3002, status_id: 2, src_endpoint.ip: 127.0.0.1, user.name: admin}
-  - no_match: {source_id: web-01, class_uid: 3002, status_id: 2, src_endpoint.ip: 203.0.113.7} # đăng nhập SSH, luật khác lo
-  - no_match: {source_id: audit, class_uid: 3002, status_id: 1, src_endpoint.ip: 203.0.113.7}
+  # Mỗi dòng là một dòng của bản sao nhật ký kiểm toán, đúng dạng raw_data của sự kiện (bỏ hai chuỗi băm).
+  - match: {parser: siem-go-audit, raw: '{"seq":41,"at":"2026-12-30T03:00:00Z","actor":"admin","action":"auth.login","object":"","result":"denied","client_ip":"203.0.113.7","request_id":"r1","detail":""}'}
+  - match: {parser: siem-go-audit, raw: '{"seq":42,"at":"2026-12-30T03:00:05Z","actor":"khong-co","action":"auth.login","object":"","result":"denied","client_ip":"127.0.0.1","request_id":"r2","detail":""}'}
+  # Gần giống: cùng người, cùng địa chỉ, nhưng đăng nhập được.
+  - no_match: {parser: siem-go-audit, raw: '{"seq":43,"at":"2026-12-30T03:00:09Z","actor":"admin","action":"auth.login","object":"","result":"ok","client_ip":"203.0.113.7","request_id":"r3","detail":""}'}
+  # Đăng nhập SSH hỏng từ một nguồn khác: luật SSH lo.
+  - no_match: {parser: sshd, source_id: web-01, raw: "<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2"}

@@ -450,9 +450,9 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Hai lệnh đọc tệp trong Git đi thêm hai đường: mức kiểm chặt và chạy riêng từng mẫu. Cả hai không được panic.
 		if r, err := detect.ParseUntested("x.yaml", data); err == nil {
-			_, _ = detect.RunSamples(r)
+			_, _ = detect.RunSamples(r, nil)
 		}
-		_, _ = detect.Check("x.yaml", data)
+		_, _ = detect.Check(nil)("x.yaml", data)
 		r, err := detect.Parse("x.yaml", data)
 		if err != nil {
 			return

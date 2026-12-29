@@ -12,12 +12,16 @@ every: 1m
 window: 5m
 step: 1m
 entity: [src_endpoint.ip]
+requires: [src_endpoint.ip]
 query: |
   class_uid=3002 status_id=2
   | stats count() as lan by src_endpoint.ip
   | where lan >= 10
 tests:
-  - match: {class_uid: 3002, status_id: 2, src_endpoint.ip: 45.9.1.2, user.name: root}
-  - match: {class_uid: 3002, status_id: 2, src_endpoint.ip: "2001:db8::7"}
-  - no_match: {class_uid: 3002, status_id: 1, src_endpoint.ip: 45.9.1.2, user.name: deploy} # đăng nhập được
-  - no_match: {class_uid: 3001, status_id: 2, src_endpoint.ip: 45.9.1.2}                     # không phải đăng nhập
+  # Mẫu là dòng log thô: nó đi qua parser thật rồi mới tới bộ lọc, nên parser đổi mà luật hết khớp thì mẫu đỏ.
+  - match: {parser: sshd, raw: "<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2"}
+  - match: {parser: sshd, raw: "<86>Nov 25 09:15:12 bastion-01 sshd[2211]: Failed publickey for invalid user ubuntu from 2001:db8::1 port 40022 ssh2"}
+  - match: {parser: linux-auth, raw: "<86>Dec  3 10:30:00 web-01 sshd[1050]: Invalid user oracle from 203.0.113.7 port 60000"}
+  # Gần giống: cùng địa chỉ, cùng tài khoản, cùng phương thức, nhưng đăng nhập được.
+  - no_match: {parser: sshd, raw: "<86>Dec  3 10:11:40 web-01 sshd[1023]: Accepted password for root from 45.9.1.2 port 51235 ssh2"}
+  - no_match: {parser: sshd, raw: "<86>Dec  3 10:15:40 web-01 sshd[1030]: Accepted publickey for deploy from 10.0.1.5 port 51514 ssh2: ED25519 SHA256:2Yk0cQ9r1mYtq4b0nJm3z6m2jQe9uJcV5p0mXqCq1bA"}

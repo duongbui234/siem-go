@@ -26,7 +26,7 @@
 
 **Mục tiêu.** Luật xem lại được trong Git như mã: kiểm được trên máy không cần siem-go, đẩy lên không nhân đôi việc, và không lệnh nào lặng lẽ làm mất độ phủ. Giữ `INV-10` (không gì phình mà không có trần), `INV-06` (mất độ phủ thì phải thấy), `T-13` (nội dung bị sửa: mỗi lần ghi một dòng kiểm toán).
 
-**Không làm ở đây:** mẫu là dòng log thô đi qua parser thật (ticket 19), khoá `requires`, `ignore_when`, `suspicious_when` (ticket 20, cùng lúc có chỗ dùng chúng), `kind: realtime` chạy được (ticket 26, 27), `siemctl content import` (ticket 45), bản nâng cấp cập nhật luật đi kèm (TD-73).
+**Không làm ở đây:** khoá `ignore_when`, `suspicious_when` (ticket 20, cùng lúc có chỗ dùng chúng), `kind: realtime` chạy được (ticket 26, 27), `siemctl content import` (ticket 45), bản nâng cấp cập nhật luật đi kèm (TD-73).
 
 ## 2. Chạy thử khi xong
 
@@ -47,7 +47,8 @@ siemctl rule release <id>              # trả một luật về cho trang web
 | `kind` | Không, mặc định `scheduled` | `scheduled`. `realtime` bị từ chối "not supported yet" cho tới khi có `matcher`: nhận nó hôm nay là một luật người viết tưởng đang chạy |
 | `license` | Không ở luật của người dùng; bắt buộc trong `content/` (F-22) | Mã SPDX, `^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$` |
 | `author` | Đã có từ trước | |
-| `tests` | Theo mức kiểm ở mục 3.2 | Đã có từ trước: danh sách `{match: {trường: giá trị}}` hay `{no_match: {…}}` |
+| `tests` | Theo mức kiểm ở mục 3.2 | Danh sách `{match: …}` hay `{no_match: …}`; trong ngoặc là bảng trường hoặc dòng thô (mục 3.7) |
+| `requires` | Không | Tối đa 10 tên trường (cả `unmapped.<khoá>`), không lặp: trường luật cần mà câu truy vấn không tự nói ra |
 
 Ví dụ:
 
@@ -64,7 +65,7 @@ tests:
 | Mức | Ai dùng | Đòi gì |
 |---|---|---|
 | `detect.Parse` | REST, trang luật, gieo của `migrate up` | Như trước, thêm hai khoá mới. Mẫu có thì phải đúng; không đòi có |
-| `detect.Check` | `rule validate`, `test`, `diff`, `sync` | `Parse`, và luật **không phải nháp** phải có ít nhất một mẫu `match` và một mẫu `no_match`. Bộ lọc là `*` thì chỉ đòi `match` |
+| `detect.Check` | `rule validate`, `diff`, `sync` (`test` dùng `ParseUntested` + `RunSamples`) | `Parse`, mọi mẫu dòng thô chạy đúng, và luật **không phải nháp** phải có ít nhất một mẫu `match` và một mẫu `no_match`. Bộ lọc là `*` thì chỉ đòi `match` |
 
 Vì sao hai mức: đòi mẫu ngay ở `Parse` là làm hỏng `migrate up` của bản cài đang chạy (thư mục luật của người vận hành chưa có mẫu) và chặn sửa luật cũ trên web. Nháp được miễn vì ADR-0034: luật chỉ rời nháp khi có mẫu thật khớp. `Check` chặt hơn `Parse`, nên tệp qua `validate` thì `jobs` đọc được.
 
@@ -137,6 +138,44 @@ ADR-0032: sửa một mục đi kèm thì thành bản sao mang tên mới. Lu�
 
 `RuleInfo` của REST thêm hai trường, chỉ có khi đúng: `shipped`, `managed`.
 
+### 3.7 Mẫu là dòng log thô (F-21)
+
+Một mẫu viết theo một trong hai cách:
+
+```yaml
+tests:
+  - match: {class_uid: 3002, status_id: 2, src_endpoint.ip: 45.9.1.2}           # bảng trường: sự kiện đã chuẩn hoá
+  - match: {parser: sshd, raw: "<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2"}
+  - no_match: {parser: siem-go-audit, raw: '{"seq":43,"at":"2026-12-30T03:00:09Z","actor":"admin","action":"auth.login","result":"ok"}'}
+```
+
+Có khoá `raw` là dòng thô; `raw` không phải tên trường nào nên hai cách không lẫn được. Dòng thô chỉ nhận thêm `parser` (bắt buộc) và `source_id` (mặc định `sample`).
+
+Đường một dòng thô đi:
+
+| Bước | Ai làm |
+|---|---|
+| Đọc mục của `tests`, gọi `RunRaw` | `detect` (`samples.go`), không biết normalizer |
+| Đóng thành bản ghi giả, che bí mật, parser đi kèm, dựng sự kiện | `normalize.TrialShipped`, cùng đường `normalizer` chạy |
+| `siem-go-audit`: đọc dòng của bản sao, dựng sự kiện | `audit.ParseCopy`, `normalize.BuildAudit`; `jobs` chép bản sao cũng qua `rulesample.AuditFields` |
+| Đổi sự kiện thành dòng như kho đưa lên | `match.EventRow`, cùng hàm `matcher` dùng |
+| Xét bộ lọc | `query.Plan.MatchRow` |
+
+Ba gói đầu nối với nhau ở `internal/rulesample`; `siemctl` và `app` đưa `rulesample.Run` vào chỗ `detect` khai `RunRaw`.
+
+Một mẫu dòng thô trượt khi: không có parser đó, parser bỏ dòng hay ghi `parse_error` (mẫu `no_match` không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì), bộ lọc trả lời ngược với mẫu, hoặc mẫu `match` cho ra sự kiện thiếu khoá gom, trường được đếm, thực thể hay trường của `requires`.
+
+**Ai chạy dòng thô.** `rule validate`, `test`, `diff`, `sync` và lúc lưu luật qua REST hay trang (`api.RuleDesk`). `detect.Parse` chỉ kiểm dạng, nên `migrate up` và `jobs` không phụ thuộc parser: một bản parser mới làm mẫu cũ trượt không được làm tắt một luật đang canh.
+
+**Phá parser trong CI.** `make rules-check` in bảng số mẫu rồi chạy hai bài trong `internal/rulesample`:
+
+- `TestRules_RawSamples_F21`: mỗi luật đi kèm có ít nhất hai mẫu `match` và hai `no_match`, đều là dòng thô, trong đó một `no_match` cùng parser và cùng `class_uid` với một mẫu `match` (mẫu gần giống).
+- `TestRules_BrokenParserMustFail`: với mỗi trường luật cần (`Rule.ParserFields`: câu đọc gì, thực thể, `requires`; trừ trường do đường ống ghi), bỏ trường đó khỏi dòng của mọi mẫu rồi đòi ít nhất một mẫu đỏ. Trường mà bỏ đi vẫn xanh là trường không mẫu nào kiểm.
+
+Phép phá làm ở dòng của kho chứ không sửa mã parser: kết quả như nhau (parser không đọc ra trường đó) mà không phải giữ một bản parser hỏng.
+
+Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví dụ của kế hoạch 3B.7: danh sách đã chạy từ ticket 17 và nằm trong tệp của người dùng; thêm một cách viết mục thì không tệp nào phải sửa.
+
 ## 4. Gói
 
 | Chỗ | Việc |
@@ -188,6 +227,9 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 | `TestRule_StoredSourceStillRuns` | Tệp đã lưu không có khoá mới vẫn biên dịch |
 | `TestRuleTest_Counts` | Số mẫu khớp và không khớp, mã thoát |
 | `TestContent_License_F22` | Mục 3.4 |
+| `TestCheck_RawSamples`, `TestRule_ParserFields`, `TestParse_Requires` | dạng và phép chạy của mẫu dòng thô, mục 3.7 |
+| `TestRun`, `TestRules_RawSamples_F21`, `TestRules_BrokenParserMustFail`, `TestUnnoticed_FindsAWeakSample` | Mục 3.7 |
+| `TestRules_RawSampleRefused` | REST từ chối lưu luật có mẫu dòng thô trượt |
 | `TestRuleSync_Idempotent` | Lần hai không đổi bảng, không thêm dòng kiểm toán |
 | `TestRuleSync_Refusals` | Từng dòng từ chối của mục 3.5, và không gì được ghi |
 | `TestRuleSync_Prune` | Gỡ, trả luật đi kèm về web, sống lại, luật web không bị đụng |
@@ -201,6 +243,7 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 
 | Phương án | Vì sao loại |
 |---|---|
+| Chạy mẫu dòng thô ngay trong `detect.Parse` | `detect` phải import `normalize`, và một parser đổi đầu ra làm `jobs` không đọc được luật đang canh |
 | `sync` đòi người viết tăng `version` | Phải biết số của máy chủ; hai bản cài thì hai số. GitOps mà vẫn phải hỏi máy chủ trước khi sửa |
 | `sync` không bao giờ đổi `mode` | ADR-0034: luật do Git quản thì web chỉ cho xem, vậy không còn đường nào bật cảnh báo |
 | Luật mới ghi `mode: alert` thì lặng lẽ hạ xuống `record` | Lần `sync` thứ hai lại bật nó: "hai lần không đổi gì" sai, và người viết không biết |
@@ -211,5 +254,6 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 
 ## 11. Còn mở
 
-- Mẫu dòng log thô (ticket 19) đổi hình dạng `tests`: `RunSamples` là chỗ duy nhất đọc mẫu.
 - Trang luật chưa hiện "bản gốc đã đổi" cho bản sao (TD-73).
+- Mẫu dòng thô chỉ gọi được parser đi kèm; parser người dùng thêm thì chưa (TD-92).
+- Mẫu chưa có khoá `lookup` cho bảng tra (ticket 31).

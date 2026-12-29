@@ -352,6 +352,23 @@ linters:
             - github.com/duongbui234/siem-go/internal/search
             - github.com/duongbui234/siem-go/internal/query
             - github.com/duongbui234/siem-go/internal/platform
+        # rulesample nối parser, dạng dòng của kho và tệp luật để chạy mẫu; chỉ siemctl và app dùng nó (LLD 11c mục 3.7).
+        rulesample:
+          files: ["**/internal/rulesample/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "rulesample chỉ chạy mẫu: parser, dạng dòng của kho, dòng kiểm toán và kiểu của luật"
+            - pkg: github.com/jackc/pgx
+              desc: "chạy mẫu không nói chuyện với PostgreSQL: 'rule validate' chạy trên máy không có siem-go"
+          allow:
+            - github.com/duongbui234/siem-go/internal/rulesample
+            - github.com/duongbui234/siem-go/internal/normalize
+            - github.com/duongbui234/siem-go/internal/match
+            - github.com/duongbui234/siem-go/internal/audit
+            - github.com/duongbui234/siem-go/internal/detect
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/contract
         # detect không biết kho sự kiện: nó khai interface nhỏ, app đưa hiện thực vào (kien-truc 3.3).
         detect:
           files: ["**/internal/detect/**", "!$test"]

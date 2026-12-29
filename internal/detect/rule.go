@@ -34,6 +34,7 @@ const (
 	maxEntity    = 2
 	maxTechnique = 10
 	maxSamples   = 20
+	maxRequires  = 10
 	minCooldown  = time.Minute
 	maxCooldown  = 24 * time.Hour
 	// defaultCooldown là thời gian nguội khi tệp không khai cooldown (ADR-0034).
@@ -92,8 +93,11 @@ type Rule struct {
 	// Wait chỉ có nghĩa khi WaitsForClose: cửa sổ đóng xong còn chờ chừng này rồi mới tính, để log tới muộn kịp vào kho.
 	Wait      time.Duration
 	Technique []string // mã ATT&CK; nil khi không khai
-	Source    string   // nguyên văn YAML, thứ bảng luật giữ
-	File      string   // tên tệp đã đọc; rỗng với luật đọc từ bảng
+	// Requires là khoá requires: các trường luật cần mà câu truy vấn không tự nói ra, như địa chỉ để người trực chặn.
+	// Mẫu "match" dạng dòng thô phải cho ra chúng.
+	Requires []string
+	Source   string // nguyên văn YAML, thứ bảng luật giữ
+	File     string // tên tệp đã đọc; rỗng với luật đọc từ bảng
 	// Broken khác nil là bản trong bảng không còn biên dịch được bằng phần mềm này: chỉ ID, Version, Mode, hai mốc và
 	// Every dùng được, lần chạy của nó báo lỗi thay vì tính.
 	Broken error
@@ -170,7 +174,7 @@ var ruleKeys = []string{"id", "version", "name", "severity", "mode", "every", "w
 var scheduleKeys = []string{"every", "step", "wait"}
 
 // optionalKeys là các khoá được bỏ.
-var optionalKeys = []string{"author", "cooldown", "kind", "license", "step", "technique", "tests", "wait"}
+var optionalKeys = []string{"author", "cooldown", "kind", "license", "requires", "step", "technique", "tests", "wait"}
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
 // dụng, chứ không phải gõ sai tên.
@@ -445,7 +449,7 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			`(<, <=, =, !=, NOT, sum, avg, percentiles): this one never stops matching, so it fires as soon as it matches`))
 	}
 	if tests != nil && samples {
-		results, err := samplesOf(tests, r.Plan)
+		results, err := samplesOf(tests, r, nil)
 		if err != nil {
 			fail(tests.Line, "tests", err)
 		}
@@ -495,6 +499,9 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 	}
 	if key == "technique" {
 		return r.setTechnique(v)
+	}
+	if key == "requires" {
+		return r.setRequires(v)
 	}
 	// "cooldown: 0" và "wait: 0" là số trong YAML; các giá trị khác của chúng là chữ như "10m". 0 là giá trị zero của
 	// trường, nên không phải gán.
@@ -583,6 +590,22 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 		r.Author = s
 	case "query":
 		return r.setQuery(s)
+	}
+	return nil
+}
+
+// setRequires đặt khoá requires: danh sách tên trường của sự kiện, không lặp.
+func (r *Rule) setRequires(v *yaml.Node) error {
+	bad := fmt.Errorf("must be a list of at most %d event field names, such as [src_endpoint.ip]", maxRequires)
+	if v.Kind != yaml.SequenceNode || len(v.Content) > maxRequires {
+		return bad
+	}
+	for _, item := range v.Content {
+		s, err := str(item)
+		if err != nil || !query.KnownField(s) || slices.Contains(r.Requires, s) {
+			return bad
+		}
+		r.Requires = append(r.Requires, s)
 	}
 	return nil
 }
