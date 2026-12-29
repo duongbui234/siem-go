@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 30/12/2026:** grill 3B xong, [kết quả ở mục 9 của kế hoạch 3B](ke-hoach/giai-doan-3b.md#9-câu-cần-chốt-khi-grill): theo cả 12 đề nghị. ddevtk chọn viết 3B trong khi các bài thử của 3A để làm sau. Việc kế: [spec và 52 ticket của 3B](../.scratch/giai-doan-3b/spec.md), rồi LLD của đợt A.
+
 **Thay đổi 27/12/2026 (4):** ddevtk đồng ý sẵn với LLD do Claude viết, và muốn spec cùng ticket viết một lượt cho cả giai đoạn (mục 2). LLD 07 đã duyệt; [spec và 62 ticket](../.scratch/giai-doan-3a/spec.md) phủ cả 3A. Việc kế: ticket 01.
 
 **Thay đổi 27/12/2026 (3):** bản nháp [LLD 07](thiet-ke/07-nguoi-dung-va-web.md) và [11 ticket](../.scratch/giai-doan-3a/spec.md) cho đợt 1 của 3A, chờ ddevtk duyệt.

@@ -1,6 +1,6 @@
 # Giai đoạn 3B: Nội dung đi kèm, cài bằng một lệnh
 
-**Trạng thái:** Nháp để grill. Ngày 30/12/2026 đã soát mục 2 theo mã của 3A và thêm câu G3B-12. Chưa có mã.
+**Trạng thái:** Đã grill (ddevtk, 30/12/2026): theo cả 12 đề nghị, ở [mục 9](#9-câu-cần-chốt-khi-grill). [Spec và 52 ticket](../../.scratch/giai-doan-3b/spec.md). Chưa có mã.
 
 **Cần xong trước:** 3A (web, người dùng, tìm kiếm, vòng đời luật). **ADR:** [0008](../adr/0008-goi-noi-dung-co-chu-ky.md), [0019](../adr/0019-web-html-template.md), [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0032](../adr/0032-cai-xong-la-dung-duoc.md), [0033](../adr/0033-lenh-va-ham-cua-ngon-ngu-truy-van.md), [0034](../adr/0034-hanh-vi-va-tep-luat.md), [0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md). **Tag khi xong:** không có tag riêng; `v0.3.0` gắn sau 3C.
 
@@ -109,13 +109,13 @@ Nhánh không chạy: Base Event (có ca khớp), bỏ dòng, trần tín hiệu
 
 ## 5. Các lát, theo thứ tự làm
 
-Giai đoạn này lớn nhất kế hoạch: 10 khối, dự kiến 51 ticket. Vì vậy chia bốn đợt; hết mỗi đợt là một chỗ dừng được (câu G3B-1).
+Giai đoạn này lớn nhất kế hoạch: 10 khối, 52 ticket. Vì vậy chia bốn đợt; hết mỗi đợt là một chỗ dừng được (câu G3B-1).
 
 | Đợt | Hết đợt thì có | Ticket |
 |---|---|---|
 | A. Dùng được | Cài một lệnh, năm parser gốc, GeoIP, bốn trang, 12 luật theo lịch | 22 |
 | B. Bắt ngay | Luật tức thời, danh sách IP xấu, đủ 30 luật, trang thử parser | 11 |
-| C. Đủ kho | Thiết bị mạng, kho Sigma, độ phủ ATT&CK, hồ sơ, nâng cấp | 11 |
+| C. Đủ kho | Thiết bị mạng, hai kênh Windows thêm, kho Sigma, độ phủ ATT&CK, hồ sơ, nâng cấp | 12 |
 | D. Lùi được | Dò lùi, "lần đầu thấy", 6 parser cuối, tự tạo trang trên web | 7 |
 
 | Khối | Lát | Cần trước | Số ticket |
@@ -132,7 +132,7 @@ Giai đoạn này lớn nhất kế hoạch: 10 khối, dự kiến 51 ticket. V
 | 3B.5 | B2. Bảng tra, lệnh `lookup`, đưa xuống ClickHouse, tải danh sách | B1 | 4 |
 | 3B.9 | B3. Đủ 30 luật, kịch bản mới, đo báo sai | B1, B2 | 2 |
 | 3B.1 | B4. Trang thử parser, báo khi định dạng đổi | A3, 3A.6 | 2 |
-| 3B.2 | C1. CEF, LEEF, FortiGate, pfSense, Suricata, BIND, dnsmasq, DHCP, auditd | A3 | 3 |
+| 3B.2 | C1. CEF, LEEF, FortiGate, pfSense, Suricata, BIND, dnsmasq, DHCP, auditd, kênh PowerShell và System | A3, A4 | 4 |
 | 3B.7 | C2. Bộ dịch Sigma, báo cáo dịch, kho luật nháp | A4, A6 | 3 |
 | 3B.8 | C3. Trang mạng và Windows, độ phủ ATT&CK, hồ sơ (lần đầu thấy bổ sung ở D1) | A8, C1 | 2 |
 | 3B.10 | C4. `upgrade`, `doctor`, bản cài thử, trang việc cần làm | A1 | 3 |
@@ -619,7 +619,7 @@ Năm dòng đầu là "Thoát khi" của kế hoạch chung. Bài 1 cần một 
 
 ## 8. Rủi ro, và việc phải thử trước khi viết LLD
 
-**Rủi ro lớn nhất là phạm vi:** 51 ticket. Cách chặn: bốn đợt, đợt A tự nó dùng được, và mỗi đợt grill lại một lần ngắn trước khi viết LLD của đợt đó.
+**Rủi ro lớn nhất là phạm vi:** 52 ticket. Cách chặn: bốn đợt, đợt A tự nó dùng được, và mỗi đợt grill lại một lần ngắn trước khi viết LLD của đợt đó.
 
 | # | Câu hỏi | Cách thử | Kết quả nào thì đổi thiết kế |
 |---|---|---|---|
@@ -636,99 +636,24 @@ Việc 2 và 3 cần ClickHouse đang chạy. Việc 2 cần khoảng 2 GB RAM; 
 
 ## 9. Câu cần chốt khi grill
 
-### Vòng 1
+Đã chốt hết ngày 30/12/2026. ddevtk xem bảng đề nghị kèm cái mất của từng câu rồi chọn theo cả 12. Không câu nào khác ADR đã duyệt.
 
-**G3B-1. Cắt đợt.** 51 ticket. Làm liền một mạch hay dừng dùng giữa chừng?
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G3B-1.** Cắt đợt | Bốn đợt A, B, C, D như mục 5; xong đợt nào cài lên máy và dùng thật | Làm theo số khối: bộ cài đứng cuối. Bỏ đợt D tới sau 1.0: trái ADR-0032 và 0034 | Vài chỗ làm hai lần, ví dụ bộ cài và dashboard |
+| **G3B-2.** Cài bằng gì | Docker Compose do `siemctl` sinh ra; tiến trình Go dùng mạng của máy chủ | siem-go chạy bằng systemd: hai cách bật, hai cách nâng cấp. Tất cả systemd: phải tự đóng gói ba hệ | Máy bắt buộc có Docker; ai vào được nhóm `docker` thì có quyền root |
+| **G3B-3.** Máy Windows để thử | Máy đang có, cài [Sysmon](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon); không có thì thuê máy ảo | Máy ảo trên máy này: tốn vài chục GB, không cho biết luật kêu nhầm bao nhiêu | Log của máy đó nằm trong kho |
+| **G3B-4.** Dạng sự kiện Windows | XML gốc, gửi bằng Fluent Bit; thêm JSON khi có người cần | JSON của một chương trình gửi: đổi chương trình là đổi parser. Nhận cả hai: gấp đôi ca thử | Tốn đĩa Kafka và CPU đọc XML |
+| **G3B-5.** Parser thiếu thao tác | Tập đóng; thiếu thì thêm bằng Go ở bản sau | Ngôn ngữ biểu thức trong YAML: thêm một ngôn ngữ phải đặt trần và fuzz | Thiết bị lạ phải chờ bản mới |
+| **G3B-6.** Tự gọi ra Internet | Chỉ tải tệp GeoIP mỗi tháng; lệnh cài nói rõ và cho tắt. Danh sách xấu phải tự bật | Không gọi gì: GeoIP cũ dần. Kiểm bản siem-go mới: thêm một nơi biết bạn chạy bản nào | Nơi cung cấp biết IP của bản cài; phải tự theo dõi bản siem-go mới |
+| **G3B-7.** Bảng tra ở ClickHouse | Mỗi bản của mỗi bảng là một dictionary riêng; câu truy vấn ghi thẳng số bản. Chờ việc thử số 2 và 3 | Gửi kèm trong từng câu: hàng chục MB mỗi câu. Go lọc sau: chạm trần một triệu dòng | Danh sách mới phải đợi ClickHouse sống mới được dùng |
+| **G3B-8.** "Lần đầu thấy" | ClickHouse, bảng tự gộp; `jobs` gom mỗi phút | PostgreSQL: hàng nghìn upsert mỗi giây đè lên nơi giữ cảnh báo | Trễ tới khoảng ba phút; khôi phục từ bản lưu 90 ngày thì lịch sử còn 90 ngày |
+| **G3B-9.** Luật báo ngay từ đầu | Không. Màn hình bật danh sách có ô "chuyển luật dùng danh sách này sang cảnh báo", chọn sẵn | Năm luật báo ngay: chưa có số liệu mà đã làm phiền, khác ADR-0032 | Ai chưa mở màn hình đó thì cài xong chưa có cảnh báo nào |
+| **G3B-10.** Kênh Windows | Thêm PowerShell và System, ở lát C1 | Giữ đúng Security và Sysmon: mù với script chạy trong bộ nhớ | Thêm một ticket; log PowerShell có thể chứa mật khẩu |
+| **G3B-11.** Ngưỡng kêu nhầm | Quá một cảnh báo nhầm mỗi ngày thì luật về nháp | Một lần mỗi tuần: loại cả luật dò mật khẩu. Không đặt số: không có lúc dừng chỉnh | Con số chỉ đúng cho một môi trường, phải nói rõ như vậy |
+| **G3B-12.** Dashboard lấy số | Mỗi ô chạy câu tìm thật; trang nào quá 5 giây mới làm bảng gom | Bảng gom sẵn ngay: đường tính thứ hai phải chứng minh không lệch (INV-08) | Máy rất nhiều log thì trang đầu tiên trong ngày mở chậm |
 
-- **A.** Bốn đợt A, B, C, D như mục 5. Hết mỗi đợt thì cài bản đó lên máy và dùng thật vài ngày. Được: có thứ dùng được sau 22 ticket; đợt sau sửa theo điều vừa thấy. Mất: vài chỗ làm hai lần, ví dụ bộ cài và dashboard.
-- **B.** Làm từng khối theo số, 3B.1 tới 3B.10. Được: mỗi khối làm một lần. Mất: bộ cài đứng cuối, nên 45 ticket đầu chỉ chạy được trong lab.
-- **C.** Đợt A, B, C rồi sang 3C, đợt D để sau 1.0. Được: tới 1.0 sớm hơn. Mất: không dò lùi, không "lần đầu thấy", sáu loại log thiếu. Khác ADR-0032 và 0034, cần ADR mới.
-
-➡️ **Đề nghị: A**, vì phần nội dung chỉ lộ chỗ sai khi có log thật chảy qua. Mệt thì dừng sau C và ghi nợ đợt D. **Cái mất:** khoảng hai ba ticket phải đụng lại mã vừa viết.
-
-**G3B-2. Cài bằng gì.** Kafka cần Java, ClickHouse và PostgreSQL có gói riêng cho từng bản Linux.
-
-- **A.** Docker Compose do `siemctl` sinh ra, mọi thứ trong container; các tiến trình Go dùng mạng của máy chủ. Được: một cách cài cho mọi bản Linux, một cách bật, tắt, xem log; giai đoạn 5 dùng lại. Mất: máy phải có Docker, và ai vào được nhóm `docker` thì có quyền root.
-- **B.** Kafka, ClickHouse, PostgreSQL trong container; siem-go chạy bằng systemd. Được: tiến trình Go gần máy nhất, gỡ lỗi dễ, log vào `journald`. Mất: hai cách bật, hai cách nâng cấp.
-- **C.** Tất cả bằng systemd. Được: không cần Docker. Mất: tự đóng gói ba hệ cho từng bản Linux, và nuôi chúng mãi.
-
-➡️ **Đề nghị: A**, vì ít thứ phải nuôi nhất và khớp với cách cài không mạng ở 5.2. **Cái mất:** bắt buộc có Docker.
-
-**G3B-3. Máy Windows để thử.** Bài thoát số 1 cần sự kiện Windows thật.
-
-- **A.** Một máy Windows bạn đang có, cài [Sysmon](https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon) (cần Windows 11 hoặc Server 2019 trở lên). Được: log thật hằng ngày, không tốn đĩa. Mất: phải đồng ý cài driver theo dõi lên máy đó.
-- **B.** Máy ảo thuê theo giờ. Được: sạch, xoá được. Mất: tốn tiền, và phải mở đường an toàn từ ngoài vào 8444.
-- **C.** Máy ảo ngay trên máy này, dùng [bản dùng thử 180 ngày](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025). Được: không cần gì thêm. Mất: tốn vài chục GB trong 126 GB đĩa còn trống, và máy sạch thì không cho biết luật kêu nhầm bao nhiêu.
-
-➡️ **Đề nghị: A**, vì chỉ máy dùng thật mới cho biết luật kêu nhầm bao nhiêu. Không có máy thì B. **Cái mất:** log của máy đó nằm trong kho siem-go của bạn.
-
-**G3B-4. Sự kiện Windows gửi bằng dạng nào.** Cùng một sự kiện 4625, mỗi chương trình gửi đặt tên khoá JSON một kiểu.
-
-- **A.** XML gốc của Windows, gửi bằng Fluent Bit. Được: một định dạng do Microsoft đặt, chương trình gửi nào cũng ra như nhau; tên trường khớp với Sigma. Mất: dòng dài gấp vài lần, tốn đĩa Kafka và CPU đọc XML.
-- **B.** JSON của một chương trình gửi. Được: ngắn, đọc nhanh; `loggen` đang sinh kiểu này. Mất: người dùng đổi chương trình gửi là phải đổi parser.
-- **C.** Nhận cả hai ngay từ đầu. Được: linh hoạt. Mất: gấp đôi mẫu và ca thử cho parser quan trọng nhất.
-
-➡️ **Đề nghị: A**, thêm JSON khi có người cần. **Cái mất:** log Windows chiếm nhiều chỗ hơn trong Kafka 72 giờ.
-
-**G3B-5. Tập thao tác của parser thiếu thì sao.** Sẽ có hãng ghi log theo kiểu mà bảng thao tác ở 3B.1 không làm được.
-
-- **A.** Tập đóng. Thiếu thì thêm một thao tác bằng Go, đi cùng bản phát hành sau; trong lúc chờ, log đó vào kho dạng Base Event, vẫn tìm được. Được: mọi parser kiểm được bằng máy, không ai treo được `normalizer`. Mất: phải chờ bản mới.
-- **B.** Thêm một ngôn ngữ biểu thức nhỏ trong YAML. Được: xử được gần như mọi hãng. Mất: thêm một ngôn ngữ phải thiết kế, đặt trần, fuzz; người đọc YAML không đoán được kết quả.
-
-➡️ **Đề nghị: A**, vì ADR-0008 cấm mã tuỳ ý và hai chục parser đầu sẽ cho biết thật sự thiếu gì. **Cái mất:** vài thiết bị lạ phải chờ.
-
-**G3B-6. Bản cài được tự gọi ra Internet những gì.**
-
-- **A.** Không gì cả cho tới khi bạn bật từng thứ. Được: im lặng tuyệt đối. Mất: GeoIP cũ dần mà ít người để ý.
-- **B.** Chỉ tải tệp GeoIP mỗi tháng; danh sách xấu vẫn phải tự bật. Lệnh cài nói rõ và cho tắt. Được: vị trí luôn mới. Mất: nơi cung cấp biết IP của bản cài.
-- **C.** Như B, thêm kiểm bản siem-go mới. Được: biết khi nào có bản vá. Mất: thêm một nơi biết bạn đang chạy bản nào.
-
-➡️ **Đề nghị: B**. Không IP nào trong log bị gửi đi. **Cái mất:** phải tự theo dõi bản siem-go mới.
-
-### Vòng 2
-
-**G3B-7. Đưa bảng tra một triệu dòng xuống ClickHouse.** (Sau G3B-2.) Luật theo lịch và ô tìm kiếm tính trong ClickHouse, nên nó cũng phải có danh sách.
-
-- **A.** Mỗi bản của mỗi bảng là một dictionary riêng, tên có số bản; câu truy vấn ghi thẳng số bản. Được: tra nhanh, khớp dải IP có sẵn, không bao giờ dùng nhầm bản. Mất: RAM của ClickHouse giữ hai bản lúc đổi; `jobs` cần quyền tạo dictionary; tạo và xoá mỗi lần danh sách đổi.
-- **B.** Gửi kèm danh sách trong từng câu, dạng [bảng ngoài](https://clickhouse.com/docs/engines/table-engines/special/external-data). Được: không để lại gì trong ClickHouse, luôn đúng bản. Mất: hàng chục MB mỗi câu, mỗi phút, mỗi luật; chính tài liệu khuyên nạp trước khi chạy nhiều câu.
-- **C.** ClickHouse không biết bảng tra, Go lọc sau. Được: ít mã nhất. Mất: câu nào cũng phải kéo dữ liệu thô về Go, một ngày bận là chạm trần một triệu dòng và báo lỗi.
-
-➡️ **Đề nghị: A**, chờ việc thử số 2 và 3. **Cái mất:** danh sách mới phải đợi ClickHouse sống mới được dùng, kể cả ở luật tức thời.
-
-**G3B-8. "Lần đầu thấy" lưu ở đâu.** Có thể tới hàng chục triệu khoá.
-
-- **A.** ClickHouse, bảng tự gộp `min`, `max`; `jobs` gom mỗi phút. Được: gom trùng không sai số; ghi nhiều vẫn nhẹ. Mất: trễ tới khoảng ba phút; mất ClickHouse thì phải dựng lại từ log còn giữ.
-- **B.** PostgreSQL, upsert từng khoá. Được: có trong sao lưu cùng cấu hình; sửa tay được. Mất: hàng nghìn upsert mỗi giây đè lên nơi giữ cảnh báo và quyền chạy.
-
-➡️ **Đề nghị: A**. **Cái mất:** khôi phục từ bản lưu 90 ngày thì lịch sử "lần đầu thấy" cũng chỉ còn 90 ngày.
-
-**G3B-9. Luật nào được báo ngay từ ngày đầu.** ADR-0032 để cả 30 luật ở "chỉ ghi nhận". Nhưng bài thoát số 2 đòi có **cảnh báo** ngay khi bật danh sách.
-
-- **A.** Giữ đúng ADR. Màn hình bật danh sách có thêm một ô "chuyển luật dùng danh sách này sang cảnh báo", chọn sẵn. Được: không luật nào tự kêu; người bật danh sách đang nhìn đúng chỗ. Mất: ai chưa mở màn hình đó thì cài xong chưa có cảnh báo nào.
-- **B.** Năm luật rất ít kêu nhầm chạy ở "cảnh báo" ngay, ví dụ xoá nhật ký Windows. Được: cài xong là có tác dụng. Mất: chưa có số liệu mà đã làm phiền. Khác ADR-0032, cần ADR mới.
-
-➡️ **Đề nghị: A**. **Cái mất:** tuần đầu người dùng phải tự bật từng luật; trang việc cần làm sẽ nhắc.
-
-**G3B-10. Mở thêm hai kênh Windows.** (Sau G3B-4.) ADR-0032 có Windows Security và Sysmon. Cùng bộ đọc đó đọc được mọi kênh khác.
-
-- **A.** Thêm kênh PowerShell và System. Được: 183 và 69 luật Sigma nữa; thấy được nội dung script, thứ Sysmon không ghi. Mất: một ticket, và log PowerShell có thể chứa cả script lẫn mật khẩu trong đó.
-- **B.** Giữ đúng hai kênh. Được: đúng phạm vi đã duyệt. Mất: mù với script chạy trong bộ nhớ.
-
-➡️ **Đề nghị: A**, ở lát C1. **Cái mất:** 51 thành 52 ticket.
-
-**G3B-11. Kêu nhầm bao nhiêu thì một luật bị đưa về nháp.** Đo bảy ngày trên máy thật của bạn, sau đợt B.
-
-- **A.** Quá một cảnh báo nhầm mỗi ngày cho một luật. Được: 30 luật nhiều nhất là 30 lần làm phiền một ngày, thực tế ít hơn nhiều. Mất: có luật tốt bị loại chỉ vì môi trường của bạn lạ.
-- **B.** Quá một lần mỗi tuần. Được: rất im. Mất: loại cả luật dò mật khẩu và quét cổng, hai thứ hay có báo nhầm.
-- **C.** Không đặt số, xem từng luật. Được: linh hoạt. Mất: không có tiêu chí để dừng chỉnh.
-
-➡️ **Đề nghị: A**. **Cái mất:** con số chỉ đúng cho một môi trường, và phải nói rõ như vậy.
-**G3B-12. Trang dashboard lấy số bằng cách nào.** Thêm ngày 30/12/2026: đo ở 3A cho thấy câu gom cả ngày trên 86 triệu sự kiện mất 3 tới 5 giây, mà một trang có nhiều ô như vậy.
-
-- **A.** Mỗi ô chạy câu tìm thật, kết quả dùng chung và làm mới nhanh nhất 60 giây, như 3B.8. Được: một đường tính duy nhất, số trên ô luôn khớp ô tìm kiếm. Mất: ngày rất bận thì trang hiện số cũ trong lúc tính lại, và các ô tranh RAM của ClickHouse với luật.
-- **B.** Sáu trang có sẵn đọc bảng gom sẵn mỗi phút. Được: mở là có số. Mất: thêm bảng, thêm mã, và đường tính thứ hai phải chứng minh là không lệch (INV-08).
-
-➡️ **Đề nghị: A**, đo lại bằng dữ liệu của `loggen` khi làm 3B.8; trang nào quá 5 giây thì mới làm bảng gom. **Cái mất:** ở máy rất nhiều log, trang đầu tiên mở trong ngày chậm.
+ddevtk cũng chọn viết tiếp trước khi test xong 3A (30/12/2026). Cái mất: test 3A lộ lỗi thì có thể phải sửa mã 3B đã viết, và parser Windows chưa thử trên máy thật thì viết theo tài liệu.
 
 ## 10. Được phép nói
 
