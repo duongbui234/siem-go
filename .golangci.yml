@@ -411,6 +411,21 @@ linters:
             - github.com/duongbui234/siem-go/internal/auth
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/platform
+        # enrich chỉ đọc byte đã ở trên máy: normalize sẽ import nó, nó không import target nào và không gọi mạng
+        # (kien-truc 3.3 luật 6). Tệp đến từ ngoài do nơi khác tải về.
+        enrich:
+          files: ["**/internal/enrich/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "enrich chỉ biết platform; normalize import nó, không ngược lại"
+            - pkg: net$
+              desc: "enrich không gọi mạng (kien-truc 3.3 luật 6)"
+            - pkg: net/http
+              desc: "enrich không gọi mạng (kien-truc 3.3 luật 6)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/enrich
+            - github.com/duongbui234/siem-go/internal/platform
         content:
           files: ["**/internal/content/**"]
           list-mode: lax

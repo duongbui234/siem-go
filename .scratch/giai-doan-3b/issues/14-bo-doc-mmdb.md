@@ -1,6 +1,6 @@
 # 14: Tự đọc tệp MMDB
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** enrich
 **Thiết kế:** mục 3B.3 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -12,7 +12,7 @@
 
 **Kiểm nhanh:** `go test ./internal/enrich/mmdb/`
 
-- [ ] `TestMMDB_Known`: 30 địa chỉ, so với kết quả ghi sẵn
-- [ ] `FuzzMMDB_T09`: tệp bất kỳ không panic, không lặp vô hạn
-- [ ] Con trỏ lồng nhau dừng ở trần
-- [ ] Tệp thử trong repo có giấy phép được phép chép
+- [x] `TestMMDB_Known`: 30 địa chỉ, so với kết quả ghi sẵn
+- [x] `FuzzMMDB_T09`: tệp bất kỳ không panic, không lặp vô hạn
+- [x] Con trỏ lồng nhau dừng ở trần
+- [x] Tệp thử trong repo có giấy phép được phép chép
