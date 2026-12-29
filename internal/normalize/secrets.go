@@ -73,20 +73,40 @@ var (
 	xmlEncoder = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
 )
 
+// registryPasswords là đuôi (chữ thường) của các giá trị registry mà chính Windows giữ mật khẩu ở dạng đọc được: tự đăng
+// nhập của Winlogon. Danh sách đích danh chứ không xét theo đuôi "password": giấu mọi giá trị có tên như vậy thì kẻ tấn
+// công đặt tên giá trị ở khoá Run là "password" để giấu đường dẫn mã độc khỏi luật.
+var registryPasswords = []string{`\winlogon\defaultpassword`, `\winlogon\altdefaultpassword`}
+
+// registryPassword báo đoạn chữ target (TargetObject của Sysmon) là một giá trị registry giữ mật khẩu.
+func registryPassword(target []byte) bool {
+	lower := strings.ToLower(string(bytes.TrimSpace(target)))
+	return slices.ContainsFunc(registryPasswords, func(s string) bool { return strings.HasSuffix(lower, s) })
+}
+
 // maskXML che từng đoạn chữ giữa hai thẻ, nên một chỗ che không bao giờ ăn qua thẻ: che cả dòng thì "password=\"" không
 // đóng nháy trong một dòng lệnh nuốt mọi thứ tới hết dòng, XML hỏng, và người chạy lệnh giấu được tiến trình của mình
 // khỏi mọi luật. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành &quot;; chỉ đoạn nào bị che mới
-// được viết lại. Phần tử <Data Name='…'> có tên là khoá bí mật thì che cả giá trị.
+// được viết lại. Phần tử <Data Name='…'> có tên là khoá bí mật thì che cả giá trị. Sự kiện đặt giá trị registry (Sysmon
+// 13) viết mật khẩu ở Details mà tên khoá lại nằm ở TargetObject đứng trước, nên Details của nó được che theo đó.
 func maskXML(line []byte) ([]byte, bool) {
 	var out []byte
 	last := 0 // byte đầu tiên của line chưa chép sang out
 	secret := false
+	data := ""        // thuộc tính Name của <Data> đang mở
+	password := false // TargetObject vừa đọc giữ mật khẩu, nên Details của sự kiện này là mật khẩu
 	for from := 0; from < len(line); {
 		lt := bytes.IndexByte(line[from:], '<')
 		if lt < 0 {
 			lt = len(line) - from
 		}
 		if text := line[from : from+lt]; len(text) > 0 {
+			switch data {
+			case "TargetObject":
+				password = registryPassword(text)
+			case "Details":
+				secret = secret || password
+			}
 			if with, ok := maskText(text, secret); ok {
 				out = append(append(out, line[last:from]...), with...)
 				last = from + lt
@@ -101,7 +121,8 @@ func maskXML(line []byte) ([]byte, bool) {
 			}
 			break
 		}
-		secret = secretElement(line[from : from+gt+1])
+		tag := line[from : from+gt+1]
+		secret, data = secretElement(tag), dataName(tag)
 		from += gt + 1
 	}
 	if out == nil {
@@ -139,12 +160,29 @@ func secretElement(tag []byte) bool {
 	if element != "Data" {
 		return secretKey(element)
 	}
+	return secretKey(nameAttribute(attributes))
+}
+
+// dataName trả thuộc tính Name của thẻ mở <Data …>, rỗng với mọi thẻ khác.
+func dataName(tag []byte) string {
+	rest, ok := bytes.CutPrefix(tag, []byte("<Data "))
+	if !ok || bytes.HasSuffix(rest, []byte("/>")) {
+		return ""
+	}
+	return nameAttribute(string(rest[:len(rest)-1]))
+}
+
+// nameAttribute trả giá trị của Name='…' trong phần thuộc tính của một thẻ, rỗng khi không có hay nháy không đóng.
+func nameAttribute(attributes string) string {
 	_, value, ok := strings.Cut(attributes, "Name=")
 	if !ok || len(value) < 2 {
-		return false
+		return ""
 	}
 	end := strings.IndexByte(value[1:], value[0])
-	return end >= 0 && secretKey(value[1:1+end])
+	if end < 0 {
+		return ""
+	}
+	return value[1 : 1+end]
 }
 
 // edit là một đoạn [from, to) của dòng được thay bằng with.

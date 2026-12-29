@@ -1,0 +1,114 @@
+# Sysmon (Microsoft-Windows-Sysmon/Operational), gửi dạng XML như windows-security. CHƯA THỬ trên máy Windows thật: tệp
+# và mẫu viết theo tài liệu của Sysmon (LLD 11 mục 3.10, TD-79).
+#
+# Máy gửi cả Security và Sysmon qua một kết nối thì dùng parser windows, gộp cả hai. Sự kiện Sysmon loại khác thành Base
+# Event, mọi trường ở unmapped. Trường chép vào chỗ OCSF mà ô tìm không đọc còn được chép thêm vào unmapped với tên của
+# Sysmon, vì luật Sigma gọi chúng bằng tên đó. User của Sysmon là "MIỀN\tên": user.name chỉ lấy tên, để khớp với sự kiện
+# Security của cùng người.
+id: sysmon
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [windows_event]
+cases:
+  - name: sysmon-tien-trinh
+    when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/1}
+    class: 1007
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      user.name: {from: User, as: basename}
+      unmapped.User: {from: User}
+      device.hostname: {from: Computer}
+      process.pid: {from: ProcessId, as: int}
+      process.name: {from: Image, as: basename}
+      process.file.path: {from: Image}
+      unmapped.Image: {from: Image}
+      process.cmd_line: {from: CommandLine}
+      process.parent_process.pid: {from: ParentProcessId, as: int}
+      process.parent_process.name: {from: ParentImage, as: basename}
+      process.parent_process.file.path: {from: ParentImage}
+      unmapped.ParentImage: {from: ParentImage}
+      metadata.product.name: {const: Sysmon}
+  - name: sysmon-ket-noi
+    when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/3}
+    class: 4001
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      user.name: {from: User, as: basename}
+      unmapped.User: {from: User}
+      device.hostname: {from: Computer}
+      actor.process.pid: {from: ProcessId, as: int}
+      actor.process.name: {from: Image, as: basename}
+      actor.process.file.path: {from: Image}
+      unmapped.Image: {from: Image}
+      src_endpoint.ip: {from: SourceIp, as: ip}
+      src_endpoint.port: {from: SourcePort, as: port}
+      src_endpoint.hostname: {from: SourceHostname}
+      unmapped.SourceHostname: {from: SourceHostname}
+      dst_endpoint.ip: {from: DestinationIp, as: ip}
+      dst_endpoint.port: {from: DestinationPort, as: port}
+      dst_endpoint.hostname: {from: DestinationHostname}
+      unmapped.DestinationHostname: {from: DestinationHostname}
+      connection_info.protocol_name: {from: Protocol, as: lower}
+      unmapped.Protocol: {from: Protocol}
+      connection_info.direction_id: {from: Initiated, map: {"true": 2, "false": 1}}
+      unmapped.Initiated: {from: Initiated}
+      metadata.product.name: {const: Sysmon}
+  - name: sysmon-tao-tep
+    when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/11}
+    class: 1001
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      user.name: {from: User, as: basename}
+      unmapped.User: {from: User}
+      device.hostname: {from: Computer}
+      actor.process.pid: {from: ProcessId, as: int}
+      actor.process.name: {from: Image, as: basename}
+      actor.process.file.path: {from: Image}
+      unmapped.Image: {from: Image}
+      file.name: {from: TargetFilename, as: basename}
+      file.path: {from: TargetFilename}
+      unmapped.TargetFilename: {from: TargetFilename}
+      metadata.product.name: {const: Sysmon}
+  - name: sysmon-gia-tri-registry
+    # Đặt một giá trị registry: chỗ mã độc hay dùng để tự chạy lại sau khi khởi động.
+    when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/13}
+    class: 201002
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      user.name: {from: User, as: basename}
+      unmapped.User: {from: User}
+      device.hostname: {from: Computer}
+      actor.process.pid: {from: ProcessId, as: int}
+      actor.process.name: {from: Image, as: basename}
+      actor.process.file.path: {from: Image}
+      unmapped.Image: {from: Image}
+      reg_value.path: {from: TargetObject}
+      reg_value.name: {from: TargetObject, as: basename}
+      reg_value.data: {from: Details}
+      unmapped.TargetObject: {from: TargetObject}
+      unmapped.Details: {from: Details}
+      metadata.product.name: {const: Sysmon}
+  - name: sysmon-hoi-dns
+    # Một sự kiện mang cả câu hỏi và câu trả lời, nên hành động là Traffic (6).
+    when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/22}
+    class: 4003
+    activity: 6
+    set:
+      severity_id: {const: 1}
+      user.name: {from: User, as: basename}
+      unmapped.User: {from: User}
+      device.hostname: {from: Computer}
+      src_endpoint.hostname: {from: Computer}
+      actor.process.pid: {from: ProcessId, as: int}
+      actor.process.name: {from: Image, as: basename}
+      actor.process.file.path: {from: Image}
+      unmapped.Image: {from: Image}
+      query.hostname: {from: QueryName, as: lower}
+      unmapped.QueryName: {from: QueryName}
+      metadata.product.name: {const: Sysmon}
+core: [device.hostname]

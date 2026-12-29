@@ -1,12 +1,16 @@
 package normalize_test
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/normalize/decl"
+	"github.com/duongbui234/siem-go/internal/normalize/gate"
 )
 
 // windowsProcess là một sự kiện 4688 với dòng lệnh đã thoát XML, và phần EventData thêm.
@@ -63,6 +67,89 @@ func TestProcess_WindowsXML_T39_T81(t *testing.T) {
 			if strings.Contains(all, secret) {
 				t.Errorf("%s: %q còn trong sự kiện", tt.name, secret)
 			}
+		}
+	}
+}
+
+// TestProcess_SysmonColumns: sự kiện tiến trình, mạng và DNS của Sysmon điền đúng cột mà câu tìm và luật đọc.
+func TestProcess_SysmonColumns(t *testing.T) {
+	t.Parallel()
+	src, err := content.Parsers.ReadFile("parsers/sysmon.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := decl.Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples, err := content.Parsers.ReadFile("parsers/samples/sysmon.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := gate.ParseSamples(samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNormalizer(t, normalize.WithParser(renamed{Program: program, name: "sshd"}))
+	var got []string
+	for i, s := range list {
+		ev := process(t, n, record(t, envelope(t, "web01", uint64(i), []byte(s.Line)))).Event
+		c := ev.GetColumns()
+		dst := ""
+		if a, ok := netip.AddrFromSlice(c.GetDstIp()); ok {
+			dst = a.Unmap().String()
+		}
+		got = append(got, strings.Join([]string{c.GetProcessName(), c.GetProcessCmdLine(), dst, c.GetDnsQuery(), c.GetDeviceHostname()}, " | "))
+	}
+	const ps, host = "powershell.exe", "WIN-01.corp.example"
+	want := []string{
+		ps + " | powershell.exe -nop -w hidden -enc SQBFAFgA |  |  | " + host,
+		ps + " |  | 45.9.1.2 |  | " + host,
+		"svchost.exe |  | 10.0.0.15 |  | " + host,
+		ps + " |  |  |  | " + host,
+		ps + " |  |  |  | " + host,
+		ps + " |  |  | tai-ve.example.net | " + host,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("cột sai (-muốn +được):\n%s", diff)
+	}
+}
+
+// TestProcess_SysmonRegistryPassword_T39: mật khẩu tự đăng nhập viết vào registry không vào kho, còn giá trị khác, kể cả
+// giá trị tên "password" ở khoá tự chạy, vẫn còn nguyên để luật đọc.
+func TestProcess_SysmonRegistryPassword_T39(t *testing.T) {
+	t.Parallel()
+	src, err := content.Parsers.ReadFile("parsers/sysmon.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := decl.Compile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNormalizer(t, normalize.WithParser(renamed{Program: program, name: "sshd"}))
+	for i, tt := range []struct {
+		name, target, value string
+		hidden              bool
+	}{
+		{name: "mật khẩu tự đăng nhập", target: `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\DefaultPassword`, value: "s3cret-logon", hidden: true},
+		{name: "bản dự phòng, viết hoa", target: `HKLM\...\WINLOGON\ALTDEFAULTPASSWORD`, value: "s3cret-alt", hidden: true},
+		{name: "khoá tự chạy đặt tên password", target: `HKU\S-1-5-21\Software\Microsoft\Windows\CurrentVersion\Run\password`, value: `C:\Users\Public\x.exe`},
+		{name: "giá trị khác của Winlogon", target: `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell`, value: "explorer.exe"},
+	} {
+		line := "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Sysmon'/>" +
+			"<EventID>13</EventID><TimeCreated SystemTime='2026-12-30T03:00:00.000Z'/><Channel>Microsoft-Windows-Sysmon/Operational</Channel>" +
+			"<Computer>WIN-01</Computer></System><EventData><Data Name='TargetObject'>" + tt.target + "</Data><Data Name='Details'>" + tt.value +
+			"</Data></EventData></Event>"
+		ev := process(t, n, record(t, envelope(t, "web01", uint64(i), []byte(line)))).Event
+		if ev.GetClassUid() != 201002 || ev.GetParseError() != "" {
+			t.Fatalf("%s: class %d, error %q", tt.name, ev.GetClassUid(), ev.GetParseError())
+		}
+		all := string(ev.GetRawData()) + string(ev.GetOcsfJson()) + ev.GetUnmappedJson()
+		// JSON viết mỗi dấu \ thành hai, nên so phần đuôi của đường dẫn.
+		tail := tt.value[strings.LastIndexByte(tt.value, '\\')+1:]
+		if got := !strings.Contains(all, tail); got != tt.hidden {
+			t.Errorf("%s: che = %t, muốn %t", tt.name, got, tt.hidden)
 		}
 	}
 }

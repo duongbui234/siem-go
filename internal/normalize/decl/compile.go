@@ -65,8 +65,9 @@ var (
 
 // classes là các lớp OCSF một ca được khai. Lớp 0 là Base Event, chỉ Normalizer tạo; 2004 là tín hiệu của luật.
 var classes = []uint32{
-	1001, 1007, ocsf.ClassEventLogActivity, ocsf.ClassAuthentication, ocsf.ClassUserManagement, 4001, 4002, 4003, 4004,
-	ocsf.ClassAPIActivity,
+	ocsf.ClassFileActivity, ocsf.ClassProcessActivity, ocsf.ClassEventLogActivity, ocsf.ClassAuthentication,
+	ocsf.ClassUserManagement, ocsf.ClassNetworkActivity, ocsf.ClassHTTPActivity, ocsf.ClassDNSActivity, 4004,
+	ocsf.ClassAPIActivity, ocsf.ClassRegistryValue,
 }
 
 // topKeys là các khoá ngoài cùng của một tệp parser.

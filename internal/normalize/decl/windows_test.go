@@ -140,3 +140,41 @@ func TestCompile_Windows(t *testing.T) {
 		}
 	}
 }
+
+// TestWinEvent_XML_Sysmon: năm loại sự kiện Sysmon ra đúng lớp, nhóm và hành động (kể cả lớp của phần mở rộng, mà nhóm
+// không phải là mã lớp chia 1000), và loại chưa có ca vẫn tìm được.
+func TestWinEvent_XML_Sysmon(t *testing.T) {
+	p := compile(t, shippedSource(t, "sysmon"))
+	const channel, provider = "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"
+	for _, tt := range []struct {
+		id              string
+		data            []string
+		class, category uint32
+		typeUID         uint64
+	}{
+		{"1", []string{"Image", `C:\a.exe`, "ParentImage", `C:\b.exe`}, 1007, 1, 100701},
+		{"3", []string{"DestinationIp", "45.9.1.2", "DestinationPort", "443"}, 4001, 4, 400101},
+		{"11", []string{"TargetFilename", `C:\t\x.ps1`}, 1001, 1, 100101},
+		{"13", []string{"TargetObject", `HKLM\x\Run\a`, "Details", "a.exe"}, 201002, 1, 20100202},
+		{"22", []string{"QueryName", "a.example"}, 4003, 4, 400306},
+	} {
+		ev, err := p.Parse(t.Context(), input(winEvent(channel, provider, tt.id, tt.data...)))
+		if err != nil || ev.ClassUID != tt.class || ev.CategoryUID != tt.category || ev.TypeUID != tt.typeUID {
+			t.Errorf("Sysmon %s: class %d category %d type %d, %v", tt.id, ev.ClassUID, ev.CategoryUID, ev.TypeUID, err)
+		}
+	}
+	ev, err := p.Parse(t.Context(), input(winEvent(channel, provider, "5", "Image", `C:\a.exe`)))
+	if !errors.Is(err, parsers.ErrSyntax) || ev.Unmapped["Image"] != `C:\a.exe` || ev.Unmapped["EventID"] != "5" {
+		t.Errorf("Sysmon 5 chưa có ca: %+v, %v", ev, err)
+	}
+	// Parser gộp đọc được cả hai kênh.
+	both := compile(t, shippedSource(t, "windows"))
+	for _, line := range []string{
+		winEvent(channel, provider, "1", "Image", `C:\a.exe`),
+		winEvent("Security", auditing, "4625", "TargetUserName", "an"),
+	} {
+		if _, err := both.Parse(t.Context(), input(line)); err != nil {
+			t.Errorf("parser windows: %v", err)
+		}
+	}
+}

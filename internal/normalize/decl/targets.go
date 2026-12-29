@@ -67,7 +67,22 @@ var targets = map[string]target{
 	"process.pid": {kindUint, func(ev *ocsf.Event, v value) {
 		process(ev).PID = uint32(v.num) //nolint:gosec // G115: Compile chặn số quá 32 bit
 	}},
-	"process.file.path":           {kindText, func(ev *ocsf.Event, v value) { process(ev).File = &ocsf.File{Path: v.text} }},
+	"process.file.path":  {kindText, func(ev *ocsf.Event, v value) { process(ev).File = &ocsf.File{Path: v.text} }},
+	"actor.process.name": {kindText, func(ev *ocsf.Event, v value) { actorProcess(ev).Name = v.text }},
+	"actor.process.pid": {kindUint, func(ev *ocsf.Event, v value) {
+		actorProcess(ev).PID = uint32(v.num) //nolint:gosec // G115: như process.pid
+	}},
+	"actor.process.file.path":       {kindText, func(ev *ocsf.Event, v value) { actorProcess(ev).File = &ocsf.File{Path: v.text} }},
+	"file.name":                     {kindText, func(ev *ocsf.Event, v value) { file(ev).Name = v.text }},
+	"file.path":                     {kindText, func(ev *ocsf.Event, v value) { file(ev).Path = v.text }},
+	"reg_value.path":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Path = v.text }},
+	"reg_value.name":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Name = v.text }},
+	"reg_value.data":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Data = v.text }},
+	"query.hostname":                {kindText, func(ev *ocsf.Event, v value) { ev.Query = &ocsf.DNSQuery{Hostname: v.text} }},
+	"connection_info.protocol_name": {kindText, func(ev *ocsf.Event, v value) { connection(ev).ProtocolName = v.text }},
+	"connection_info.direction_id": {kindUint, func(ev *ocsf.Event, v value) {
+		connection(ev).DirectionID = uint32(v.num) //nolint:gosec // G115: Compile đã chặn số quá 32 bit
+	}},
 	"process.parent_process.name": {kindText, func(ev *ocsf.Event, v value) { parentProcess(ev).Name = v.text }},
 	"process.parent_process.pid": {kindUint, func(ev *ocsf.Event, v value) {
 		parentProcess(ev).PID = uint32(v.num) //nolint:gosec // G115: như process.pid
@@ -104,6 +119,38 @@ func parentProcess(ev *ocsf.Event) *ocsf.Process {
 		p.ParentProcess = &ocsf.Process{}
 	}
 	return p.ParentProcess
+}
+
+// actorProcess trả actor.process của ev, tạo cả hai tầng ở lần ghi đầu.
+func actorProcess(ev *ocsf.Event) *ocsf.Process {
+	if ev.Actor == nil {
+		ev.Actor = &ocsf.Actor{Process: &ocsf.Process{}}
+	}
+	return ev.Actor.Process
+}
+
+// file trả file của ev, tạo nó ở lần ghi đầu.
+func file(ev *ocsf.Event) *ocsf.File {
+	if ev.File == nil {
+		ev.File = &ocsf.File{}
+	}
+	return ev.File
+}
+
+// regValue trả reg_value của ev, tạo nó ở lần ghi đầu.
+func regValue(ev *ocsf.Event) *ocsf.RegValue {
+	if ev.RegValue == nil {
+		ev.RegValue = &ocsf.RegValue{}
+	}
+	return ev.RegValue
+}
+
+// connection trả connection_info của ev, tạo nó ở lần ghi đầu.
+func connection(ev *ocsf.Event) *ocsf.ConnectionInfo {
+	if ev.ConnectionInfo == nil {
+		ev.ConnectionInfo = &ocsf.ConnectionInfo{}
+	}
+	return ev.ConnectionInfo
 }
 
 // httpRequest trả http_request của ev, tạo nó ở lần ghi đầu.

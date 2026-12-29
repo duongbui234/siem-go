@@ -234,7 +234,10 @@ func (r *runner) parse(line string, received time.Time, visit func(string)) (ev 
 var required = map[uint32][]string{
 	ocsf.ClassAuthentication:   {"user.name"},
 	ocsf.ClassProcessActivity:  {"process."},
-	4001:                       {"dst_endpoint."}, // Network Activity
+	ocsf.ClassNetworkActivity:  {"dst_endpoint."},
+	ocsf.ClassFileActivity:     {"file."},
+	ocsf.ClassDNSActivity:      {"query."},
+	ocsf.ClassRegistryValue:    {"reg_value."},
 	ocsf.ClassHTTPActivity:     {"http_response."},
 	ocsf.ClassUserManagement:   {"user.name"},
 	ocsf.ClassEventLogActivity: {"log_name"},

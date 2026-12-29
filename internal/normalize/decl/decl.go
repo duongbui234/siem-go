@@ -248,8 +248,9 @@ func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Eve
 			}
 		}
 		ev = ocsf.Event{
-			ClassUID:    c.class,
-			CategoryUID: c.class / 1000,
+			ClassUID: c.class,
+			// Lớp của phần mở rộng OCSF mang mã phần mở rộng ở hàng trăm nghìn: 201002 thuộc nhóm 1.
+			CategoryUID: c.class % 100_000 / 1000,
 			ActivityID:  activity,
 			TypeUID:     ocsf.TypeUID(c.class, activity),
 			Time:        parsers.UnixMilli(f.time),

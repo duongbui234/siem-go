@@ -15,7 +15,13 @@ const (
 	ClassProcessActivity  = 1007 // Process Activity: một lệnh được chạy
 	ClassEventLogActivity = 1008 // Event Log Activity: nhật ký bị xoá
 	ClassUserManagement   = 3007 // User Management: tài khoản được tạo (thay Account Change đã bỏ từ 1.9)
-	ClassHTTPActivity     = 4002 // HTTP Activity: một yêu cầu tới máy chủ web
+
+	ClassFileActivity    = 1001 // File System Activity
+	ClassNetworkActivity = 4001 // Network Activity
+	ClassDNSActivity     = 4003 // DNS Activity
+	// ClassRegistryValue là Registry Value Activity của phần mở rộng Windows: mã lớp = 2×100000 + nhóm 1 × 1000 + 2.
+	ClassRegistryValue = 201002
+	ClassHTTPActivity  = 4002 // HTTP Activity: một yêu cầu tới máy chủ web
 
 	ActivityLogon  = 1 // Authentication: Logon
 	ActivityLogoff = 2 // Authentication: Logoff
@@ -70,9 +76,15 @@ type Event struct {
 	// LogName là tên nhật ký của Event Log Activity, khác Metadata.LogName (kênh nhận của siem-go).
 	LogName string `json:"log_name,omitempty"`
 	// Process là tiến trình được chạy (Process Activity). HTTPRequest và HTTPResponse là của HTTP Activity.
-	Process      *Process      `json:"process,omitempty"`
-	HTTPRequest  *HTTPRequest  `json:"http_request,omitempty"`
-	HTTPResponse *HTTPResponse `json:"http_response,omitempty"`
+	Process *Process `json:"process,omitempty"`
+	// Actor là bên làm việc đó ở các lớp mạng, tệp, DNS và registry: tiến trình nào đã mở kết nối, ghi tệp.
+	Actor          *Actor          `json:"actor,omitempty"`
+	File           *File           `json:"file,omitempty"`            // File System Activity
+	RegValue       *RegValue       `json:"reg_value,omitempty"`       // Registry Value Activity
+	Query          *DNSQuery       `json:"query,omitempty"`           // DNS Activity
+	ConnectionInfo *ConnectionInfo `json:"connection_info,omitempty"` // Network Activity
+	HTTPRequest    *HTTPRequest    `json:"http_request,omitempty"`
+	HTTPResponse   *HTTPResponse   `json:"http_response,omitempty"`
 	// Bốn trường dưới là của Detection Finding; dòng kiểm toán gộp cũng dùng Count.
 	FindingInfo *FindingInfo      `json:"finding_info,omitempty"`
 	Count       int64             `json:"count,omitempty"`
@@ -127,7 +139,31 @@ type Process struct {
 
 // File là đối tượng file của OCSF.
 type File struct {
+	Name string `json:"name,omitempty"`
 	Path string `json:"path,omitempty"`
+}
+
+// Actor là đối tượng actor của OCSF.
+type Actor struct {
+	Process *Process `json:"process,omitempty"`
+}
+
+// RegValue là đối tượng reg_value của phần mở rộng Windows: một giá trị registry.
+type RegValue struct {
+	Path string `json:"path,omitempty"`
+	Name string `json:"name,omitempty"`
+	Data string `json:"data,omitempty"`
+}
+
+// DNSQuery là đối tượng query của DNS Activity.
+type DNSQuery struct {
+	Hostname string `json:"hostname,omitempty"`
+}
+
+// ConnectionInfo là đối tượng connection_info của OCSF. DirectionID: 1 vào, 2 ra.
+type ConnectionInfo struct {
+	ProtocolName string `json:"protocol_name,omitempty"`
+	DirectionID  uint32 `json:"direction_id,omitempty"`
 }
 
 // HTTPRequest là đối tượng http_request của OCSF: yêu cầu như máy chủ web ghi lại.

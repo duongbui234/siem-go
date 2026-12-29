@@ -226,7 +226,7 @@ func TestFluentBit_INV01(t *testing.T) {
 }
 
 // TestFluentBitWindows_INV01: mẫu cho Windows giữ cùng những điều về độ bền như mẫu Linux, và gửi đúng chuỗi XML mà
-// parser windows-security đọc. Mẫu này chưa chạy trên Windows nên không nằm trong Samples (trang nguồn chỉ hiện mẫu đã
+// parser windows đọc. Mẫu này chưa chạy trên Windows nên không nằm trong Samples (trang nguồn chỉ hiện mẫu đã
 // thử); bài đọc thẳng tệp.
 func TestFluentBitWindows_INV01(t *testing.T) {
 	t.Parallel()
@@ -247,7 +247,8 @@ func TestFluentBitWindows_INV01(t *testing.T) {
 	in, out := cfg.Pipeline.Inputs[0], cfg.Pipeline.Outputs[0]
 	for _, c := range []struct{ where, got, want string }{
 		{"input.name", in["name"], "winevtlog"},
-		{"input.channels", in["channels"], "Security"},
+		{"input.channels", in["channels"], "Security,Microsoft-Windows-Sysmon/Operational"},
+		{"input.ignore_missing_channels", in["ignore_missing_channels"], "true"},
 		{"input.render_event_as_xml", in["render_event_as_xml"], "true"},
 		{"input.storage.type", in["storage.type"], "filesystem"},
 		{"output.name", out["name"], "opentelemetry"},

@@ -205,7 +205,7 @@ app: login user=an password=kho-BAU-42
 
 **Cố ý không che**, vì đây là dòng hay gặp mà che là hỏng log: `Failed password for root` của sshd, `passwd: password updated` (tên chương trình), `pam_unix(password:auth)`, `PWD=/home/an` của sudo, giá trị rỗng, `null`, `true`, đã là `***`.
 
-**Sự kiện XML** (dòng mở bằng `<Event` hay `<?xml`) được che theo từng đoạn chữ giữa hai thẻ (mục 3.10).
+**Sự kiện XML** (dòng mở bằng `<Event` hay `<?xml`) được che theo từng đoạn chữ giữa hai thẻ (mục 3.10). Riêng Sysmon 13: `Details` được che khi `TargetObject` là `…\Winlogon\DefaultPassword` hay `…\AltDefaultPassword`, chỗ chính Windows giữ mật khẩu tự đăng nhập. Danh sách đích danh, không xét theo đuôi "password": xét theo đuôi thì đặt tên giá trị ở khoá `Run` là `password` là giấu được đường dẫn mã độc khỏi luật. Mật khẩu phần mềm khác cất trong registry vẫn lọt.
 
 **Che theo mẫu, không phải che hết.** Bí mật viết dạng lạ, đã mã hoá, hay đứng một mình không có khoá thì lọt. Trang nguồn nói đúng như vậy. Ngược lại, khoá như `next_token` bị che dù giá trị không phải bí mật: parser đọc trường đó sẽ thấy `***`.
 
@@ -310,7 +310,21 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 | 4720 | 3007 (User Management; Account Change đã bị OCSF bỏ) | `user.name` = tài khoản mới |
 | 1102 | 1008 (Event Log Activity) | `log_name` = `Security`, `user.name` = người xoá |
 
-Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.file.path`, `src_endpoint.hostname`, `auth_protocol`) còn được chép thêm vào `unmapped` với tên Windows. Cột `process_name` nay được điền từ `process.name`; trước đó chỉ tín hiệu của luật điền.
+`sysmon` 1.0.0 (kênh `Microsoft-Windows-Sysmon/Operational`):
+
+| Sự kiện | Lớp, hành động | Chép vào |
+|---|---|---|
+| 1, tạo tiến trình | 1007, Launch | `process.*`, `process.parent_process.*` |
+| 3, kết nối mạng | 4001, Open | `src_endpoint`, `dst_endpoint`, `connection_info.{protocol_name,direction_id}` (`Initiated`), `actor.process` |
+| 11, tạo tệp | 1001, Create | `file.{name,path}`, `actor.process` |
+| 13, đặt giá trị registry | 201002 (Registry Value Activity của phần mở rộng Windows), Set | `reg_value.{path,name,data}`, `actor.process` |
+| 22, hỏi DNS | 4003, Traffic | `query.hostname` (chữ thường), `actor.process`, `src_endpoint.hostname` |
+
+`category_uid` của lớp mở rộng là `class % 100000 / 1000`, không phải `class / 1000`. `user.name` lấy phần sau `\` của `User` (`CORP\an` → `an`) để khớp sự kiện Security của cùng người. `windows` gộp hai tệp bằng `include`, cho máy gửi cả hai kênh qua một kết nối. Loại Sysmon khác thành Base Event với mọi trường ở `unmapped`.
+
+Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.file.path`, `src_endpoint.hostname`, `auth_protocol`, `file.path`, `reg_value.path`) còn được chép thêm vào `unmapped` với tên Windows.
+
+**Cột kho:** `process_name` lấy `process.name`, không có thì `actor.process.name` (tiến trình đã mở kết nối, ghi tệp); `dns_query` lấy `query.hostname`, để `ioc=` khớp; `dst_ip`, `dst_port` lấy `dst_endpoint`. Ba cột sau trước đó chỉ tín hiệu của luật điền, nên `dst_endpoint.ip` không khớp sự kiện nào của parser.
 
 **Chưa thử trên Windows thật** (phép thử 4, TD-79). `deploy/collectors/fluent-bit-windows.yaml` gửi khoá `System` (tên gây hiểu lầm: đó là XML của cả sự kiện) làm thân OTLP; đã thử ngày 30/12/2026 bằng Fluent Bit 5.2.2 trên Linux với đầu vào giả. Tệp này không nằm trong trang nguồn.
 
@@ -415,6 +429,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Dòng thô tới cột `http_url`, `http_status`, `process_cmd_line` | `TestProcess_HTTPAndProcessColumns` | 11 |
 | Mỗi trường parser khai có mẫu cho ra | `TestContentParsers_F21` | 11 |
 | Đọc XML: trường, thực thể, ký tự cấm, trần; byte bất kỳ | `TestParse`, `TestParse_Rejects`, `FuzzWinEvent_T09` | 12 |
+| Năm sự kiện Sysmon, lớp mở rộng, parser gộp; cột tiến trình, đích, DNS | `TestWinEvent_XML_Sysmon`, `TestProcess_SysmonColumns`, `TestProcess_SysmonRegistryPassword_T39` | 13 |
 | Năm sự kiện Windows, giả kênh, loại chưa có ca, tiến trình | `TestWinEvent_XML`, `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_Process`, `TestCompile_Windows` | 12 |
 | Sự kiện XML tới cột kho; che bí mật không làm hỏng XML | `TestProcess_WindowsXML_T39_T81` | 12 |
 | Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |

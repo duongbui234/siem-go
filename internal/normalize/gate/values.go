@@ -266,11 +266,11 @@ func valuesIn(line string, received time.Time) []seenValue {
 		add("host", w.Computer)
 		for _, f := range w.Fields {
 			switch {
-			case strings.HasSuffix(f.Name, "UserName"):
+			case strings.HasSuffix(f.Name, "UserName") || f.Name == "User":
 				add("user", f.Value)
-			case f.Name == "WorkstationName":
+			case f.Name == "WorkstationName" || f.Name == "QueryName" || strings.HasSuffix(f.Name, "Hostname"):
 				add("host", f.Value)
-			case strings.HasSuffix(f.Name, "ProcessName") || f.Name == "CommandLine":
+			case strings.HasSuffix(f.Name, "ProcessName") || strings.HasSuffix(f.Name, "Image") || f.Name == "CommandLine":
 				add("process", f.Value)
 			}
 		}

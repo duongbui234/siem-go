@@ -533,11 +533,10 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 		c.UserName = validUTF8(ev.User.Name)
 	}
 	if ev.SrcEndpoint != nil {
-		if a, err := netip.ParseAddr(ev.SrcEndpoint.IP); err == nil {
-			ip := a.As16() // IPv4 thành dạng IPv4-mapped, khớp cột IPv6 của ClickHouse
-			c.SrcIp = ip[:]
-		}
-		c.SrcPort = ev.SrcEndpoint.Port
+		c.SrcIp, c.SrcPort = address(ev.SrcEndpoint.IP), ev.SrcEndpoint.Port
+	}
+	if ev.DstEndpoint != nil {
+		c.DstIp, c.DstPort = address(ev.DstEndpoint.IP), ev.DstEndpoint.Port
 	}
 	switch {
 	case ev.Device != nil:
@@ -545,8 +544,15 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	case ev.DstEndpoint != nil:
 		c.DeviceHostname = validUTF8(ev.DstEndpoint.Hostname)
 	}
-	if ev.Process != nil {
+	switch {
+	case ev.Process != nil:
 		c.ProcessName, c.ProcessCmdLine = validUTF8(ev.Process.Name), validUTF8(ev.Process.CmdLine)
+	case ev.Actor != nil && ev.Actor.Process != nil:
+		// Ở sự kiện mạng, tệp, DNS và registry thì "process.name" trong câu tìm là tiến trình đã làm việc đó.
+		c.ProcessName = validUTF8(ev.Actor.Process.Name)
+	}
+	if ev.Query != nil {
+		c.DnsQuery = validUTF8(ev.Query.Hostname)
 	}
 	if ev.HTTPRequest != nil && ev.HTTPRequest.URL != nil {
 		c.HttpUrl = validUTF8(ev.HTTPRequest.URL.URLString)
@@ -555,6 +561,17 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 		c.HttpStatus = ev.HTTPResponse.Code
 	}
 	return c
+}
+
+// address đổi địa chỉ viết thành 16 byte của cột kho; IPv4 thành dạng IPv4-mapped, khớp cột IPv6 của ClickHouse. Chữ
+// không phải địa chỉ thì nil, tức cột không có giá trị.
+func address(text string) []byte {
+	a, err := netip.ParseAddr(text)
+	if err != nil {
+		return nil
+	}
+	ip := a.As16()
+	return ip[:]
 }
 
 // validUTF8 thay mỗi byte hỏng bằng một U+FFFD, đúng như encoding/json làm khi ghi ocsf_json, để

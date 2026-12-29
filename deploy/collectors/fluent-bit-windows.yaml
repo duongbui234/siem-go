@@ -1,11 +1,12 @@
-# siem-go: Fluent Bit trên Windows đọc kênh Security, gửi XML của từng sự kiện vào POST /v1/logs (OTLP) qua HTTPS.
+# siem-go: Fluent Bit trên Windows đọc kênh Security và Sysmon, gửi XML của từng sự kiện vào POST /v1/logs (OTLP) qua HTTPS.
 #
 # CHƯA THỬ TRÊN MÁY WINDOWS THẬT (phép thử 4 của kế hoạch 3B). Đã thử ngày 30/12/2026: phần đầu ra của tệp này với
 # Fluent Bit 5.2.2 trên Linux và một đầu vào giả cho ra đúng khoá System, thì thân OTLP là nguyên chuỗi XML. Chưa thử:
 # plugin winevtlog, đường dẫn kiểu Windows, đọc token bằng file://.
 #
 # Cài:
-#   - siemctl source create may-ke-toan -parser windows-security, rồi siemctl token create may-ke-toan.
+#   - siemctl source create may-ke-toan -parser windows, rồi siemctl token create may-ke-toan. Máy không cài Sysmon
+#     vẫn dùng parser này.
 #   - Đặt C:\ProgramData\siem-go\token (chỉ có token sgo_...) và C:\ProgramData\siem-go\ca.crt (CA đã ký cho cửa
 #     nhận). Chỉ SYSTEM và quản trị được đọc tệp token (icacls).
 #   - Sửa MAY-SIEM-GO, rồi chạy: fluent-bit.exe -c fluent-bit-windows.yaml
@@ -38,7 +39,8 @@ pipeline:
   inputs:
     - name: winevtlog
       tag: siem
-      channels: Security
+      channels: Security,Microsoft-Windows-Sysmon/Operational
+      ignore_missing_channels: true             # máy chưa cài Sysmon thì vẫn đọc Security
       db: C:\ProgramData\siem-go\fluent-bit\winevtlog.sqlite   # không có thì khởi động lại là bỏ sót
       render_event_as_xml: true                 # XML của cả sự kiện nằm ở khoá "System"
       string_inserts: false
