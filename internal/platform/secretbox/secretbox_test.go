@@ -93,7 +93,14 @@ func TestKey_NeverPrinted_T11(t *testing.T) {
 	t.Parallel()
 	k := key(t, "a")
 	var buf bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "k", k) //nolint:sloglint // cố ý log sai cách, để thử
+	// Bỏ giờ khỏi dòng log: chữ số của nó đổi mỗi lần chạy và có lúc chứa "170", làm bài đỏ dù khoá không lộ.
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("x", "k", k) //nolint:sloglint // cố ý log sai cách, để thử
 	for _, out := range []string{fmt.Sprint(k), fmt.Sprintf("%+v", k), fmt.Sprintf("%#v", k), fmt.Sprintf("%x", k), buf.String()} {
 		if strings.Contains(out, "aaaa") || strings.Contains(out, "170") { // 0xaa là 170
 			t.Errorf("khoá lộ ra: %s", out)
