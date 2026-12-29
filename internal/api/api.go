@@ -107,6 +107,8 @@ type HandlerConfig struct {
 	Alerts Alerts
 	// Searches đặt và đọc câu tìm; nil thì cổng không có đường /v1/searches.
 	Searches Searches
+	// Dashboards mở trang dashboard; nil thì cổng không có đường /v1/dashboards.
+	Dashboards Dashboards
 	// Rules đọc và sửa bộ luật; nil thì cổng không có đường /v1/rules.
 	Rules Rules
 	// ShippedRules là mã các luật đi kèm: PUT của chúng bị từ chối (xem ShippedRules). Trống là không có luật đi kèm.
@@ -150,8 +152,10 @@ type Handler struct {
 	key      func(context.Context, logging.Secret) (auth.Principal, error) // nil: không nhận khoá nào
 	alerts   Alerts
 	searches Searches
-	rules    Rules
-	desk     *RuleDesk // việc trên rules, chung với trang luật
+	// dashboards mở trang dashboard; nil thì không có đường /v1/dashboards.
+	dashboards Dashboards
+	rules      Rules
+	desk       *RuleDesk // việc trên rules, chung với trang luật
 	// exceptionDesk làm việc trên ngoại lệ, chung với trang; nil thì không có đường /v1/exceptions.
 	exceptionDesk *ExceptionDesk
 	sourceDesk    *SourceDesk // nil thì không có đường /v1/sources
@@ -210,21 +214,22 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		return nil, errors.New("api: Denials is required")
 	}
 	h := &Handler{
-		key:      cfg.Key,
-		alerts:   cfg.Alerts,
-		searches: cfg.Searches,
-		rules:    cfg.Rules,
-		desk:     NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules)),
-		triage:   cfg.Triage,
-		denials:  cfg.Denials,
-		session:  cfg.Session,
-		web:      cfg.Web,
-		origins:  http.NewCrossOriginProtection(),
-		log:      cfg.Log,
-		seconds:  cfg.Seconds,
-		cursors:  cursorCodec{key: cfg.CursorKey},
-		ready:    cfg.Ready,
-		storeUp:  cfg.StoreUp,
+		key:        cfg.Key,
+		alerts:     cfg.Alerts,
+		searches:   cfg.Searches,
+		dashboards: cfg.Dashboards,
+		rules:      cfg.Rules,
+		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules)),
+		triage:     cfg.Triage,
+		denials:    cfg.Denials,
+		session:    cfg.Session,
+		web:        cfg.Web,
+		origins:    http.NewCrossOriginProtection(),
+		log:        cfg.Log,
+		seconds:    cfg.Seconds,
+		cursors:    cursorCodec{key: cfg.CursorKey},
+		ready:      cfg.Ready,
+		storeUp:    cfg.StoreUp,
 
 		certCovers: cfg.CertCovers,
 	}
@@ -298,6 +303,9 @@ func (h *Handler) table() []Route {
 	}
 	if h.searches != nil {
 		routes = append(routes, h.searchRoutes()...)
+	}
+	if h.dashboards != nil {
+		routes = append(routes, h.dashboardRoutes()...)
 	}
 	if h.rules != nil {
 		routes = append(routes, h.ruleRoutes()...)

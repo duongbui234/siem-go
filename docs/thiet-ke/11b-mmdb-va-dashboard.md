@@ -1,6 +1,6 @@
 # LLD 11b. Bộ đọc MMDB và trang dashboard (đợt A)
 
-**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14) đủ tiêu chí.
+**Trạng thái:** Đang viết theo từng khối, theo uỷ quyền ngày 27/12/2026. Mục 1 (bộ đọc MMDB, ticket 14) và mục 2 (trang dashboard, ticket 21) đủ tiêu chí.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, mục 3B.3 và 3B.8. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md).
 
@@ -129,3 +129,186 @@ Ngày 30/12/2026, trên máy của ddevtk (i7-12700H, máy đang có việc khá
 
 - Số đo trên `Process` và bộ nhớ đệm theo `Offset` (phép thử 7) thuộc ticket 15.
 - Kiểm "số dải giảm quá nửa" dùng `Metadata().NodeCount`, thuộc ticket 16.
+
+## 2. Trang dashboard là tệp YAML (ticket 21)
+
+### 2.0 Tiêu chí đủ thiết kế
+
+- [x] 1. Mục tiêu, không phải mục tiêu, `INV-xx` và `NFR-xx` (mục 2.1)
+- [x] 2. Phương án đã loại (mục 2.11)
+- [x] 3. Hợp đồng đã chạy thử: ô đọc kho qua đúng đường của ô tìm kiếm (`query.Run`, tài khoản `siem_search`), đã chạy trên ClickHouse 26.8 từ giai đoạn 3A; tệp trang đọc bằng thư viện YAML đang dùng cho parser
+- [x] 4. Trình tự có nhánh lỗi (mục 2.5)
+- [x] 5. Danh tính lấy từ đâu: phiên đăng nhập hay khoá API của người xem; T-70 mới đã vào mô hình đe doạ (mục 2.6)
+- [x] 6. Mọi trần có số và hành vi khi chạm (mục 2.8)
+- [x] 7. Metric và log (mục 2.9)
+- [x] 8. Kế hoạch test (mục 2.10)
+- [x] 9. Chuyển đổi từ mã hiện có (mục 2.12)
+- [x] 10. Việc còn mở không chặn mã (mục 2.13)
+
+### 2.1 Phạm vi
+
+**Mục tiêu:** `internal/dashboard` đọc tệp trang, chạy mỗi ô như một câu tìm thường, dùng chung kết quả cho những người có cùng quyền, và trả kết quả qua REST. Giữ: quyền theo người **xem** (NFR-12, ca nano 16), trần của câu tìm (T-08), đường ghi không bị dashboard chiếm chỗ (NFR-17), mọi lượt xem có dòng kiểm toán (ADR-0020, T-07).
+
+**Không làm ở đây:** vẽ hình và trang web (ticket 22), bốn trang có sẵn (ticket 23), trang người dùng tự tạo và bảng `dashboards` (ticket 58, 59), lưới ATT&CK (ticket 46), bảng gom sẵn (G3B-12: chỉ khi một trang quá 5 giây).
+
+### 2.2 Tệp trang
+
+Mỗi trang một tệp `content/dashboards/<id>.yaml`, nhúng vào binary (ADR-0032):
+
+```yaml
+id: dang-nhap                      # [a-z0-9-], trùng tên tệp
+name: Đăng nhập
+refresh: 60s                       # tuỳ chọn; bỏ trống là không tự làm mới; tối thiểu 60s
+vars:
+  - {name: may, label: máy, field: device.hostname}
+panels:
+  - title: Hỏng theo quốc gia
+    viz: bar                       # number | line | bar | table | map
+    query: class_uid=3002 status_id=2 device.hostname=$may | stats count() by src_endpoint.location.country
+    size: {w: 6, h: 3}             # lưới 12 cột
+```
+
+Ví dụ trong kế hoạch (mục 3B.8) dùng `dst_endpoint.hostname` và `src_endpoint.location.country`; hai trường đó chưa có trong ngôn ngữ truy vấn. Máy ghi log hôm nay là `device.hostname`; cột quốc gia đến cùng ticket 15, nên chưa tệp nào dùng được nó.
+
+`label` để trang viết "mọi máy" khi biến trống; bỏ thì dùng `name`. `viz: attack` chưa nhận: chưa có gì vẽ nó, ticket 46 thêm. Đọc chặt: khoá lạ, alias YAML, hai tài liệu trong một tệp, hay một câu không biên dịch được đều làm **tiến trình `api` không khởi động**, vì trang đi cùng binary nên lỗi của nó là lỗi của bản phát hành.
+
+### 2.3 Biến: hằng đã phân tích, không nối chuỗi
+
+`query.CompileWith(src, vars)` là `Compile` cộng thêm `$tên` ở vế phải của `=`. Ô tìm kiếm, luật và `siemctl` vẫn gọi `Compile`, nên với họ `$` vẫn là lỗi cú pháp: **cú pháp truy vấn của người dùng không đổi** (ADR-0033); `$tên` chỉ là phần của tệp trang (ADR-0032).
+
+```text
+câu trong tệp:  class_uid=3002 user.name=$ai | stats count()
+vars = {ai: "a OR 1=1"}
+  bộ tách từ   → class_uid = 3002 · user.name = $ai · | …        câu được tách TRƯỚC khi có giá trị
+  bộ phân tích → $ai thành một hằng chuỗi "a OR 1=1"            không bao giờ được đọc lại như câu
+  cây          → AND(class_uid=3002, user.name="a OR 1=1")
+vars = {ai: ""}
+  cây          → class_uid=3002                                 điều kiện bỏ hẳn: "mọi người"
+```
+
+Luật đặt `$`, kiểm trên cây sau khi phân tích: chỉ được làm **một toán hạng AND của bộ lọc sự kiện** (trước dấu `|` đầu tiên, hay `where` gộp được vào đó), và chỉ với `=`. Ở dưới `OR` hay `NOT` thì "bỏ điều kiện" đổi nghĩa câu, nên tệp bị từ chối. Mọi `$` trong câu phải được dùng đúng một chỗ như vậy; `$` ở chỗ khác là lỗi biên dịch, không bị hiểu thành chữ tìm.
+
+Giá trị từ người xem: UTF-8, không ký tự điều khiển, tối đa 1 KiB, và phải là một hằng hợp lệ của trường mà biến khai (ví dụ biến địa chỉ IP nhận `abc` thì 400). Một dải `10.0.0.0/8` cho trường IP nghĩa là dải, đúng như ô tìm kiếm.
+
+### 2.4 Một đường đọc
+
+Ô tìm kiếm và ô dashboard đọc kho qua **cùng một kiểu**, `search.Reader`:
+
+```text
+search.Reader{Store, Limits}
+  Read(ctx, người, plan, khoảng)
+    → người có events.search?         không: lỗi access-lost
+    → scopeOf(người)                  tập nguồn; nguồn audit chỉ khi có audit.read
+    → query.Run(…, tập nguồn, Limits.Query), kho bận thì gửi lại, hạn Limits.Timeout
+```
+
+`search.Service` (ô tìm kiếm) và `dashboard` cùng đi qua nó, nên quyền, trần và cờ "chưa đủ" không thể lệch nhau. Khác duy nhất: ô tìm kiếm xếp hàng và cất kết quả trong PostgreSQL, ô dashboard giữ kết quả trong RAM của `api`.
+
+### 2.5 Một lượt xem trang
+
+```text
+GET /v1/dashboards/dang-nhap?earliest=-24h&var.may=web1
+ 1. quyền events.search; trang có thật (404); biến và thời gian hợp lệ (400)
+ 2. ghi kiểm toán dashboard.view: trang, khoảng, biến, câu của từng ô       không ghi được → 503, không trả số
+ 3. mỗi ô: khoá = (câu dạng chuẩn, earliest, latest, múi giờ, dấu quyền)
+      có kết quả mới hơn 30 s           → trả luôn
+      có người đang tính đúng khoá này  → chờ chung kênh done của họ        ← gộp yêu cầu trùng
+      chưa có ai                        → tính trong goroutine riêng
+ 4. chờ mọi ô, tối đa 10 s cho cả trang
+      xong trong hạn   → done, hay failed kèm mã lỗi
+      chưa xong        → có số cũ: stale kèm giờ của số đó; chưa có: pending
+```
+
+Việc tính **không** dùng context của yêu cầu: người xem đóng tab thì câu vẫn chạy tiếp và lượt sau dùng được. Nó chạy dưới context của dịch vụ, có hạn 60 s cả lúc chờ làn, và hạn `Limits.Timeout` cho câu. `Close` huỷ và chờ hết, **trước** khi đóng kho.
+
+| Nhánh | Ô hiện |
+|---|---|
+| Câu chạm trần dòng, bộ nhớ, nhóm, ô thời gian | `failed` kèm mã; không kèm số cũ, vì số cũ tính trên dữ liệu ít hơn, dễ đọc nhầm là "vẫn thế" |
+| Kho chết, quá giờ, hàng chờ đầy | Có số cũ: `stale` kèm giờ và mã lỗi; chưa có: `failed` |
+| Một ô hỏng | Riêng ô đó; các ô khác vẫn có số |
+| Lỗi lặp lại trong 30 s | Trả lại lỗi đã nhớ, không gửi kho thêm |
+| PostgreSQL chết | 503: không kiểm toán được thì không đọc, giống câu tìm |
+
+**Làn nền:** mỗi tiến trình `api` chạy cùng lúc nhiều nhất `Limits.Running − 1` câu của dashboard (một máy: 1, cụm: 3). Tài khoản `siem_search` cho 4 câu cùng lúc ở kiểu một máy: 2 của ô tìm kiếm, 1 của dashboard, còn 1 cho trang xem sự kiện.
+
+### 2.6 Quyền, kiểm toán, đe doạ
+
+- Kết quả được cất theo **dấu quyền** `query.Sources.Key()`, dựng từ đúng tập nguồn mà kho nhận. Hai người cùng dấu thì cùng kết quả; người bị thu quyền có dấu khác ngay ở yêu cầu kế.
+- Kiểm toán ghi **mỗi lượt xem trả số**, kể cả lượt tự làm mới (`auto: true`), kèm câu của từng ô: đó là "ghi cả câu tìm kiếm" của ADR-0020, và nó nói được ai đã xem gì lúc nào. Cái mất: một màn hình treo trang tự làm mới 60 giây tạo 1.440 dòng mỗi ngày.
+- **T-70:** đọc sự kiện ngoài quyền, hay làm cạn kho, qua trang dashboard: kết quả dùng chung bị trả cho người khác quyền; giá trị biến đổi nghĩa câu; nhiều giá trị biến khác nhau làm phình bộ nhớ đệm và hàng chờ.
+
+### 2.7 REST
+
+```text
+GET /v1/dashboards          → {"dashboards":[{"id","name","vars":[…],"panels":3}]}
+GET /v1/dashboards/{id}     tham số: earliest (-24h), latest (now), var.<tên>
+  → {"id","name","earliest","latest","refresh_seconds",
+     "vars":[{"name","label","field","value"}],
+     "panels":[{"title","viz","size":{"w","h"},"query","state":"done|stale|pending|failed",
+                "columns":[…],"rows":[[…]],"at","from","to","partial":[…],"error":{"code","detail"}}]}
+```
+
+Cả hai cần `events.search`. Tham số lạ hay lặp là 400. Hợp đồng theo luật của REST (LLD 08): thêm trường được, đổi hay bỏ thì sang `/v2`.
+
+### 2.8 Trần
+
+| Trần | Giá trị | Chạm thì |
+|---|---|---|
+| Tệp trang | 64 KiB | Không khởi động |
+| Ô, biến một trang | 20, 10 | Không khởi động |
+| Tự làm mới | từ 60 s | Không khởi động |
+| Câu một ô | 8 KiB, 25 lệnh (trần của `query`) | Không khởi động |
+| Giá trị biến | 1 KiB | 400 |
+| Dòng giữ cho một ô | 1.000 | Cắt, cờ `stored-rows` |
+| Một trang chờ số | 10 s | `stale` hay `pending` |
+| Một lần tính, cả chờ làn | 60 s | `failed`, mã `limit-time` |
+| Lần tính đang chờ và đang chạy, một tiến trình | 100 | Ô mới nhận `busy`, không tạo goroutine |
+| Kết quả được cất | 256 mục, 32 MiB | Bỏ mục cũ nhất |
+| Số cũ được giữ | 1 giờ | Bỏ |
+| Kết quả còn mới | 30 s | Tính lại; ngắn hơn nhịp làm mới nhỏ nhất, để lượt làm mới luôn có số mới |
+
+### 2.9 Metric, log
+
+`siem_dashboard_panel_runs_total{result}` (done, failed), `siem_dashboard_panel_seconds`, `siem_dashboard_cache_total{how}` (hit, join, miss), `siem_dashboard_cache_bytes`. Lỗi nội bộ (không phải trần hay kho chết) ghi ERROR kèm mã trang và số thứ tự ô; **không** ghi câu, biến hay kết quả.
+
+### 2.10 Test
+
+| Kiểm | Tên |
+|---|---|
+| `a OR 1=1`, `"`, `\`, `\|`, ngoặc, `*`, xuống dòng: cây vẫn đúng một phép `=` với đúng chuỗi đó, in ra rồi đọc lại được | `TestDashboard_VarIsLiteral`, `FuzzCompileWith_T70` |
+| `$` dưới OR, NOT, sau stats, với phép khác, trong câu gọi bằng `Compile` | `TestCompileWith` |
+| Admin và người bị giới hạn nguồn nhận số khác nhau; người không có `audit.read` không đếm nguồn `audit`; không dùng chung kết quả | `TestDashboard_ViewerRights` |
+| Hai người cùng mở: kho chỉ chạy một câu cho mỗi ô | `TestDashboard_Coalesce` (`synctest`) |
+| Một ô lỗi; kho chậm hiện số cũ kèm giờ; kho chết; quá hàng chờ; `Close` giữa chừng | `TestDashboard_PanelErrors`, `TestDashboard_Stale`, `TestDashboard_Close` |
+| Tệp trang sai từng kiểu | `TestLoad` |
+| Kiểm toán hỏng thì không chạy câu nào | `TestDashboard_AuditFirst` |
+| Đường mới bị từ chối khi thiếu quyền | `TestRoutes_EveryRouteDenied` |
+
+### 2.11 Phương án đã loại
+
+- **Mỗi ô tạo một câu tìm trong `search.Service`:** có sẵn kiểm toán và cất kết quả, nhưng một trang 20 ô vượt trần 10 câu chờ của một người, mỗi lượt làm mới thêm 20 dòng vào `searches`, và kết quả là của riêng từng người nên không dùng chung được.
+- **Thay `$tên` bằng chuỗi đã thoát ngoặc trong chữ của câu:** ít mã hơn, nhưng là nối chuỗi: một lỗi trong hàm thoát là chèn được điều kiện (ADR-0032 cấm).
+- **`singleflight` của `golang.org/x/sync`:** kế hoạch chọn tự viết để học; map kênh chờ chỉ vài chục dòng và cần thêm bộ nhớ kết quả mà thư viện đó không có.
+- **Cất theo khoảng giờ làm tròn thay vì theo `-24h`:** thêm một phép làm tròn mà không tăng độ tươi.
+- **Kiểm toán một lần mỗi phiên hay mỗi giờ:** ít dòng hơn, nhưng mất câu trả lời "ai còn đang xem lúc 3 giờ sáng".
+- **Tính trong context của yêu cầu:** một người đóng tab làm hỏng kết quả mọi người đang chờ chung.
+
+### 2.12 Chuyển đổi
+
+Thêm mới. `search.Service` đổi phần chạy câu sang `search.Reader`, hành vi giữ nguyên (bài test của `search` giữ). Không migration.
+
+### 2.13 Việc còn mở, không chặn mã
+
+**Số đo G3B-12 (30/12/2026)**, `make bench-dashboard`: trang tám ô (bốn ô số, một đường theo giờ, một cột, hai bảng top 10), khoảng 24 giờ, dữ liệu sinh theo bốn dạng log của `loggen`, làn 1 như kiểu một máy, ba lượt mở lạnh.
+
+| Sự kiện trong 24 giờ | Mở lạnh | Mở lại trong 30 giây | Ô chậm nhất |
+|---|---|---|---|
+| 1 triệu (khoảng 12 mỗi giây) | 1,0 tới 1,5 giây | dưới 1 mili giây | 0,17 giây |
+| 10 triệu (khoảng 116 mỗi giây) | 5 tới 12 giây | dưới 1 mili giây | 4,0 giây (đếm người dùng khác nhau) |
+
+Đọc số này với ba điều: máy đo (20 nhân) lúc đó chạy cả việc khác, tải trung bình 20 tới 70, nên số ở 10 triệu dao động gấp đôi và phải đo lại lúc máy rảnh; trần tài khoản tìm là của lab, rộng hơn kiểu một máy; lượng lớn hơn 10 triệu chưa đo. Ngưỡng của G3B-12 là 5 giây: ở cỡ 10 triệu sự kiện mỗi ngày trang này có thể đã quá, tức điều kiện làm bảng gom có thể đã đạt. Đó là việc riêng, ddevtk quyết sau khi đo lại.
+
+Còn lại:
+
+- Nhiều bản `api` thì mỗi bản cất riêng, nên kho chạy tối đa một câu mỗi ô **mỗi bản**. Dùng chung giữa các bản là việc của lúc đo thấy cần.
+- Đổi vai trò của người đang xem có hiệu lực ngay (dấu quyền đổi); xoá nguồn thì kết quả cũ sống tối đa 30 s.

@@ -9,3 +9,8 @@ import "embed"
 //
 //go:embed parsers/*.yaml parsers/samples/*.ndjson
 var Parsers embed.FS
+
+// Dashboards là các trang đi kèm, dưới thư mục dashboards/; tệp README.md ở đó tả định dạng và không được đọc như trang.
+//
+//go:embed dashboards
+var Dashboards embed.FS

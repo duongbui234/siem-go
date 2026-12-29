@@ -36,6 +36,7 @@ type parser struct {
 	binned   map[Field]bool // ô mang giờ đã bin, để không bin lần nữa
 	inWhere  bool           // đang đọc sau "where": lời gọi hàm được phép đứng làm vế
 	warnings []string
+	vars     *variables // nil ở Compile: "$" là ký tự lạ như mọi khi
 }
 
 // at trả mẩu thứ k kể từ chỗ đang đọc mà không đọc nó. Cuối câu, hay byte không tách được, là tokEOF, nên bộ phân
@@ -49,7 +50,7 @@ func (p *parser) at(k int) token {
 			}
 			from = p.buf[n-1].end
 		}
-		t, err := lexToken(p.src, from)
+		t, err := p.lexAt(from)
 		if err != nil {
 			if p.lexErr == nil {
 				p.lexErr = err
@@ -123,6 +124,11 @@ func (p *parser) query() (*Plan, error) {
 		return nil, errorf(t.pos, "expected | or end of query")
 	}
 	plan.Extra, plan.Warnings, plan.cols = p.extra, p.warnings, p.cols
+	if p.vars != nil {
+		if err := p.placeVariables(plan); err != nil {
+			return nil, err
+		}
+	}
 	return plan, nil
 }
 
@@ -728,6 +734,9 @@ func (p *parser) compare() (Expr, error) {
 	field, err := p.visibleField(ft)
 	if err != nil {
 		return nil, err
+	}
+	if p.peek().kind == tokVar {
+		return p.variable(ft, opTok, field, op)
 	}
 	vt, err := p.operand(op.String())
 	if err != nil {

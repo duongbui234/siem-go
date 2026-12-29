@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
@@ -87,6 +89,9 @@ type Config struct {
 	// Sources dựng kho nguồn trên pool siem_api; nil thì không có đường /v1/sources. Bắt buộc khi có Web: phần trang
 	// luôn có trang nguồn.
 	Sources func(db *pgxpool.Pool) SourceStore
+	// Pages chứa các trang dashboard đi kèm dưới thư mục dashboards/ (content.Dashboards). nil là không trang nào. Một
+	// tệp sai làm New lỗi.
+	Pages fs.FS
 	// Health dựng chỗ đọc số của trang sức khoẻ trên pool siem_api. Bắt buộc khi có Web.
 	Health func(db *pgxpool.Pool) HealthStore
 	// Certs ghi tình trạng chứng chỉ của cổng vào chỗ jobs đọc (LLD 10 mục 3.4), đọc nó qua status, tới khi ctx bị huỷ.
@@ -122,6 +127,8 @@ type WebDeps struct {
 	Searches *search.Service
 	// Sources là bàn làm việc với nguồn, cùng một cái với REST.
 	Sources *SourceDesk
+	// Dashboards mở trang dashboard, cùng một cái với REST, nên hai bên dùng chung kết quả.
+	Dashboards Dashboards
 	// Health là bàn đọc sức khoẻ.
 	Health *HealthDesk
 	// TLS là true khi cổng chạy TLS, để phần trang đặt cookie Secure.
@@ -163,7 +170,9 @@ type Service struct {
 	install  install.Identity
 	keys     *auth.Authenticator // tra khoá API
 	searches *search.Service     // chạy câu tìm nền trong Run
-	events   func() error        // đóng kho sự kiện
+	// dashboards chạy ô của trang; Close đóng nó trước khi đóng kho.
+	dashboards *dashboard.Service
+	events     func() error // đóng kho sự kiện
 	// tls là cấu hình TLS của cổng; nil thì cổng chạy HTTP trên loopback.
 	tls *tls.Config
 	// certs giữ chứng chỉ mà tls hỏi ở mỗi lần bắt tay; Run đọc lại tệp của nó. nil khi tls nil.
@@ -184,6 +193,13 @@ type Service struct {
 func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Registerer) (_ *Service, err error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
+	}
+	var pages []dashboard.Page
+	if cfg.Pages != nil {
+		// Đọc trước khi mở gì: trang đi cùng binary, tệp sai thì dừng ngay.
+		if pages, err = dashboard.Load(cfg.Pages, "dashboards"); err != nil {
+			return nil, err
+		}
 	}
 	cursorKey, err := secretbox.Derive(cfg.InstallKey, cursorPurpose)
 	if err != nil {
@@ -256,9 +272,18 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			err = errors.Join(err, s.events())
 		}
 	}()
+	limits := search.DefaultLimits(cfg.Install.Profile)
 	s.searches, err = search.New(search.Config{
 		DB: pool, Store: events.Store, Lookup: events.Lookup, Owners: s.keys, Progress: events.Progress, Backtest: events.Backtest,
-		Limits: search.DefaultLimits(cfg.Install.Profile), Log: log, Metrics: reg,
+		Limits: limits, Log: log, Metrics: reg,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.dashboards, err = dashboard.New(dashboard.Config{
+		Pages: pages, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
+		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
+		Lane: max(1, limits.Running-1), Log: log, Metrics: reg,
 	})
 	if err != nil {
 		return nil, err
@@ -274,6 +299,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules)),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
+			Dashboards: s.dashboards,
 			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
 			TLS:        tlsConfig != nil,
 		}
@@ -284,7 +310,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Sources: sources, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
+		Sources: sources, Dashboards: s.dashboards, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err
@@ -471,8 +497,10 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	return errors.Join(verifyErr, searchErr)
 }
 
-// Close đóng pool PostgreSQL và kho sự kiện. Run đã trả về nên không còn yêu cầu hay câu tìm nào dở.
+// Close dừng các ô đang tính, rồi đóng pool PostgreSQL và kho sự kiện. Run đã trả về nên không còn yêu cầu hay câu tìm
+// nào dở; chỉ ô dashboard tính ngoài yêu cầu, nên nó được huỷ và chờ trước khi kho đóng.
 func (s *Service) Close(context.Context) error {
+	s.dashboards.Close()
 	s.pool.Close()
 	return s.events()
 }

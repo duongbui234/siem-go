@@ -55,6 +55,12 @@ bench: ## Chạy benchmark
 bench-search: build lab-certs ## Đo NFR-21 trên 86,4 triệu sự kiện của siem_bench (cần lab); khoảng 30 phút
 	$(GO) test -count=1 -tags benchsearch -timeout 90m -v -run '^TestBenchSearch$$' ./test/benchsearch/
 
+# Đo G3B-12 (thời gian mở một trang dashboard): tạo database riêng trên ClickHouse của lab, sinh SIEM_BENCH_ROWS sự kiện
+# (mặc định 10 triệu) trong 24 giờ qua, mở một trang tám ô ba lần rồi xoá database. In số ra log, không có ngưỡng đạt.
+.PHONY: bench-dashboard
+bench-dashboard: ## Đo thời gian mở trang dashboard trên dữ liệu sinh (cần lab)
+	$(GO) test -count=1 -tags benchdashboard -timeout 60m -v -run '^TestBenchDashboard$$' ./test/benchdashboard/
+
 .PHONY: vet
 vet: ## Phân tích tĩnh bằng go vet
 	$(GO) vet ./...

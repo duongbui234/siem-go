@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
@@ -186,6 +187,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		LegacyToken:  c.Token != "",
 		Sources:      func(db *pgxpool.Pool) api.SourceStore { return sourceAdmin{db} },
 		Health:       func(db *pgxpool.Pool) api.HealthStore { return healthReader{db: db, oidc: d.Config.OIDC.Enabled()} },
+		Pages:        content.Dashboards,
 		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
 			reportCerts(ctx, db, instance, status, d.Logger)
 		},

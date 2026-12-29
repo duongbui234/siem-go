@@ -74,6 +74,8 @@ const (
 	KeySearchID    = "search_id" // mã câu tìm; không bao giờ ghi câu tìm, nó có thể chứa dữ liệu
 	KeyState       = "state"     // trạng thái, ví dụ của một câu tìm
 	KeyProtocol    = "protocol"  // giao thức của cổng HTTP nhận log: lines, hec, otlp
+	KeyDashboard   = "dashboard" // mã trang dashboard, từ tệp trang
+	KeyPanel       = "panel"     // số thứ tự ô trong trang, đếm từ 1; không bao giờ câu của ô
 )
 
 const redacted = "[redacted]"

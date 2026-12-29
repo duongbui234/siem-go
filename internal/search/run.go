@@ -261,7 +261,7 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 	if s.cfg.Progress != nil {
 		qctx = s.cfg.Progress(qctx, func(rows, all uint64) { read.Add(rows); total.Add(all) })
 	}
-	table, err := s.query(qctx, plan, query.TimeRange{From: r.earliest, To: r.latest}, sources)
+	table, err := Reader{Store: s.cfg.Store, Limits: s.cfg.Limits}.run(qctx, plan, query.TimeRange{From: r.earliest, To: r.latest}, sources)
 	return s.outcomeOf(ctx, qctx, r, table, err)
 }
 
@@ -322,23 +322,6 @@ func (r running) keepAlive(ctx context.Context, abandon context.CancelCauseFunc,
 			return
 		default:
 			held = asked
-		}
-	}
-}
-
-// query chạy câu, gửi lại khi kho đang quá số câu, trong hạn của ctx.
-func (s *Service) query(ctx context.Context, plan *query.Plan, r query.TimeRange, sources query.Sources) (query.Table, error) {
-	for {
-		t, err := query.Run(ctx, s.cfg.Store, plan, r, sources, s.cfg.Limits.Query)
-		if !errors.Is(err, query.ErrBusy) {
-			return t, err
-		}
-		timer := time.NewTimer(busyWait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return query.Table{}, err
-		case <-timer.C:
 		}
 	}
 }

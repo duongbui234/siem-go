@@ -1,0 +1,270 @@
+// Package dashboard là trang dashboard: đọc tệp trang, chạy mỗi ô như một câu tìm thường ở làn nền, và dùng chung kết
+// quả giữa những người có cùng quyền (LLD 11b mục 2). Không đọc kho theo đường riêng: mọi ô đi qua search.Reader.
+package dashboard
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/duongbui234/siem-go/internal/query"
+)
+
+// Trần của một tệp trang (LLD 11b mục 2.8).
+const (
+	maxSource  = 64 << 10
+	maxPanels  = 20
+	maxVars    = 10
+	maxName    = 128
+	minRefresh = time.Minute
+	gridWidth  = 12
+	maxHeight  = 8
+)
+
+// Viz là cách vẽ một ô.
+type Viz string
+
+// Năm cách vẽ. "attack" trong kế hoạch 3B chưa nhận: chưa có gì vẽ nó (ticket 46).
+const (
+	VizNumber Viz = "number"
+	VizLine   Viz = "line"
+	VizBar    Viz = "bar"
+	VizTable  Viz = "table"
+	VizMap    Viz = "map"
+)
+
+// Page là một trang đã đọc và kiểm. Không đổi sau khi Load, nên nhiều goroutine dùng chung được.
+type Page struct {
+	ID      string
+	Name    string
+	Refresh time.Duration // 0: không tự làm mới
+	Vars    []Var
+	Panels  []PanelSpec
+}
+
+// Var là một biến chọn ở đầu trang. Label là chữ trang dùng khi biến trống ("mọi máy"); Field là trường mà giá trị phải
+// hợp lệ.
+type Var struct {
+	Name  string
+	Label string
+	Field query.Field
+}
+
+// PanelSpec là một ô như tệp khai: câu, cách vẽ, và chỗ nó chiếm trên lưới 12 cột.
+type PanelSpec struct {
+	Title  string
+	Viz    Viz
+	Query  string
+	Width  int
+	Height int
+}
+
+// pageFile là hình của tệp YAML.
+type pageFile struct {
+	ID      string      `yaml:"id"`
+	Name    string      `yaml:"name"`
+	Refresh string      `yaml:"refresh"`
+	Vars    []varFile   `yaml:"vars"`
+	Panels  []panelFile `yaml:"panels"`
+}
+
+// varFile là một mục của vars.
+type varFile struct {
+	Name  string `yaml:"name"`
+	Label string `yaml:"label"`
+	Field string `yaml:"field"`
+}
+
+// panelFile là một mục của panels.
+type panelFile struct {
+	Title string `yaml:"title"`
+	Viz   string `yaml:"viz"`
+	Query string `yaml:"query"`
+	Size  struct {
+		W int `yaml:"w"`
+		H int `yaml:"h"`
+	} `yaml:"size"`
+}
+
+var (
+	// pageID cũng là phần đường dẫn của trang trên web và REST.
+	pageID  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	varName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,31}$`)
+)
+
+// Load đọc mọi tệp *.yaml ngay dưới dir của fsys, sắp theo mã trang. Tệp khác (README) được bỏ qua. Một tệp sai làm
+// cả Load lỗi: trang đi cùng binary, nên tệp sai là lỗi của bản phát hành và phải lộ lúc khởi động, không phải thành
+// một trang lặng lẽ biến mất.
+func Load(fsys fs.FS, dir string) ([]Page, error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return nil, fmt.Errorf("read dashboard pages: %w", err)
+	}
+	var pages []Page
+	for _, e := range entries { // ReadDir đã sắp theo tên, và tên trùng mã trang
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		name := path.Join(dir, e.Name())
+		page, err := loadFile(fsys, name)
+		if err != nil {
+			return nil, fmt.Errorf("dashboard page %s: %w", name, err)
+		}
+		if page.ID+".yaml" != e.Name() {
+			return nil, fmt.Errorf("dashboard page %s: id %q must match the file name", name, page.ID)
+		}
+		pages = append(pages, page)
+	}
+	return pages, nil
+}
+
+// loadFile đọc tối đa maxSource byte của một tệp rồi Parse nó.
+func loadFile(fsys fs.FS, name string) (Page, error) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		return Page{}, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSource+1))
+	if err != nil {
+		return Page{}, err
+	}
+	return Parse(data)
+}
+
+// Parse đọc và kiểm một tệp trang. Đọc chặt: khoá lạ, alias (vài dòng alias lồng nhau nở thành hàng tỉ nút), hay hai
+// tài liệu trong một tệp đều bị từ chối, vì một khoá gõ sai mà bị bỏ qua là một trang khác với điều người viết muốn.
+func Parse(data []byte) (Page, error) {
+	if len(data) > maxSource {
+		return Page{}, fmt.Errorf("file is larger than %d bytes", maxSource)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return Page{}, fmt.Errorf("parse YAML: %w", err)
+	}
+	if hasAlias(&doc) {
+		return Page{}, errors.New("YAML aliases are not allowed")
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var file pageFile
+	if err := dec.Decode(&file); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Page{}, errors.New("file is empty")
+		}
+		return Page{}, fmt.Errorf("parse YAML: %w", err)
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return Page{}, errors.New("file must hold exactly one YAML document")
+	}
+	return build(file)
+}
+
+// hasAlias báo cây n có alias ở đâu đó. Phải hỏi trên cây thô trước khi giải vào struct, vì lúc giải thì alias đã được
+// thay bằng thứ nó trỏ tới.
+func hasAlias(n *yaml.Node) bool {
+	return n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, hasAlias)
+}
+
+// build kiểm từng phần của tệp và dựng Page. Mỗi câu được biên dịch với mọi biến trống, nên câu sai, "$" đặt sai chỗ
+// hay biến không khai lộ ra lúc khởi động chứ không lúc người trực mở trang.
+func build(f pageFile) (Page, error) {
+	p := Page{ID: f.ID, Name: f.Name}
+	if !pageID.MatchString(p.ID) {
+		return Page{}, fmt.Errorf("id %q must be lowercase letters, digits and -", p.ID)
+	}
+	if err := label("name", p.Name); err != nil {
+		return Page{}, err
+	}
+	if f.Refresh != "" {
+		d, err := time.ParseDuration(f.Refresh)
+		if err != nil || d < minRefresh || d%time.Second != 0 {
+			return Page{}, fmt.Errorf("refresh %q must be at least %s, in whole seconds", f.Refresh, minRefresh)
+		}
+		p.Refresh = d
+	}
+	if len(f.Vars) > maxVars {
+		return Page{}, fmt.Errorf("more than %d variables", maxVars)
+	}
+	empty := map[string]string{}
+	for _, v := range f.Vars {
+		out, err := buildVar(v)
+		if err != nil {
+			return Page{}, err
+		}
+		if _, dup := empty[out.Name]; dup {
+			return Page{}, fmt.Errorf("variable %q is declared twice", out.Name)
+		}
+		empty[out.Name] = ""
+		p.Vars = append(p.Vars, out)
+	}
+	if len(f.Panels) == 0 || len(f.Panels) > maxPanels {
+		return Page{}, fmt.Errorf("a page has 1 to %d panels", maxPanels)
+	}
+	for i, pf := range f.Panels {
+		spec, err := buildPanel(pf, empty)
+		if err != nil {
+			return Page{}, fmt.Errorf("panel %d: %w", i+1, err)
+		}
+		p.Panels = append(p.Panels, spec)
+	}
+	return p, nil
+}
+
+// buildVar kiểm một biến. Trường phải là trường của sự kiện; "count" và "time" FieldByName không trả.
+func buildVar(v varFile) (Var, error) {
+	if !varName.MatchString(v.Name) {
+		return Var{}, fmt.Errorf("variable name %q must be lowercase letters, digits and _", v.Name)
+	}
+	field, ok := query.FieldByName(v.Field)
+	if !ok {
+		return Var{}, fmt.Errorf("variable %q: %q is not an event field", v.Name, v.Field)
+	}
+	if v.Label == "" {
+		v.Label = v.Name
+	}
+	if err := label("label", v.Label); err != nil {
+		return Var{}, err
+	}
+	return Var{Name: v.Name, Label: v.Label, Field: field}, nil
+}
+
+// buildPanel kiểm một ô. vars là mọi biến của trang với giá trị rỗng, để CompileWith kiểm được chỗ đặt "$".
+func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
+	if err := label("title", f.Title); err != nil {
+		return PanelSpec{}, err
+	}
+	viz := Viz(f.Viz)
+	switch viz {
+	case VizNumber, VizLine, VizBar, VizTable, VizMap:
+	default:
+		return PanelSpec{}, fmt.Errorf("viz %q must be number, line, bar, table or map", f.Viz)
+	}
+	if f.Size.W < 1 || f.Size.W > gridWidth || f.Size.H < 1 || f.Size.H > maxHeight {
+		return PanelSpec{}, fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
+	}
+	q := strings.TrimSpace(f.Query)
+	if _, err := query.CompileWith(q, vars); err != nil {
+		return PanelSpec{}, fmt.Errorf("query: %w", err)
+	}
+	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Width: f.Size.W, Height: f.Size.H}, nil
+}
+
+// label kiểm một chữ hiện trên trang: có, ngắn, không ký tự điều khiển. what là tên khoá cho câu lỗi.
+func label(what, s string) error {
+	if strings.TrimSpace(s) == "" || len(s) > maxName || !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
+		return fmt.Errorf("%s must be 1 to %d bytes of text without control characters", what, maxName)
+	}
+	return nil
+}

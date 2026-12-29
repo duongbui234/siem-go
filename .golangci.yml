@@ -2,7 +2,7 @@
 version: "2"
 
 run:
-  build-tags: [integration, e2e, chaos, powercut, recovery, benchsearch]    # lint cả test integration, dù `make test` không biên dịch chúng
+  build-tags: [integration, e2e, chaos, powercut, recovery, benchsearch, benchdashboard]    # lint cả test integration, dù `make test` không biên dịch chúng
   allow-parallel-runners: true             # khoá của nó chung cho cả máy: worktree hay dự án khác đang lint thì make check đỏ oan
 
 linters:
@@ -393,6 +393,8 @@ linters:
             - github.com/duongbui234/siem-go/internal/detect
             - github.com/duongbui234/siem-go/internal/search
             - github.com/duongbui234/siem-go/internal/query
+            # dashboard giữ kết quả dùng chung của các trang; api dựng nó trên đường đọc của search (kien-truc 3.3).
+            - github.com/duongbui234/siem-go/internal/dashboard
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
@@ -408,6 +410,21 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/search
             - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/auth
+            - github.com/duongbui234/siem-go/internal/audit
+            - github.com/duongbui234/siem-go/internal/platform
+        # dashboard đọc trang YAML và chạy ô qua đường đọc của search, nên không thấy kho: api đưa search.Reader vào.
+        # Nó không import api, web hay app.
+        dashboard:
+          files: ["**/internal/dashboard/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "dashboard chỉ biết ngôn ngữ truy vấn, đường đọc của search, danh tính, kiểm toán và platform (kien-truc 3.3)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/dashboard
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/search
             - github.com/duongbui234/siem-go/internal/auth
             - github.com/duongbui234/siem-go/internal/audit
             - github.com/duongbui234/siem-go/internal/platform

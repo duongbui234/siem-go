@@ -99,11 +99,14 @@ func (e *SyntaxError) Error() string {
 // Compile phân tích src và kiểm mọi trường, mọi hằng, mọi trần. Câu dễ hiểu nhầm (AND viết rõ cạnh
 // OR không ngoặc) cũng bị từ chối chứ không đoán hộ. Lỗi trả về luôn là *SyntaxError. Không I/O,
 // gọi được đồng thời.
-func Compile(src string) (*Plan, error) {
+func Compile(src string) (*Plan, error) { return compile(src, nil) }
+
+// compile là thân chung của Compile và CompileWith; vars nil là không có biến.
+func compile(src string, vars *variables) (*Plan, error) {
 	if len(src) > maxLength {
 		return nil, &SyntaxError{Pos: maxLength, Msg: fmt.Sprintf("query is longer than %d bytes", maxLength)}
 	}
-	p := &parser{src: src}
+	p := &parser{src: src, vars: vars}
 	plan, err := p.query()
 	switch {
 	case p.lexErr != nil:

@@ -19,6 +19,7 @@ const (
 	tokRParen
 	tokPipe
 	tokComma
+	tokVar // "$tên" của trang dashboard, text là tên; chỉ lexAt tạo, khi biên dịch có biến
 )
 
 // token là một mẩu của câu. pos là vị trí byte nơi nó bắt đầu, để lỗi chỉ đúng chỗ; end là byte ngay

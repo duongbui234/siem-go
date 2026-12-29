@@ -1,6 +1,9 @@
 package query
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Sources là tập nguồn mà một lần chạy được đọc. Nó đi riêng, không trộn vào câu của người dùng, nên không cách viết
 // câu nào nới được nó: kho nhận nó thành điều kiện trên source_id, và Run lọc lại đúng như vậy. So từng byte, không
@@ -84,3 +87,23 @@ func (s Sources) Only() (ids []string, ok bool) {
 
 // Except trả các nguồn bị loại khỏi "mọi nguồn"; rỗng khi không loại nguồn nào. Chỉ có nghĩa khi Only trả ok = false.
 func (s Sources) Except() []string { return slices.Clone(s.except) }
+
+// Key là dấu của tập nguồn: hai tập đọc được đúng những thứ như nhau thì cùng dấu, khác một nguồn thì khác dấu. Dùng
+// làm một phần khoá khi nhiều người dùng chung kết quả (dashboard, LLD 11b mục 2.6), nên nó dựng từ đúng những trường
+// mà Allows đọc.
+func (s Sources) Key() string {
+	sorted := func(ids []string) string {
+		c := slices.Clone(ids)
+		slices.Sort(c)
+		var b strings.Builder
+		for _, id := range slices.Compact(c) {
+			// Ghi cả độ dài: không tên nguồn nào ghép ra được dấu của hai tên khác.
+			writeQuoted(&b, id)
+		}
+		return b.String()
+	}
+	if s.all {
+		return "all-except:" + sorted(s.except)
+	}
+	return "only:" + sorted(s.only) + "except:" + sorted(s.except)
+}

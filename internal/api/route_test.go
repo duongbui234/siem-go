@@ -235,11 +235,13 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 	t.Parallel()
 	f := &fakeStore{alerts: goldenAlerts()}
 	searches, rules, exceptions, sources := &fakeSearches{}, &fakeRules{}, &fakeExceptions{}, &fakeSourceStore{}
+	dashboards := &fakeDashboards{}
 	var who auth.Principal
 	h, err := api.NewHandler(api.HandlerConfig{
 		Alerts: f, Triage: f, Searches: searches, Rules: rules, Exceptions: exceptions, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
-		Sources: api.NewSourceDesk(sources, nil, &fakeDenials{}),
-		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
+		Dashboards: dashboards,
+		Sources:    api.NewSourceDesk(sources, nil, &fakeDenials{}),
+		Session:    func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +271,7 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 				t.Log(name)
 				wantProblem(t, w, status, kind)
 			}
-			if n := len(f.calls) + len(f.actions) + len(searches.calls) + len(rules.calls) + len(exceptions.calls) + len(sources.calls); n != 0 {
+			if n := len(f.calls) + len(f.actions) + len(searches.calls) + len(rules.calls) + len(exceptions.calls) + len(sources.calls) + len(dashboards.calls); n != 0 {
 				t.Errorf("kho bị chạm %d lần khi bị từ chối", n)
 			}
 		})

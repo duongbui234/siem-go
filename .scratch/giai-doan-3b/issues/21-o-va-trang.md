@@ -1,6 +1,6 @@
 # 21: Trang dashboard là tệp YAML, mỗi ô một câu tìm
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** dashboard, api, search
 **Thiết kế:** mục 3B.8; G3B-12 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -12,8 +12,8 @@
 
 **Kiểm nhanh:** mở một trang thử hai lần cùng lúc: kho chỉ chạy một câu cho mỗi ô
 
-- [ ] `TestDashboard_VarIsLiteral`: `a OR 1=1` không đổi nghĩa câu
-- [ ] `TestDashboard_ViewerRights`: số tính theo quyền người xem
-- [ ] Một ô lỗi không làm hỏng ô khác; kho chậm thì hiện số cũ kèm giờ
-- [ ] Đường mới có mục trong `TestRoutes_EveryRouteDenied`
-- [ ] Đo thời gian mở trang trên dữ liệu `loggen`, ghi số (G3B-12)
+- [x] `TestDashboard_VarIsLiteral`: `a OR 1=1` không đổi nghĩa câu
+- [x] `TestDashboard_ViewerRights`: số tính theo quyền người xem
+- [x] Một ô lỗi không làm hỏng ô khác; kho chậm thì hiện số cũ kèm giờ
+- [x] Đường mới có mục trong `TestRoutes_EveryRouteDenied`
+- [x] Đo thời gian mở trang trên dữ liệu `loggen`, ghi số (G3B-12): dữ liệu sinh bằng SQL theo dạng `loggen`, máy đang bận; số và giới hạn của nó ở [LLD 11b](../../../docs/thiet-ke/11b-mmdb-va-dashboard.md) mục 2.13, cần đo lại lúc máy rảnh
