@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -86,7 +87,12 @@ func TestHost(t *testing.T) {
 func fakeDockerCLI(t *testing.T, script string) CLI {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "docker")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // G306: tệp chạy được của bài
+	// Giữ ForkLock để không bài song song nào fork trong lúc fd ghi còn mở: tiến trình con sẽ giữ fd đó tới khi nó exec,
+	// và chạy script đúng lúc ấy thì Linux trả "text file busy" (golang/go#22315).
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700) //nolint:gosec // G306: tệp chạy được của bài
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return CLI{Path: path, Env: []string{"PATH=/usr/bin:/bin"}}
