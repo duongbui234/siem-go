@@ -127,16 +127,20 @@ type skipSource interface {
 	ReturnSkips(map[string]normalize.SkipCount)
 }
 
-// countedNormalizer là target normalizer kèm phần ghi PostgreSQL thay cho nó: số dòng parser cố ý không giữ, theo nguồn.
-// PostgreSQL chết thì chuẩn hoá vẫn chạy, số đếm nằm chờ trong bộ nhớ.
+// countedNormalizer là target normalizer kèm phần ghi PostgreSQL thay cho nó: số dòng parser cố ý không giữ, theo nguồn,
+// và tình trạng tệp GeoIP. PostgreSQL chết thì chuẩn hoá vẫn chạy, số đếm nằm chờ trong bộ nhớ.
 type countedNormalizer struct {
 	*normalize.Service
-	db  *pgxpool.Pool // pool siem_app riêng, một kết nối
-	log *slog.Logger
+	db       *pgxpool.Pool // pool siem_app riêng, một kết nối
+	geo      geoIP
+	instance string // tên tiến trình trong siem.geoip_status
+	log      *slog.Logger
 }
 
-// Run cài Service: chạy normalizer, ghi số dòng bỏ theo nhịp, và ghi nốt khi nó đã tắt hẳn.
+// Run cài Service: chạy normalizer cùng các vòng GeoIP, ghi số dòng bỏ theo nhịp, và ghi nốt khi nó đã tắt hẳn.
 func (c countedNormalizer) Run(ctx context.Context, p *health.Probe) error {
+	stop := c.geo.start(ctx, c.db, c.instance, c.log)
+	defer stop()
 	store := source.NewStore(c.db, nil)
 	return runFlushing(ctx, func() error { return c.Service.Run(ctx, p) }, func(ctx context.Context) {
 		flushSkips(ctx, c.Service, store, c.log)

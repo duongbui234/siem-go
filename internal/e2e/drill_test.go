@@ -38,6 +38,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/enrich/mmdb/mmdbtest"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/notify"
@@ -83,6 +84,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"khan-cap-thieu":      (*drill).emergencyMissing,
 			"khoa-vang":           (*drill).apiKeyIdle,
 			"chung-chi":           (*drill).certificates,
+			"tep-geoip":           (*drill).geoIP,
 			"mat-goi-udp":         (*drill).udpLost,
 			"parser-hong":         (*drill).parserBroken,
 			"log-vao-topic-loi":   (*drill).rawDeadLetter,
@@ -1021,6 +1023,28 @@ func (d *drill) walLateAndKit() {
 	d.exec("SELECT pg_switch_wal()")
 	d.run("jobs", nil)
 	d.waitSent(30*time.Minute, "wal-late", "kit-unchecked")
+}
+
+// geoIP: tệp thành phố dựng từ 100 ngày trước rồi bị chép rác đè lên, tệp nhà mạng không có. Dữ liệu cũ báo ngay; tệp
+// hỏng báo khi normalizer xét lại (30 giây) và ghi tình trạng (một phút), trong lúc nó vẫn dùng bản trong RAM; thiếu tệp
+// chỉ báo sau 10 phút thiếu thật.
+func (d *drill) geoIP() {
+	d.t.Helper()
+	dir := d.t.TempDir()
+	city := filepath.Join(dir, "city.mmdb")
+	mmdbtest.WriteBytes(d.t, city, mmdbtest.Build(mmdbtest.File{
+		Type: "DBIP-City-Lite", Built: time.Now().Add(-100 * 24 * time.Hour),
+		Networks: []mmdbtest.Network{{Prefix: "203.0.113.0/24", Record: map[string]any{}}},
+	}))
+	d.run("normalizer", []string{"SIEM_ENRICH_GEOIP_CITY_FILE=" + city, "SIEM_ENRICH_GEOIP_ASN_FILE=" + filepath.Join(dir, "asn.mmdb")})
+	d.noneYet("geoip-broken:", "geoip-missing:", "geoip-old:")
+	d.run("jobs", nil)
+	d.waitSent(10*time.Minute, "geoip-old:")
+	if err := os.WriteFile(city, []byte("khong phai mmdb"), 0o600); err != nil {
+		d.t.Fatal(err)
+	}
+	d.waitSent(10*time.Minute, "geoip-broken:")
+	d.waitSent(20*time.Minute, "geoip-missing:")
 }
 
 // certificates: cửa nhận chạy bằng chứng chỉ chỉ còn hai ngày, rồi một tệp mới chép dở đè lên nó. Sự cố về hạn tới

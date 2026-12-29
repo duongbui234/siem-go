@@ -164,6 +164,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
+| `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Trang từ tệp YAML, ô, biến, kết quả dùng chung theo quyền và làn chạy riêng. Mỗi ô là một truy vấn đi qua `search.Reader`, không có đường đọc riêng. Bảng kết quả do `web` vẽ thành SVG; độ phủ ATT&CK (ticket 46) chưa có | có |
@@ -207,6 +208,9 @@ flowchart TB
     SR --> SN
     NO --> EN[enrich]
     APP --> EN
+    APP --> GU[geoupdate]
+    CTL --> GU
+    GU --> EN
     NO --> RT[retention]
     APP --> RT
     CTL --> RT
@@ -289,7 +293,7 @@ Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
 4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.
 5. `match` không import `ingest` hay `storage`.
-6. `enrich`, `sigma` và `parsergen` không gọi mạng; việc tải tệp nằm ở `lookup` và `jobs`, đi qua một bộ chặn địa chỉ nội bộ (T-37).
+6. `enrich`, `sigma` và `parsergen` không gọi mạng. Việc tải tệp đi qua một bộ chặn địa chỉ nội bộ (`platform/egress`, T-37) và nằm ở nơi cần tệp: `geoupdate` chạy trong `normalizer`, vì tệp GeoIP phải ở trên máy tra nó; `lookup` tải danh sách ở `jobs`.
 7. Không gói nào import `hoc/` ([ADR-0031](adr/0031-kho-clickhouse-va-nhanh-hoc.md)).
 
 Người quen NestJS: `app` đóng vai module gốc, nhưng việc "tiêm phụ thuộc" chỉ là truyền tham số cho hàm `New`. Không có container, không có decorator. Kiểu trong `storage` không khai nó thoả interface nào; trình biên dịch tự kiểm khi `app` truyền nó vào.

@@ -34,6 +34,8 @@ func TestLoad(t *testing.T) {
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 		// OIDC tắt (không có issuer), nhưng hai trường có mặc định vẫn mang giá trị.
 		OIDC: config.OIDC{Scopes: []string{"openid", "profile", "email", "offline_access"}, GroupsClaim: "groups"},
+		// Nguồn GeoIP có mặc định; việc tải thì tắt cho tới khi bật.
+		Enrich: config.Enrich{GeoIP: config.GeoIP{URL: "https://download.db-ip.com/free"}},
 	}
 	tests := []struct {
 		name string

@@ -50,6 +50,7 @@ func parseInstaller(args []string, version string) (installer.Options, error) {
 	flags.StringVar(&o.PostgresImage, "postgres-image", "", "PostgreSQL image with pgBackRest (default siem-go-postgres:local)")
 	flags.Var(&names, "name", "host name other machines use for this one (repeatable)")
 	flags.Var(&ips, "ip", "IP address other machines use for this one (repeatable)")
+	flags.BoolVar(&o.NoGeoIPDownload, "no-geoip-download", false, "do not download the DB-IP GeoIP databases every month")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return installer.Options{}, err
 	}

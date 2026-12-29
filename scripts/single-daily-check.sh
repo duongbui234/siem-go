@@ -98,7 +98,8 @@ git -C "$src" remote add origin "$work/origin.git"
   | rsync -a --from0 --files-from=- . "$src/")
 release "bản một"
 
-"$src/deploy/single/setup.sh" --hang-ngay "$dir" >/dev/null
+# Không tải GeoIP: bài không được gọi ra Internet.
+"$src/deploy/single/setup.sh" --no-geoip-download --hang-ngay "$dir" >/dev/null
 
 # --- Cây bẩn, hay chưa push, thì từ chối -----------------------------------------
 touch "$src/ban"

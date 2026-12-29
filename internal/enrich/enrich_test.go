@@ -56,11 +56,11 @@ func metricValue(t testing.TB, reg *prometheus.Registry, name, db string) float6
 	return 0
 }
 
-// load là Load với log bỏ đi, cho những bài không xét dòng log.
+// load mở files với log bỏ đi và trả bản chụp đầu, cho những bài không xét dòng log hay việc thay tệp.
 func load(t testing.TB, files Files) *Snapshot {
 	t.Helper()
 	m, _ := newMetrics(t)
-	return Load(files, slog.New(slog.DiscardHandler), m)
+	return Open(files, slog.New(slog.DiscardHandler), m).Current()
 }
 
 // catchAll là những dải phủ mọi địa chỉ IPv4, cùng dải nội bộ IPv6, đều trỏ tới record. Dùng để chứng minh một địa chỉ
@@ -233,10 +233,10 @@ func TestEnrich_Sanitize_T73(t *testing.T) {
 	// Chuỗi không phải UTF-8 bị bộ đọc MMDB từ chối, nên không bao giờ tới sự kiện: protobuf sẽ không mã hoá được nó.
 	t.Run("chữ không phải UTF-8", func(t *testing.T) {
 		m, reg := newMetrics(t)
-		s := Load(Files{City: mmdbtest.Write(t, t.TempDir(), "city.mmdb", mmdbtest.File{
+		s := Open(Files{City: mmdbtest.Write(t, t.TempDir(), "city.mmdb", mmdbtest.File{
 			Type: "DBIP-City-Lite", Built: built,
 			Networks: []mmdbtest.Network{{Prefix: "8.0.0.0/8", Record: city("Ha\xffNoi")}},
-		})}, slog.New(slog.DiscardHandler), m)
+		})}, slog.New(slog.DiscardHandler), m).Current()
 		if got, ok := s.Lookup(netip.MustParseAddr("8.8.8.8")); ok {
 			t.Fatalf("Lookup = %+v, want nothing", got)
 		}
@@ -265,12 +265,12 @@ func TestEnrich_Sanitize_T73(t *testing.T) {
 func TestEnrich_WrongType_INV15(t *testing.T) {
 	dir := t.TempDir()
 	m, reg := newMetrics(t)
-	s := Load(Files{
+	s := Open(Files{
 		City: mmdbtest.Write(t, dir, "city.mmdb", mmdbtest.File{Type: "DBIP-City-Lite", Built: built, Networks: []mmdbtest.Network{
 			{Prefix: "8.0.0.0/8", Record: map[string]any{"country": map[string]any{"iso_code": uint32(1)}}},
 		}}),
 		ASN: asnFile,
-	}, slog.New(slog.DiscardHandler), m)
+	}, slog.New(slog.DiscardHandler), m).Current()
 
 	for range 2 {
 		got, ok := s.Lookup(netip.MustParseAddr("8.8.8.8"))
@@ -286,7 +286,7 @@ func TestEnrich_WrongType_INV15(t *testing.T) {
 	}
 }
 
-// TestEnrich_Load_INV15 nạp tệp thiếu, tệp rác, tệp đổi chỗ cho nhau và không tệp nào: không lỗi nào dừng được việc nhận
+// TestEnrich_Load_INV15 mở tệp thiếu, tệp rác, tệp đổi chỗ cho nhau và không tệp nào: không lỗi nào dừng được việc nhận
 // log, loại nạp được vẫn dùng, và số đo giờ dựng là 0 cho loại không có.
 func TestEnrich_Load_INV15(t *testing.T) {
 	dir := t.TempDir()
@@ -312,7 +312,8 @@ func TestEnrich_Load_INV15(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var log strings.Builder
 			m, reg := newMetrics(t)
-			s := Load(tt.files, slog.New(slog.NewTextHandler(&log, nil)), m)
+			// Chỉ xét cảnh báo: nạp được cũng ghi một dòng mức Info.
+			s := Open(tt.files, slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelWarn})), m).Current()
 
 			if got := s.city != nil; got != tt.city {
 				t.Errorf("city loaded = %v, want %v", got, tt.city)

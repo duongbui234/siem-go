@@ -4,17 +4,13 @@
 package enrich
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
 	"math"
 	"net/netip"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/duongbui234/siem-go/internal/enrich/mmdb"
-	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // Kind là một trong hai tệp GeoIP siem-go dùng.
@@ -124,27 +120,6 @@ func open(kind Kind, path string) (*mmdb.Reader, error) {
 		return nil, fmt.Errorf("open mmdb %s: %w", path, err)
 	}
 	return r, nil
-}
-
-// Load đọc hai tệp một lần và trả bản chụp của chúng. Không trả lỗi: tệp thiếu hay hỏng chỉ được ghi log, loại đó để
-// trống, và log vẫn được nhận (INV-15). Chặn khi đọc đĩa, hàng trăm mili giây với tệp thành phố.
-func Load(files Files, log *slog.Logger, m *Metrics) *Snapshot {
-	var readers [len(Kinds)]*mmdb.Reader
-	for i, path := range [...]string{files.City, files.ASN} {
-		if path == "" {
-			continue
-		}
-		r, err := open(Kinds[i], path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			log.Warn("geoip file is missing; events will carry no data from it", logging.KeyGeoIP, Kinds[i], logging.KeyPath, path)
-		case err != nil:
-			log.Warn("geoip file cannot be used; events will carry no data from it", logging.KeyGeoIP, Kinds[i], logging.KeyPath, path, logging.KeyError, err)
-		default:
-			readers[i] = r
-		}
-	}
-	return newSnapshot(readers[0], readers[1], m)
 }
 
 // Snapshot là hai tệp đã mở ở một thời điểm, cùng bộ nhớ đệm của chúng. Bất biến trừ bộ nhớ đệm, mà bộ đệm dùng được từ

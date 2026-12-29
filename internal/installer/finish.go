@@ -228,6 +228,9 @@ func (in *Installer) summary() {
 	}
 	in.say("  CA:        " + in.dir + "/certs/public/ca.crt, thêm vào trình duyệt để hết cảnh báo chứng chỉ")
 	in.say("  Quản trị:  " + adminLogin)
+	if in.wroteConfig {
+		in.sayGeoIP()
+	}
 	in.say("")
 	in.say("Bản cài này không chịu được mất máy, và CHƯA có sao lưu nào: hỏng đĩa là mất hết.")
 	in.say("Việc tiếp:")

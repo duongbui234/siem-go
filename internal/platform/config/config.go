@@ -579,6 +579,8 @@ var envKeys = map[string]string{
 
 	"SIEM_ENRICH_GEOIP_CITY_FILE": "enrich.geoip.city_file",
 	"SIEM_ENRICH_GEOIP_ASN_FILE":  "enrich.geoip.asn_file",
+	"SIEM_ENRICH_GEOIP_DOWNLOAD":  "enrich.geoip.download",
+	"SIEM_ENRICH_GEOIP_URL":       "enrich.geoip.url",
 
 	"SIEM_NOTIFY_HEARTBEAT_URL": "notify.heartbeat_url",
 
@@ -628,6 +630,8 @@ var defaults = map[string]any{
 
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_writer",
+
+	"enrich.geoip.url": "https://download.db-ip.com/free",
 }
 
 // topicPrefixRe là tiền tố hợp lệ: đúng bộ ký tự Kafka nhận trong tên topic, đủ ngắn để tên
@@ -729,7 +733,7 @@ func loopback(host string) bool {
 // validate kiểm các trường đã nạp; Load gọi nó trước khi cổng nào được mở. Gom mọi lỗi bằng
 // errors.Join để người vận hành sửa một lượt. Trường chỉ một target cần thì target tự kiểm ở New.
 func (c Config) validate() error {
-	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.OIDC.validate(), c.publicSecrets())
+	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.OIDC.validate(), c.Enrich.GeoIP.validate(), c.publicSecrets())
 	if _, err := egress.ParseAllow(c.Egress.Allow); err != nil {
 		errs = append(errs, fmt.Errorf("egress.allow: %w", err))
 	}

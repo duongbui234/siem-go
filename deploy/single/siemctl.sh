@@ -31,6 +31,7 @@ if [ -z "$host" ]; then
     "smoke setup" | "smoke status") ;;
     smoke\ *) set -- smoke -config /etc/siem-go/siem.yaml "${@:2}" ;;
     query\ *) set -- query -config /etc/siem-go/siem.yaml "${@:2}" ;;
+    "content update") set -- "$1" "$2" "${3:-}" -config /etc/siem-go/siem.yaml "${@:4}" ;;
   esac
   # Tệp parser và tệp mẫu nằm trên máy chủ, container không thấy chúng: đưa nội dung vào qua stdin, ngăn bằng một byte
   # NUL. Không nêu tệp mẫu thì lấy tệp cùng tên đuôi .ndjson, nếu có.

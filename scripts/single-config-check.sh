@@ -24,6 +24,8 @@
 #  12. Container gắn thư mục certs/public, chỉ đọc, không tự tạo; trong đó không có khoá nào. Không có --name, --ip thì
 #      web chỉ nghe 127.0.0.1; có thì chạy TLS và CA ký được đúng các tên đó. Bản cài kiểu cũ được chuyển sang bố cục
 #      mới mà CA giữ nguyên (LLD 10 mục 3.3).
+#  13. siem.yaml mới bật việc tải GeoIP và setup.sh nói rõ; --no-geoip-download thì tắt, và không đổi tệp đã có
+#      (LLD 11d mục 3.5).
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -205,6 +207,12 @@ public=$(cd "$work/cai/certs/public" && printf '%s ' * )
 [ "$public" = "ca.crt ingest.crt " ] && ! grep -rq 'PRIVATE KEY' "$work/cai/certs/public" && ok "certs/public chỉ có chứng chỉ" || bad "certs/public" "$public"
 grep -qx '  listen_addr: 127.0.0.1:8087' "$work/cai/siem.yaml" && ! sed -n '/^api:/,/^[a-z]/p' "$work/cai/siem.yaml" | grep -q tls_ \
   && ok "không nêu tên hay địa chỉ thì web chỉ nghe 127.0.0.1" || bad "api" "$(sed -n '/^api:/,/^[a-z]/p' "$work/cai/siem.yaml")"
+said=$(deploy/single/setup.sh "$work/geoip-bat") && grep -qx '    download: true' "$work/geoip-bat/siem.yaml" && [[ $said == *download.db-ip.com* ]] \
+  && ok "bản cài mới tải GeoIP hằng tháng, và setup.sh nói ra" || bad "enrich.geoip" "$(sed -n '/^enrich:/,$p' "$work/geoip-bat/siem.yaml")"
+said=$(deploy/single/setup.sh --no-geoip-download "$work/geoip-tat") && grep -qx '    download: false' "$work/geoip-tat/siem.yaml" \
+  && [[ $said != *download.db-ip.com* ]] && ok "--no-geoip-download thì không tải" || bad "--no-geoip-download" "không ghi download: false"
+said=$(deploy/single/setup.sh --no-geoip-download "$work/geoip-bat" 2>&1) && grep -qx '    download: true' "$work/geoip-bat/siem.yaml" \
+  && [[ $said == *"không đổi gì"* ]] && ok "cờ không đổi siem.yaml đã có, và nói ra" || bad "--no-geoip-download lần sau" "$said"
 deploy/single/setup.sh --name may-siem --ip 192.168.1.10 "$work/mo" >/dev/null
 opened=$(sed -n '/^api:/,/^recovery:/p' "$work/mo/siem.yaml" | grep -v '^ *#' | paste -sd'|')
 [ "$opened" = 'api:|  listen_addr: ":8087"|  tls_cert: /etc/siem-go/certs/ingest.crt|  tls_key: /run/secrets/ingest.key|recovery:' ] \

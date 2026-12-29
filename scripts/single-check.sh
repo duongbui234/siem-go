@@ -96,7 +96,8 @@ user=$(docker image inspect "$SINGLE_IMAGE" --format '{{.Config.User}}')
 # Địa chỉ của máy chủ nhìn từ container: chỗ lưu giả ở cuối bài nghe ở đó, và chứng chỉ của nó do CA của bản cài ký. CA
 # chỉ ký được cho địa chỉ đã khai (T-64), nên khai luôn lúc cài; web vì thế chạy TLS.
 gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
-"$root/deploy/single/setup.sh" --ip "$gateway" "$dir" >/dev/null
+# Không tải GeoIP: bài không được gọi ra Internet.
+"$root/deploy/single/setup.sh" --no-geoip-download --ip "$gateway" "$dir" >/dev/null
 sums() { (cd "$dir" && find . -type f -exec sha256sum {} + | sort -k2); }
 before=$(sums)
 "$root/deploy/single/setup.sh" "$dir" >/dev/null

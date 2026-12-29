@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Lúc chuẩn hoá, siem-go tra IP nguồn và IP đích trong hai tệp GeoIP (bộ đọc ở [bài 14](14-cay-nhi-phan-tren-byte.md)), rồi ghi nước, thành phố, toạ độ, số hiệu và tên nhà mạng vào sự kiện. Kho được thêm 12 cột, câu tìm thêm 8 trường, và trang hiện dữ liệu đó ghi công DB-IP. Địa chỉ nội bộ để trống. Tải tệp về là việc của ticket 16; trước đó, chép hai tệp DB-IP vào `<state_dir>/geoip/` hoặc trỏ tới tệp của bạn bằng `SIEM_ENRICH_GEOIP_CITY_FILE` và `SIEM_ENRICH_GEOIP_ASN_FILE`.
+Lúc chuẩn hoá, siem-go tra IP nguồn và IP đích trong hai tệp GeoIP (bộ đọc ở [bài 14](14-cay-nhi-phan-tren-byte.md)), rồi ghi nước, thành phố, toạ độ, số hiệu và tên nhà mạng vào sự kiện. Kho được thêm 12 cột, câu tìm thêm 8 trường, và trang hiện dữ liệu đó ghi công DB-IP. Địa chỉ nội bộ để trống. Tải tệp về và thay tệp khi đang chạy ở [bài 16](16-doi-khi-dang-doc.md); khi đã tắt tải thì chép hai tệp DB-IP vào `<state_dir>/geoip/` hoặc trỏ tới tệp của bạn bằng `SIEM_ENRICH_GEOIP_CITY_FILE` và `SIEM_ENRICH_GEOIP_ASN_FILE`.
 
 ```bash
 go test ./internal/normalize/ -run TestProcess_GeoIP -v
@@ -109,7 +109,7 @@ type GeoIP interface {
 }
 ```
 
-`*enrich.Snapshot` thoả nó vì có `Current()` trả chính mình: một bản cố định cũng là một nguồn. Ticket 16 đưa vào một kiểu giữ con trỏ atomic và đổi bản chụp khi tệp đổi; `normalize` không sửa dòng nào. Trong NestJS bạn sẽ khai interface, `implements`, rồi một provider token; Go chỉ cần phương thức đúng chữ ký.
+`*enrich.Snapshot` thoả nó vì có `Current()` trả chính mình: một bản cố định cũng là một nguồn. `enrich.Store` của [bài 16](16-doi-khi-dang-doc.md) giữ con trỏ atomic và đổi bản chụp khi tệp đổi; `normalize` không sửa dòng nào. Trong NestJS bạn sẽ khai interface, `implements`, rồi một provider token; Go chỉ cần phương thức đúng chữ ký.
 
 ## 4. Vì sao không làm cách khác
 

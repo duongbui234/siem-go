@@ -91,7 +91,9 @@ enrich:
     asn_file: ""      # như trên, dbip-asn-lite.mmdb
 ```
 
-Đã khai `city_file` thì siem-go **không bao giờ** tải đè lên tệp đó. `url` phải là `https`.
+Đã khai `city_file` thì siem-go **không bao giờ** tải đè lên tệp đó. `url` phải là `https`, không mang người dùng, tham số hay `#`; câu lỗi không lặp lại địa chỉ.
+
+`siemctl install -no-geoip-download` và `deploy/single/setup.sh --no-geoip-download` ghi `download: false`. Cờ chỉ có tác dụng lúc `siem.yaml` được sinh; gõ ở lần sau thì được báo là không đổi gì. `single-check.sh` và `single-daily-check.sh` dùng cờ này.
 
 Mặc định trong mã là tắt, và bộ cài bật: chạy thử, lab và CI không tự gọi ra Internet, còn bản cài thật thì tải mỗi tháng và được nói rõ lúc cài (G3B-6). Cái mất: bản cài đã có từ trước không tự tải cho tới khi thêm `download: true`; trang sức khoẻ báo thiếu tệp và chỉ cách.
 
@@ -142,7 +144,8 @@ build(envelope, event của parser)
 | `enrich` | Mở hai tệp, thay khi đổi, tra một địa chỉ | Không |
 | `geoupdate` (mới) | Tải tệp DB-IP, kiểm, đặt vào chỗ | Có, qua `platform/egress` |
 | `normalize` | Gọi `enrich` qua interface `GeoIP` | Không |
-| `app` | Nối: nạp tệp, vòng theo dõi, vòng tải, ghi tình trạng | |
+| `monitor` | Bảng `siem.geoip_status` và việc `geoip`; nhận kiểu `GeoIPFile` của riêng nó, không import `enrich` | Không |
+| `app` | Nối: nạp tệp, vòng theo dõi, vòng tải, vòng ghi tình trạng | |
 
 Luật 6 của [kiến trúc](../kien-truc.md) mục 3.3 (`enrich` không gọi mạng, việc tải đi qua bộ chặn địa chỉ nội bộ) được giữ: phần tải là gói riêng. Khác một điểm so với câu "việc tải tệp nằm ở `lookup` và `jobs`": vòng tải GeoIP chạy trong tiến trình `normalizer`, không trong `jobs`. Lý do: tệp nằm trên đĩa của máy chạy `normalizer`, còn việc nền của `jobs` chỉ chạy ở một máy giữ quyền, nên ở bản ba máy hai máy còn lại không bao giờ có tệp. Kiểu một máy (`-target=all`) thì như nhau.
 
@@ -153,7 +156,8 @@ Luật 6 của [kiến trúc](../kien-truc.md) mục 3.3 (`enrich` không gọi 
 ```text
 mỗi 30 giây, với từng tệp:
   stat
-    không còn tệp          → giữ bản trong RAM, vấn đề "missing"
+    không còn tệp          → giữ bản trong RAM, vấn đề "missing"; tệp quay lại thì đọc lại
+    stat lỗi khác           → giữ bản trong RAM, vấn đề "broken"
     y như lần trước         → không đọc gì (kể cả tệp đang hỏng: không đọc lại 120 MB mỗi 30 giây)
     đã đổi (inode, cỡ, giờ) → mmdb.Open
                                lỗi, hay sai loại (không phải City/Country, ASN/ISP) → giữ cũ, "broken"
@@ -169,12 +173,15 @@ Dấu của tệp lấy **trước** khi đọc: tệp đổi trong lúc đọc 
 
 ```text
 mỗi 6 giờ (và ngay lúc khởi động), với từng tệp mà siem-go quản:
+  tệp đang có = tệp trên đĩa đọc được và đúng loại; .edition không tính khi tệp không đọc được,
+                nên tệp bị cắt cụt được tải lại ngay. Metadata được nhớ theo dấu của tệp, không đọc lại 120 MB
   tháng đang có = tệp <tên>.edition, không có thì tháng dựng trong metadata
   đã là tháng này → thôi, không gọi mạng
   GET <url>/dbip-{city,asn}-lite-YYYY-MM.mmdb.gz
       404, đang có tệp   → chưa phát hành, lượt sau
       404, chưa có tệp   → thử tháng trước
       3xx, mã khác, mạng → lỗi
+  dọn tệp tạm cũ hơn 1 giờ của lần tải bị giết giữa chừng
   thân → giải nén dần → tệp tạm cùng thư mục
       quá 512 MiB (nén hay giải nén) → lỗi
       gzip cụt, sai CRC               → lỗi
@@ -184,13 +191,13 @@ mỗi 6 giờ (và ngay lúc khởi động), với từng tệp mà siem-go qu�
 lỗi thì lượt sau cách 5 phút, rồi 10, 20, … tới 24 giờ
 ```
 
-Qua `egress`: không theo chuyển hướng, không proxy, chặn địa chỉ nội bộ ngay lúc nối, trừ `egress.allow` (T-37). Chỉ tải cả tệp, không địa chỉ nào trong log rời máy.
+Qua `egress`: không theo chuyển hướng, không proxy, chặn địa chỉ nội bộ ngay lúc nối, trừ `egress.allow` (T-37). Chỉ tải cả tệp, không địa chỉ nào trong log rời máy. Lời gọi mang `User-Agent: siem-go`, không số phiên bản, và `Accept-Encoding: identity` để Go không tự giải nén.
 
-`siemctl content update geoip [-force]` làm đúng một lượt đó, kể cả khi `download: false` (người gõ lệnh là người quyết). Xong thì `normalizer` thấy tệp đổi trong 30 giây.
+`siemctl content update geoip [-force]` làm đúng một lượt đó, kể cả khi `download: false` (người gõ lệnh là người quyết). Xong thì `normalizer` thấy tệp đổi trong 30 giây. Lệnh chỉ ghi tệp trong `state_dir`, không nối PostgreSQL, nên **không có dòng kiểm toán** (cùng loại với `token block`): ai ghi được thư mục đó thì thay tệp được mà không cần lệnh này. Dấu vết là log `geoip database loaded` của `normalizer` và cột `geo_version` của sự kiện.
 
 ### 6.3 Tình trạng và báo động
 
-`normalizer` ghi mỗi phút một dòng mỗi tệp vào `siem.geoip_status` (migration 00048; `siem_app`), theo khuôn của `siem.cert_status`. Việc nền `geoip` của `jobs` (mỗi phút) đọc các dòng còn mới (10 phút) và mở sự cố, trang sức khoẻ hiện chúng:
+`normalizer` ghi mỗi phút một dòng mỗi tệp vào `siem.geoip_status` (migration 00048; `siem_app`: đường dẫn, vấn đề, từ lúc nào, giờ dựng của bản đang dùng), theo khuôn của `siem.cert_status`. Việc nền `geoip` của `jobs` (mỗi phút) đọc các dòng còn mới (10 phút), cùng dòng mới nhất của loại không còn ai ghi để sự cố không tự đóng khi `normalizer` chết (INV-06), xoá dòng quá một ngày, rồi mở sự cố. Trang sức khoẻ hiện chúng:
 
 | Khoá | Khi nào | Mức |
 |---|---|---|
@@ -233,25 +240,30 @@ Tải lỗi không mở sự cố riêng: bản đang dùng vẫn tốt, và qu�
 | `TestEnrich_Known` | Địa chỉ trong tệp thử của MaxMind ra đúng nước, thành phố, toạ độ, ASN |
 | `TestEnrich_PrivateSkipped` | Nội bộ, loopback, link-local, CGNAT: trống, kể cả khi tệp có bản ghi |
 | `TestEnrich_Sanitize_T73` | Nước lạ, toạ độ `NaN`, chuỗi dài bị bỏ hay cắt; chuỗi không phải UTF-8 không vào được sự kiện |
-| `TestEnrich_TruncatedFile_INV15` | Cắt tệp ở 20 vị trí: giữ bản cũ, sự kiện vẫn ra |
-| `TestEnrich_SwapUnderLoad` | Đổi tệp liên tục khi nhiều goroutine tra, với `-race` |
-| `TestEnrich_Shrunk` | Tệp số nút giảm quá nửa bị từ chối |
+| `TestEnrich_TruncatedFile_INV15` (gói `normalize`) | Cắt tệp ở 20 vị trí: tiến trình đang chạy giữ bản cũ, tiến trình mới vẫn ra sự kiện |
+| `TestEnrich_SwapUnderLoad_INV15` | Đổi tệp 200 lần, xen tệp hỏng, khi 8 goroutine tra, với `-race` |
+| `TestEnrich_Shrunk_INV15`, `TestShrunk` | Tệp số nút giảm quá nửa, sai loại, rác bị từ chối, đếm một lần |
+| `TestEnrich_FileAppearsAndGoes_INV15`, `TestEnrich_Watch`, `TestEnrich_NoFiles` | Tệp xuất hiện, biến mất, quay lại; nhịp 30 giây trên giờ giả |
 | `TestEnrich_Load_INV15`, `TestEnrich_WrongType_INV15` | Tệp thiếu, rác, đổi chỗ, trường sai kiểu: log vẫn vào, lỗi được ghi hay đếm |
 | `TestProcess_GeoIP`, `TestProcess_LocationOnlyFromGeoIP_T19` | `Process` ghi cột và OCSF; log không tự khai được vị trí |
 | `TestPlan_ReadsGeo`, `TestWeb_GeoCredit_*` | Trang hiện dữ liệu GeoIP thì ghi công DB-IP, trang khác thì không |
-| `TestGeoUpdate_*`, `_T37` | Tải, 404, chuyển hướng, quá trần, gzip cụt, teo, địa chỉ nội bộ không nhận gói nào |
-| Integration | Cột mới ghi và đọc được, `NULL` khi thiếu; hai đường đánh giá câu tìm khớp; việc `geoip` mở và đóng sự cố |
+| `TestGeoUpdate_*`, `TestWait` | Tải, 404, lùi một tháng, chuyển hướng, quá trần, gzip cụt, sai CRC, teo, lịch lùi, tắt giữa lúc tải |
+| `TestGeoUpdate_InternalAddress_T37`, `TestContentUpdate_InternalAddress_T37` | Địa chỉ nội bộ không nhận kết nối nào, chuyển hướng không được theo |
+| `TestGeoIPDownload`, `TestInstall_GeoIPDownload`, `single-config-check.sh` | Mặc định tắt, bộ cài bật và nói ra, cờ tắt được |
+| `TestGeoIPJob_INV06`, kịch bản diễn tập `tep-geoip` | Ba khoá mở và đóng; tin đi thật qua kênh giả |
+| Integration | Cột mới ghi và đọc được, `NULL` khi thiếu; hai đường đánh giá câu tìm khớp |
 | Benchmark | `Process` không và có GeoIP thật |
 
 ## 11. Chuyển đổi
 
-- `migrate up` **trước** khi chạy `event-sink` mới, như migration 0007: thiếu cột thì INSERT bị từ chối.
+- `migrate up` **trước** khi chạy `event-sink` mới, như migration 0007: thiếu cột thì INSERT bị từ chối. Migration PostgreSQL 00048 cũng vậy: thiếu bảng thì `normalizer` chỉ ghi cảnh báo, còn việc `geoip` hỏng.
+- Bản cài đã có giữ nguyên `siem.yaml`, nên không tự tải (mục 3.5).
 - Bản `event-sink` cũ ghi vào bảng mới được: cột mới lấy mặc định. Bản lưu Parquet xuất `SELECT *`, tệp cũ thiếu cột thì nạp lại lấy mặc định.
 - Sự kiện cũ: `dst_ip` rỗng và không có vị trí; không ghi lại.
 
 ## 12. Việc còn mở, không chặn mã
 
-- DB-IP không phát hành chữ ký cho tệp tải trực tiếp: toàn vẹn chỉ dựa vào TLS (TD-80).
+- DB-IP không phát hành chữ ký cho tệp tải trực tiếp: toàn vẹn chỉ dựa vào TLS (TD-80). Họ có đăng MD5 và SHA1 của tệp `.mmdb` trên trang web tải, nhưng không đối chiếu: phải bóc HTML, và cùng một bên phát hành.
 - Đổi sang bộ dữ liệu nhỏ hơn hẳn trên **cùng đường dẫn** phải khởi động lại `normalizer`, vì phép so số nút chặn.
 - Tệp trên đĩa hỏng rồi tiến trình khởi động lại thì không còn bản cũ nào: vị trí trống tới khi sửa (TD-82).
 - `siemctl rule test` chạy mẫu không có GeoIP, nên luật lọc theo nước chưa thử được bằng dòng log mẫu.

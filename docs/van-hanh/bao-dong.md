@@ -90,6 +90,16 @@ Chữ sau dấu `:` là cổng: `web` (web và REST), `ingest_http` (cửa nhậ
 | `cert-expiry:` | Nhẹ khi còn dưới 21 ngày; gấp khi còn dưới 3 ngày hay đã hết | Chứng chỉ máy chủ của một cổng sắp hết hạn. Hết rồi thì mọi kết nối mới bị từ chối, và câu sự cố nêu các nguồn đang gửi qua cổng đó | [Cấp lại chứng chỉ máy chủ](cai-ca.md#6-cấp-lại-chứng-chỉ-máy-chủ). Cấp xong mà vẫn còn ít ngày thì CA sắp hết hạn: `renew-ca.sh` | Chạy `ingest` bằng một chứng chỉ còn hai ngày |
 | `cert-file:` | Nhẹ | Tệp chứng chỉ mới trên đĩa không dùng được đã quá 5 phút; cổng vẫn đưa bản cũ | Câu sự cố nói tệp nào hỏng ra sao. Sửa tệp, trong 30 giây siem-go tự nhận, không cần khởi động lại | Ghi đè tệp chứng chỉ bằng một dòng rác |
 
+## Vị trí và nhà mạng (GeoIP)
+
+Chữ sau dấu `:` là loại tệp: `city` (nước, thành phố, toạ độ) hay `asn` (nhà mạng). Log vẫn vào và luật vẫn chạy trong cả ba trường hợp; cái mất là các trường vị trí và nhà mạng của sự kiện mới. Sự kiện đã chuẩn hoá thì không được điền lại.
+
+| Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
+|---|---|---|---|---|
+| `geoip-broken:` | Gấp | Tệp GeoIP trên đĩa hỏng, sai loại hay nhỏ hơn một nửa bản đang dùng. `normalizer` giữ bản cũ trong RAM; khởi động lại thì mất luôn bản đó | Câu sự cố nói tệp nào. Tệp DB-IP: `siemctl content update geoip -force`. Tệp của bạn: đặt lại tệp tốt, trong 30 giây siem-go tự nhận. Cố ý đổi sang bộ nhỏ hơn hẳn thì khởi động lại `normalizer` | Ghi đè tệp bằng một dòng rác |
+| `geoip-missing:` | Nhẹ | Không có tệp quá 10 phút | Bật `enrich.geoip.download: true`, hay chạy `siemctl content update geoip`; máy không ra Internet thì chép tệp vào chỗ câu sự cố nêu. Tải lỗi thì log của `normalizer` nói vì sao | Trỏ `enrich.geoip.asn_file` vào một tệp không có |
+| `geoip-old:` | Nhẹ | Dữ liệu đang dùng dựng quá 60 ngày, nên địa chỉ đã đổi chủ có thể ra sai nước | Xem log `geoip database was not downloaded` của `normalizer`; chạy `siemctl content update geoip`. Tệp của bạn thì tự cập nhật | Dùng một tệp dựng từ hơn 60 ngày trước |
+
 ## Chính việc canh
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
@@ -120,6 +130,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 `audit-rewritten`, `audit-chain-broken` và `audit-copy-late` thêm ngày 29/12/2026 (ticket 60) và **chưa có thư thật**: chỉ ba kịch bản `kiem-toan-*` chạy với máy nhận giả. Tin tới sau lúc bài bắt đầu chờ lần lượt 30 giây, 35 giây và 11 phút 30 giây (sự cố trễ nằm chờ 6 phút cho nguyên nhân lộ ra).
 
 `parser:` và `raw-dlq` thêm ngày 30/12/2026 (ticket 08 của 3B) và **chưa có thư thật**: chỉ hai kịch bản `parser-hong` và `log-vao-topic-loi` chạy với máy nhận giả, tin đi sau 35 giây và 1 phút 5 giây. Parser panic thật đi tới `ingest.raw.dlq` đã có bài riêng ở `internal/e2e`, nhưng chưa nối một lượt với tin báo.
+
+`geoip-old:`, `geoip-broken:` và `geoip-missing:` thêm ngày 30/12/2026 (ticket 16 của 3B) và **chưa có thư thật**: chỉ kịch bản `tep-geoip` chạy với máy nhận giả. Tệp cũ đi sau 35 giây, tệp hỏng sau 1 phút 30 giây, tệp thiếu sau khi thiếu đủ 10 phút. Tệp trong bài là tệp thử nhỏ, dựng ngày lùi 100 ngày rồi bị ghi rác đè.
 
 Điều các lượt đó **chưa** chứng minh:
 

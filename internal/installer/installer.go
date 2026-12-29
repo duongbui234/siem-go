@@ -27,7 +27,10 @@ type Options struct {
 	PostgresImage string   // image PostgreSQL có pgBackRest
 	Names         []string // tên mà máy khác gọi tới bản cài (-name)
 	IPs           []string // địa chỉ mà máy khác gọi tới bản cài (-ip)
-	Version       string   // phiên bản của siemctl đang chạy; image phải cùng bản
+	// NoGeoIPDownload (-no-geoip-download): siem.yaml mới sinh không bật việc tải dữ liệu GeoIP hằng tháng. Chỉ có tác
+	// dụng lúc siem.yaml được sinh, vì tệp đó không bao giờ bị ghi đè.
+	NoGeoIPDownload bool
+	Version         string // phiên bản của siemctl đang chạy; image phải cùng bản
 }
 
 // Validate kiểm các cờ đã gõ, trước khi nhìn tới máy hay thư mục cài.
@@ -50,6 +53,8 @@ type Installer struct {
 	dir       string   // thư mục cài, đường tuyệt đối; có sau prepare
 	set       settings // lựa chọn đã gộp; có sau prepare
 	completed bool     // bản cài đã xong một lần trước lượt này (có tệp installed); có sau prepare
+	// wroteConfig là lượt này đã sinh siem.yaml, nên bảng tổng kết nhắc lại chuyện GeoIP.
+	wroteConfig bool
 
 	// checkpoint chỉ test đặt: được gọi trước mỗi việc có tác dụng ra ngoài (ghi tệp, lệnh compose), và lỗi nó trả
 	// thay cho việc đó. Nhờ vậy bài thử "bị giết ở bước này rồi chạy lại" không phải giết tiến trình thật.

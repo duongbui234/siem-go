@@ -4,6 +4,7 @@
 #   deploy/single/setup.sh ~/siem-go-single
 #   deploy/single/setup.sh --hang-ngay /etc/siem-go    # thêm Vector, loggen, unit systemd (make single-setup)
 #   deploy/single/setup.sh --name may-siem --ip 192.168.1.10 ~/siem-go-single    # mở web cho máy khác, qua TLS
+#   deploy/single/setup.sh --no-geoip-download ~/siem-go-single    # không tự tải dữ liệu vị trí, nhà mạng của DB-IP
 #
 # --name và --ip (dùng nhiều lần được) là tên và địa chỉ mà máy khác gọi tới bản cài. Có chúng thì web và REST chạy
 # TLS và nghe mọi địa chỉ; không có thì chỉ nghe 127.0.0.1. CA của bản cài chỉ ký được cho localhost, 127.0.0.1,
@@ -26,15 +27,16 @@
 # SINGLE_NET (ba nhóm đầu của một dải /24), SINGLE_PORT_OFFSET (cộng vào mọi cổng).
 set -euo pipefail
 
-usage() { echo "dùng: deploy/single/setup.sh [--hang-ngay] [--name <tên máy>]… [--ip <địa chỉ>]… <thư mục cài>" >&2; exit 2; }
+usage() { echo "dùng: deploy/single/setup.sh [--hang-ngay] [--no-geoip-download] [--name <tên máy>]… [--ip <địa chỉ>]… <thư mục cài>" >&2; exit 2; }
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # shellcheck source=scripts/certs.sh
 . "$repo/scripts/certs.sh"
 
-daily= target= asked=()
+daily= target= asked=() geoip=true
 while [ $# -gt 0 ]; do
   case $1 in
     --hang-ngay) daily=1; shift ;;
+    --no-geoip-download) geoip=false; shift ;;
     --name | --ip)
       [ $# -ge 2 ] || usage
       certs_flag "$1" "$2" || exit 2
@@ -116,6 +118,8 @@ certs_publish "$dir/certs" ca.crt ingest.crt
 id=$(cat /proc/sys/kernel/random/uuid)
 api_block="  listen_addr: 127.0.0.1:$((8087 + offset))"
 if [ "${#asked[@]}" -gt 0 ]; then api_block=$(certs_web_block $((8087 + offset))); fi
+had_yaml=
+if [ -e "$dir/siem.yaml" ]; then had_yaml=1; fi
 write_new siem.yaml 0644 <<YAML
 # Cấu hình bản cài kiểu một máy, do deploy/single/setup.sh sinh. siem-go và siemctl cùng đọc tệp này. Không
 # có bí mật ở đây: chúng nằm ở secrets.env. Sửa xong thì chạy lại deploy/single/up.sh <thư mục này>.
@@ -146,7 +150,18 @@ api:
 $api_block
 recovery:
   postgres_container: $project-postgres-1 # siemctl backup gọi pgBackRest ở đây
+# Vị trí và nhà mạng của IP: true thì mỗi tháng tải cả tệp DB-IP Lite (CC BY 4.0) từ download.db-ip.com, không
+# địa chỉ nào trong log rời máy. false thì không tải; siemctl content update geoip vẫn tải khi gõ.
+enrich:
+  geoip:
+    download: $geoip
 YAML
+if [ -n "$had_yaml" ]; then
+  [ "$geoip" = true ] || echo "setup: siem.yaml đã có nên --no-geoip-download không đổi gì: sửa enrich.geoip.download trong tệp đó" >&2
+elif [ "$geoip" = true ]; then
+  echo "GeoIP: siem-go sẽ tải dữ liệu vị trí và nhà mạng của DB-IP (CC BY 4.0) từ download.db-ip.com mỗi tháng."
+  echo "       Chỉ tải cả tệp, không địa chỉ nào trong log rời máy. Tắt: enrich.geoip.download: false trong siem.yaml."
+fi
 
 # Mỗi mật khẩu một lệnh gán, trước khi ghi tệp: `set -e` không thấy lệnh hỏng nằm trong heredoc, cũng không
 # thấy khi nó không phải cái cuối của một dòng nhiều phép gán. Một mật khẩu rỗng sẽ được ghi ra như thật.

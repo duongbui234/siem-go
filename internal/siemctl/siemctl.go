@@ -58,7 +58,7 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
-       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]...
+       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]... [-no-geoip-download]
        siemctl compose [-dir path] <docker compose arguments>...
        siemctl install timezone <name> [-if-unset]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=false]
@@ -97,6 +97,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl backup keygen [-classic]
        siemctl restore verify [-config path] [-last]
        siemctl issues [-all]
+       siemctl content update geoip [-config path] [-force]
        siemctl notify add <name> -kind email -target <address> -server <host:port> [-user <login>] [-from <address>] [-min-severity <n>] [-urgent-only]
        siemctl notify add <name> -kind telegram -target <chat id> [-min-severity <n>] [-urgent-only]
        siemctl notify add <name> -kind slack|webhook|teams [-min-severity <n>] [-urgent-only]
@@ -195,6 +196,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runRestore(ctx, args[1:], env, out, errOut)
 		case "issues":
 			return runIssues(ctx, args[1:], env, out, errOut)
+		case "content":
+			return runContent(ctx, args[1:], env, out, errOut)
 		case "notify":
 			return runNotify(ctx, args[1:], env, in, out, errOut)
 		case "smoke":

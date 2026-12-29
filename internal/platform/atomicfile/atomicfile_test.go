@@ -1,6 +1,7 @@
 package atomicfile_test
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -82,5 +83,38 @@ func TestWrite_NoDirectory(t *testing.T) {
 	t.Parallel()
 	if err := atomicfile.Write(filepath.Join(t.TempDir(), "khong-co", "f"), []byte("x"), 0o600); err == nil {
 		t.Fatal("Write vào thư mục chưa có = nil, muốn lỗi")
+	}
+}
+
+// WriteFrom: fill đọc lại được tệp tạm trước khi đổi tên; fill từ chối thì tệp cũ nguyên vẹn và không còn tệp tạm.
+func TestWriteFrom(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "city.mmdb")
+	fill := func(content string, verdict error) func(*os.File) error {
+		return func(tmp *os.File) error {
+			if _, err := tmp.WriteString(content); err != nil {
+				return err
+			}
+			got, err := os.ReadFile(tmp.Name())
+			if err != nil || string(got) != content {
+				t.Errorf("đọc tệp tạm = %q, %v; muốn %q", got, err, content)
+			}
+			return verdict
+		}
+	}
+	if err := atomicfile.WriteFrom(path, 0o600, fill("cũ", nil)); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("không đạt")
+	if err := atomicfile.WriteFrom(path, 0o600, fill("mới", refused)); !errors.Is(err, refused) {
+		t.Fatalf("WriteFrom = %v, muốn lỗi của fill", err)
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // G304: tệp bài vừa ghi trong thư mục tạm
+	if err != nil || string(got) != "cũ" {
+		t.Errorf("đọc lại = %q, %v; muốn tệp cũ", got, err)
+	}
+	if names := entries(t, dir); len(names) != 1 {
+		t.Errorf("thư mục còn %v, muốn chỉ city.mmdb", names)
 	}
 }

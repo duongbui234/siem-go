@@ -68,7 +68,9 @@ var commandKinds = map[string]string{
 	"install": localOnly,
 	// Chạy docker compose của bản cài. Lệnh siemctl chạy trong đó tự ghi kiểm toán.
 	"compose": localOnly,
-	"query":   reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
+	// Tải tệp GeoIP vào state_dir của máy này, không nối PostgreSQL, nên không có dòng kiểm toán (LLD 11d mục 6.2).
+	"content update geoip": localOnly,
+	"query":                reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
 }
 

@@ -444,6 +444,19 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/enrich
             - github.com/duongbui234/siem-go/internal/platform
+        # geoupdate gọi ra Internet bằng client mà app và siemctl truyền vào, là platform/egress (T-37).
+        geoupdate:
+          files: ["**/internal/geoupdate/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "geoupdate chỉ biết enrich và platform; app và siemctl gọi nó"
+            - pkg: github.com/jackc/pgx
+              desc: "geoupdate không nói chuyện với kho nào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/geoupdate
+            - github.com/duongbui234/siem-go/internal/enrich
+            - github.com/duongbui234/siem-go/internal/platform
         content:
           files: ["**/internal/content/**"]
           list-mode: lax

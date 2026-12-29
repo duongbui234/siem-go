@@ -81,6 +81,7 @@ type settings struct {
 	offset        int      // cộng vào mọi cổng
 	names         []string // tên máy khác dùng để gọi tới (-name)
 	ips           []string // địa chỉ máy khác dùng để gọi tới (-ip)
+	geoipDownload bool     // siem.yaml mới sinh bật enrich.geoip.download; không ghi vào compose.env
 }
 
 // resolve gộp cờ đã gõ o với bản ghi rec của lần trước (nil: chưa có) rồi kiểm kết quả. completed = true khi bản cài
@@ -96,6 +97,7 @@ func resolve(o Options, rec map[string]string, completed bool) (settings, error)
 		postgresImage: cmp.Or(o.PostgresImage, defaultPostgresImage),
 		names:         slices.Clone(o.Names),
 		ips:           slices.Clone(o.IPs),
+		geoipDownload: !o.NoGeoIPDownload,
 	}
 	if o.PortOffset != nil {
 		s.offset = *o.PortOffset

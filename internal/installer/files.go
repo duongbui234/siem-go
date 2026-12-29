@@ -237,14 +237,26 @@ api:
 recovery:
   postgres_container: %s-postgres-1
 `, listen(portIngest), listen(portSyslog), listen(portWeb), s.project)
+	fmt.Fprintf(&b, `# Vị trí và nhà mạng của IP: true thì mỗi tháng tải cả tệp DB-IP Lite (CC BY 4.0) từ download.db-ip.com, không
+# địa chỉ nào trong log rời máy. false thì không tải; siemctl content update geoip vẫn tải khi gõ.
+enrich:
+  geoip:
+    download: %t
+`, s.geoipDownload)
 	return []byte(b.String())
 }
 
 // writeSiemYAML sinh mã bản cài và siem.yaml một lần. Tệp đã có thì giữ, kể cả người vận hành đã sửa nó.
 func (in *Installer) writeSiemYAML() error {
 	ok, err := in.has("siem.yaml")
-	if err != nil || ok {
+	if err != nil {
 		return err
+	}
+	if ok {
+		if in.opts.NoGeoIPDownload {
+			in.say("  siem.yaml đã có nên -no-geoip-download không đổi gì: sửa enrich.geoip.download trong tệp đó")
+		}
+		return nil
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
@@ -254,6 +266,8 @@ func (in *Installer) writeSiemYAML() error {
 		return err
 	}
 	in.say("  đã sinh siem.yaml, mã bản cài " + id.String())
+	in.wroteConfig = true
+	in.sayGeoIP()
 	return nil
 }
 
@@ -293,4 +307,16 @@ func (in *Installer) writeConfig() error {
 		return err
 	}
 	return in.writeStack()
+}
+
+// sayGeoIP nói bản cài sẽ lấy dữ liệu vị trí và nhà mạng ở đâu, hay không lấy (LLD 11d mục 3.5). Người cài phải biết
+// trước khi siem-go khởi động rằng nó sẽ tự gọi ra Internet.
+func (in *Installer) sayGeoIP() {
+	if in.set.geoipDownload {
+		in.say("  GeoIP: siem-go sẽ tải dữ liệu vị trí và nhà mạng của DB-IP (CC BY 4.0) từ download.db-ip.com mỗi tháng.")
+		in.say("         Chỉ tải cả tệp, không địa chỉ nào trong log rời máy. Tắt: enrich.geoip.download: false trong siem.yaml.")
+		return
+	}
+	in.say("  GeoIP: không tải (-no-geoip-download). Sự kiện không có nước, thành phố, nhà mạng cho tới khi bạn chạy")
+	in.say("         siemctl content update geoip hay đặt tệp MMDB của mình.")
 }

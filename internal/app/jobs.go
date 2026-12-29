@@ -126,6 +126,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		emergencyCheck(auth.NewStore(pool), d.Config.OIDC.Enabled(), time.Now),
 		apiKeyIdleCheck(auth.NewStore(pool), time.Now),
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
+		monitor.GeoIPJob(pool),
 		parserCheck(pool), rawDLQCheck(kafka, d.Topics.IngestRawDLQ, time.Now),
 	}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)

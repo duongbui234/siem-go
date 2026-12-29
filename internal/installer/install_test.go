@@ -498,3 +498,39 @@ func TestPassthrough(t *testing.T) {
 		t.Errorf("đã chạy compose trên thư mục không phải bản cài: %v", d.commands())
 	}
 }
+
+// TestInstall_GeoIPDownload: bản cài mới bật việc tải GeoIP và nói rõ trước khi chạy gì; -no-geoip-download thì tắt. Gõ
+// cờ ở lần chạy sau không đổi siem.yaml, và nói ra điều đó.
+func TestInstall_GeoIPDownload(t *testing.T) {
+	t.Parallel()
+	for _, off := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "siem-go")
+		o := testOptions(dir)
+		o.NoGeoIPDownload = off
+		out, err := run(t, o, goodMachine(), goodDocker())
+		if err != nil {
+			t.Fatalf("cờ %v: %v\n%s", off, err, out)
+		}
+		cfg := siemConfig(t, dir, nil)
+		if cfg.Enrich.GeoIP.Download != !off {
+			t.Errorf("cờ %v: download = %v", off, cfg.Enrich.GeoIP.Download)
+		}
+		said := "sẽ tải dữ liệu vị trí"
+		if off {
+			said = "GeoIP: không tải"
+		}
+		// Một lần lúc sinh siem.yaml, một lần ở bảng tổng kết.
+		if n := strings.Count(out, said); n != 2 {
+			t.Errorf("cờ %v: %q xuất hiện %d lần, muốn 2\n%s", off, said, n, out)
+		}
+		before := readFile(t, dir, "siem.yaml")
+		o.NoGeoIPDownload = true
+		out, err = run(t, o, goodMachine(), goodDocker())
+		if err != nil {
+			t.Fatalf("chạy lại: %v\n%s", err, out)
+		}
+		if readFile(t, dir, "siem.yaml") != before || !strings.Contains(out, "-no-geoip-download không đổi gì") {
+			t.Errorf("chạy lại với cờ: siem.yaml đổi hay không nói ra\n%s", out)
+		}
+	}
+}

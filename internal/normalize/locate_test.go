@@ -33,7 +33,7 @@ func geoFiles(t testing.TB, city, asn string) *enrich.Snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return enrich.Load(enrich.Files{City: city, ASN: asn}, slog.New(slog.DiscardHandler), m)
+	return enrich.Open(enrich.Files{City: city, ASN: asn}, slog.New(slog.DiscardHandler), m).Current()
 }
 
 // endpoint là phần của một đầu kết nối trong ocsf_json mà các bài thử đọc.
@@ -243,5 +243,65 @@ func BenchmarkProcess_GeoIP(b *testing.B) {
 				i++
 			}
 		})
+	}
+}
+
+// TestEnrich_TruncatedFile_INV15 cắt tệp thành phố ở hai mươi chỗ, từ rỗng tới thiếu đúng một byte cuối, như một lần chép
+// đè dở. Ở mỗi chỗ cắt, tiến trình đang chạy giữ bản cũ nên sự kiện vẫn đủ vị trí; tiến trình khởi động đúng lúc đó vẫn
+// ra sự kiện, chỉ thiếu phần của tệp cụt. Không lần nào dòng log bị mất.
+func TestEnrich_TruncatedFile_INV15(t *testing.T) {
+	t.Parallel()
+	const asn = "../enrich/mmdb/testdata/maxmind/GeoLite2-ASN-Test.mmdb"
+	whole, err := os.ReadFile("../enrich/mmdb/testdata/maxmind/GeoIP2-City-Test.mmdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "city.mmdb")
+	// overwrite chép đè tại chỗ, không đổi tên: đúng cách một người vận hành dùng cp.
+	overwrite := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0o600); err != nil { //nolint:gosec // G703: đường dẫn trong thư mục tạm của bài thử
+			t.Fatal(err)
+		}
+	}
+	overwrite(whole)
+	m, err := enrich.NewMetrics(prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := enrich.Open(enrich.Files{City: path, ASN: asn}, slog.New(slog.DiscardHandler), m)
+	running := newNormalizer(t, normalize.WithGeoIP(store))
+
+	// line đưa cùng một dòng sshd qua n và trả hai trường cho biết tệp nào đã trả lời.
+	line := func(n *normalize.Normalizer) (city string, number uint32) {
+		t.Helper()
+		ev := process(t, n, record(t, envelope(t, "web01", 0, failedFrom("89.160.20.112")))).Event
+		if ev == nil {
+			t.Fatal("Process không ra sự kiện")
+		}
+		return ev.GetColumns().GetSrcCity(), ev.GetColumns().GetSrcAsn()
+	}
+
+	const cuts = 20
+	for i := range cuts {
+		cut := i * (len(whole) - 1) / (cuts - 1)
+		overwrite(whole[:cut])
+		store.Reload()
+		if city, number := line(running); city != "Linköping" || number != 29518 {
+			t.Errorf("cắt còn %d byte, tiến trình đang chạy: %q AS%d, muốn bản cũ", cut, city, number)
+		}
+		if st := store.Status(); st[0].Problem != enrich.ProblemBroken {
+			t.Errorf("cắt còn %d byte: problem = %q, muốn broken", cut, st[0].Problem)
+		}
+		fresh := newNormalizer(t, normalize.WithGeoIP(geoFiles(t, path, asn)))
+		if city, number := line(fresh); city != "" || number != 29518 {
+			t.Errorf("cắt còn %d byte, tiến trình mới: %q AS%d, muốn chỉ có nhà mạng", cut, city, number)
+		}
+	}
+
+	overwrite(whole)
+	store.Reload()
+	if st := store.Status(); st[0].Problem != enrich.ProblemNone {
+		t.Errorf("chép lại tệp đủ: problem = %q", st[0].Problem)
 	}
 }
