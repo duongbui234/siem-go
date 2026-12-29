@@ -256,7 +256,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "parser add", both(mine), nil, 0, succeeds, cmd("parser add -"), "parser.add sshd-cua-toi")
 	b.run(t, "parser add", both(mine), nil, 0, fails, cmd("parser add"))
 	b.run(t, "parser update", both(mine), nil, 0, succeeds, cmd("parser update")) // y hệt: không có gì để ghi
-	newer := strings.Replace(mine, "version: 1.1.0", "version: 1.1.1", 1)
+	newer := strings.Replace(mine, "version: 1.2.0", "version: 1.2.1", 1)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sshd-cua-toi.yaml")
 	for name, text := range map[string]string{path: newer, filepath.Join(dir, "sshd-cua-toi.ndjson"): samples} {
@@ -276,7 +276,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 		t.Errorf("parser samples khác tệp mẫu đã nạp:\n%s", out)
 	}
 	list := b.run(t, "parser list", no, nil, 0, succeeds, cmd("parser list"))
-	for _, want := range []string{"sshd-cua-toi", "1.1.1", "syslog5424", "6/6"} {
+	for _, want := range []string{"sshd-cua-toi", "1.2.1", "syslog5424", "6/6"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("parser list thiếu %q:\n%s", want, list)
 		}

@@ -545,6 +545,15 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	case ev.DstEndpoint != nil:
 		c.DeviceHostname = validUTF8(ev.DstEndpoint.Hostname)
 	}
+	if ev.Process != nil {
+		c.ProcessCmdLine = validUTF8(ev.Process.CmdLine)
+	}
+	if ev.HTTPRequest != nil && ev.HTTPRequest.URL != nil {
+		c.HttpUrl = validUTF8(ev.HTTPRequest.URL.URLString)
+	}
+	if ev.HTTPResponse != nil {
+		c.HttpStatus = ev.HTTPResponse.Code
+	}
 	return c
 }
 

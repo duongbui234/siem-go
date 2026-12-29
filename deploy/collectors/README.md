@@ -13,7 +13,7 @@ Image đã thử, có digest, ghi ở đầu mỗi tệp. Phiên bản khác ch�
 
 ## Cài
 
-1. Tạo nguồn và token: `siemctl source create web-01 -parser sshd`, rồi `siemctl token create web-01`.
+1. Tạo nguồn và token: `siemctl source create web-01 -parser linux-auth`, rồi `siemctl token create web-01`. Parser theo tệp gửi đi: `linux-auth` cho `auth.log` (các tệp mẫu đọc tệp này), `nginx` hay `apache` cho access log; một nguồn một parser.
 2. Trên máy gửi, đặt `ca.crt` (CA đã ký cho cửa nhận) và token vào `/etc/siem-go/`. Tệp token quyền 0600, thuộc tài khoản chạy collector.
 
    | Collector | Tệp token | Nội dung |

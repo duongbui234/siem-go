@@ -6,11 +6,14 @@ package ocsf
 // Version là phiên bản OCSF đã chọn (ADR-0002), ghi vào metadata.version và cột ocsf_version.
 const Version = "1.10.0"
 
-// Lớp, nhóm và giá trị liệt kê dùng ở Phase 1 (OCSF 1.10.0).
+// Lớp, nhóm và giá trị liệt kê đang dùng (OCSF 1.10.0).
 const (
 	ClassBase           = 0    // Base Event: bản ghi không map được vào lớp nào
 	ClassAuthentication = 3002 // Authentication
 	CategoryIAM         = 3    // Identity & Access Management
+
+	ClassProcessActivity = 1007 // Process Activity: một lệnh được chạy
+	ClassHTTPActivity    = 4002 // HTTP Activity: một yêu cầu tới máy chủ web
 
 	ActivityLogon  = 1 // Authentication: Logon
 	ActivityLogoff = 2 // Authentication: Logoff
@@ -62,6 +65,10 @@ type Event struct {
 	Device       *Device   `json:"device,omitempty"`
 	Service      *Service  `json:"service,omitempty"`
 	API          *API      `json:"api,omitempty"` // chỉ API Activity điền
+	// Process là tiến trình được chạy (Process Activity). HTTPRequest và HTTPResponse là của HTTP Activity.
+	Process      *Process      `json:"process,omitempty"`
+	HTTPRequest  *HTTPRequest  `json:"http_request,omitempty"`
+	HTTPResponse *HTTPResponse `json:"http_response,omitempty"`
 	// Bốn trường dưới là của Detection Finding; dòng kiểm toán gộp cũng dùng Count.
 	FindingInfo *FindingInfo      `json:"finding_info,omitempty"`
 	Count       int64             `json:"count,omitempty"`
@@ -103,6 +110,31 @@ type Service struct {
 // API là đối tượng api của OCSF: việc đã được gọi.
 type API struct {
 	Operation string `json:"operation"`
+}
+
+// Process là đối tượng process của OCSF.
+type Process struct {
+	CmdLine string `json:"cmd_line,omitempty"`
+}
+
+// HTTPRequest là đối tượng http_request của OCSF: yêu cầu như máy chủ web ghi lại.
+type HTTPRequest struct {
+	Method    string `json:"http_method,omitempty"`
+	URL       *URL   `json:"url,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Referrer  string `json:"referrer,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
+}
+
+// URL là đối tượng url của OCSF. Access log chỉ ghi đường dẫn và tham số của yêu cầu, nên chỉ có url_string.
+type URL struct {
+	URLString string `json:"url_string,omitempty"`
+}
+
+// HTTPResponse là đối tượng http_response của OCSF.
+type HTTPResponse struct {
+	Code       uint32 `json:"code,omitempty"`
+	BodyLength uint64 `json:"body_length,omitempty"` // số byte của thân trả lời; 64 bit vì tệp tải về có thể quá 4 GiB
 }
 
 // Metadata là đối tượng metadata của OCSF.

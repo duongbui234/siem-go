@@ -33,7 +33,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -82,7 +82,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -131,7 +131,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -180,7 +180,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -228,7 +228,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -276,7 +276,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -325,7 +325,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -374,7 +374,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -420,7 +420,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -468,7 +468,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -517,7 +517,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -566,7 +566,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -615,7 +615,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -665,7 +665,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "time_suspect": true
       }
@@ -715,7 +715,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -764,7 +764,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "time_suspect": true
       }
@@ -800,7 +800,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -833,7 +833,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -875,7 +875,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -908,7 +908,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }
@@ -956,7 +956,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -1005,7 +1005,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000
       }
     },
@@ -1036,7 +1036,7 @@
       "siem": {
         "source_id": "web01",
         "parser": "sshd",
-        "parser_version": "1.1.0",
+        "parser_version": "1.2.0",
         "received_at": 1795573200000,
         "parse_error": "syntax"
       }

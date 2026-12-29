@@ -78,7 +78,7 @@ func TestEvent_ReadOne_INV11(t *testing.T) {
 			for i, c := range got.Others {
 				names[i] = c.Name
 			}
-			if diff := cmp.Diff([]string{"source_auth", "parser_version", "ocsf_version", "http_url", "http_status", "src_country"}, names); diff != "" {
+			if diff := cmp.Diff([]string{"source_auth", "parser_version", "ocsf_version", "src_country"}, names); diff != "" {
 				t.Errorf("cột chỉ để xem (-muốn +được):\n%s", diff)
 			}
 		})

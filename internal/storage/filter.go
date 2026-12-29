@@ -39,6 +39,8 @@ var columns = [query.NumFields]string{
 	query.FieldParseError:     "parse_error",
 	query.FieldRawData:        "raw_data",
 	query.FieldEventID:        "event_id",
+	query.FieldHTTPURL:        "http_url",
+	query.FieldHTTPStatus:     "http_status",
 	query.FieldDNSQuery:       "dns_query",
 	query.FieldUnmapped:       "unmapped_json",
 }

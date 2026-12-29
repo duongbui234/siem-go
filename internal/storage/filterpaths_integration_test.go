@@ -126,7 +126,7 @@ func (g generator) valueOf(f query.Field) string {
 func (g generator) comparison() string {
 	stringFields := []query.Field{
 		query.FieldUserName, query.FieldUserName, query.FieldRawData, query.FieldDeviceHostname, query.FieldProcessName,
-		query.FieldProcessCmdLine, query.FieldSourceID, query.FieldParser, query.FieldParseError,
+		query.FieldProcessCmdLine, query.FieldSourceID, query.FieldParser, query.FieldParseError, query.FieldHTTPURL,
 	}
 	f := pick(g.Rand, stringFields)
 	switch g.IntN(12) {
@@ -204,7 +204,7 @@ func (g generator) filterQuery() string {
 	sortable := []query.Field{
 		query.FieldTime, query.FieldUserName, query.FieldDeviceHostname, query.FieldRawData, query.FieldSourceID, query.FieldSrcIP,
 		query.FieldDstIP, query.FieldSrcPort, query.FieldStatusID, query.FieldClassUID, query.FieldOriginalSize, query.FieldEventID,
-		query.FieldTypeUID, query.FieldProcessName,
+		query.FieldTypeUID, query.FieldProcessName, query.FieldHTTPURL, query.FieldHTTPStatus,
 	}
 	var keys, columns []string
 	for _, i := range g.Perm(len(sortable))[:1+g.IntN(2)] {

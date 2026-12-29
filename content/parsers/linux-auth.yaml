@@ -1,0 +1,75 @@
+# Tệp auth.log của một máy Linux: OpenSSH và sudo gửi qua cùng một kết nối (LLD 11 mục 3.9). Các ca của sshd được lấy
+# nguyên từ sshd.yaml bằng include, nên hai parser không lệch nhau được. Dòng pam_unix không có ca: sshd và sudo đã ghi
+# cùng việc đó bằng dòng riêng, đọc cả hai là đếm một lần đăng nhập hỏng hai lần.
+id: linux-auth
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  - include: sshd
+  # Thư mục, biến môi trường và tham số lệnh do người chạy sudo đặt, và sudo ghi nguyên. Dòng có hai " ; USER=" thì không
+  # biết cái nào thật: thư mục tên "x ; USER=nobody ; COMMAND=/bin/true" giả được cả người chạy thay lẫn lệnh. Hai ca
+  # "mo-ho" đứng trước để bắt những dòng đó: không ghi người chạy thay, giữ nguyên cả đoạn, và đặt cờ để tìm được.
+  - name: sudo-mo-ho-tu-choi
+    when: {field: msg, regex: '^\s*(?P<user>[^\s:;=]+) : (?P<ly_do>[1-9]\d* incorrect password attempts?|user NOT in sudoers|user NOT authorized on host|command not allowed|a password is required) ; (?P<doan>.* ; USER=.* ; USER=.*)$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      user.name: {from: user}
+      dst_endpoint.hostname: {from: host}
+      service.name: {from: app}
+      metadata.product.name: {const: Sudo}
+      unmapped.sudo_reason: {from: ly_do}
+      unmapped.sudo_command: {from: doan}
+      unmapped.sudo_ambiguous: {const: "1"}
+  - name: sudo-mo-ho
+    when: {field: msg, regex: '^\s*(?P<user>[^\s:;=]+) : (?P<doan>(?:TTY=[^ ;]+ ; )?PWD=.* ; USER=.* ; USER=.*)$'}
+    class: 1007
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 2}
+      user.name: {from: user}
+      device.hostname: {from: host}
+      process.cmd_line: {from: doan}
+      service.name: {from: app}
+      metadata.product.name: {const: Sudo}
+      unmapped.sudo_ambiguous: {const: "1"}
+  - name: sudo-tu-choi
+    # "bob : 3 incorrect password attempts ; TTY=pts/1 ; PWD=/home/bob ; USER=root ; COMMAND=/bin/su"
+    when: {field: msg, regex: '^\s*(?P<user>[^\s:;=]+) : (?P<ly_do>[1-9]\d* incorrect password attempts?|user NOT in sudoers|user NOT authorized on host|command not allowed|a password is required) ; (?:TTY=(?P<tty>[^ ;]+) ; )?PWD=(?P<pwd>.*?) ; USER=(?P<runas>[^ ;]+) ; (?:GROUP=[^ ;]+ ; )?(?:TSID=[^ ;]+ ; )?(?:ENV=[^;]* ; )?COMMAND=(?P<cmd>.*)$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      user.name: {from: user}
+      dst_endpoint.hostname: {from: host}
+      service.name: {from: app}
+      metadata.product.name: {const: Sudo}
+      unmapped.sudo_reason: {from: ly_do}
+      unmapped.sudo_run_as: {from: runas}
+      unmapped.sudo_command: {from: cmd}
+      unmapped.sudo_tty: {from: tty}
+      unmapped.sudo_pwd: {from: pwd}
+  - name: sudo-lenh
+    # "deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt update"
+    # Một lệnh được chạy, nên là Process Activity: luật về tiến trình đọc được nó qua process.cmd_line.
+    when: {field: msg, regex: '^\s*(?P<user>[^\s:;=]+) : (?:TTY=(?P<tty>[^ ;]+) ; )?PWD=(?P<pwd>.*?) ; USER=(?P<runas>[^ ;]+) ; (?:GROUP=[^ ;]+ ; )?(?:TSID=[^ ;]+ ; )?(?:ENV=[^;]* ; )?COMMAND=(?P<cmd>.*)$'}
+    class: 1007
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      user.name: {from: user}
+      device.hostname: {from: host}
+      process.cmd_line: {from: cmd}
+      service.name: {from: app}
+      metadata.product.name: {const: Sudo}
+      unmapped.sudo_run_as: {from: runas}
+      unmapped.sudo_tty: {from: tty}
+      unmapped.sudo_pwd: {from: pwd}
+core: [user.name]

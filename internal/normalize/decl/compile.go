@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/netip"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
@@ -33,7 +35,15 @@ const (
 	maxRegexSize = 5000
 	// maxOneIn là mẫu số lớn nhất của bước sample.
 	maxOneIn = 1_000_000
+	// accessLogTime là dạng giờ của access log nginx và Apache, mà as: time nhận ngoài RFC 3339.
+	accessLogTime = "02/Jan/2006:15:04:05 -0700"
 )
+
+// httpMethods đổi phương thức HTTP sang activity_id của HTTP Activity (OCSF 1.10.0); phương thức khác là 99 (Other).
+// Bảng nằm ở mã chứ không ở tệp parser vì đó là định nghĩa của OCSF, giống nhau với mọi máy chủ web.
+var httpMethods = map[string]uint32{
+	"CONNECT": 1, "DELETE": 2, "GET": 3, "HEAD": 4, "OPTIONS": 5, "POST": 6, "PUT": 7, "TRACE": 8, "PATCH": 9,
+}
 
 // Hình của id và phiên bản. id đi vào cấu hình nguồn, nhãn metric và cột parser; phiên bản đi vào cột parser_version,
 // cả hai là cột LowCardinality nên không nhận chữ tuỳ ý.
@@ -47,6 +57,9 @@ var classes = []uint32{
 	1001, 1007, ocsf.ClassAuthentication, 4001, 4002, 4003, 4004, ocsf.ClassAPIActivity,
 }
 
+// topKeys là các khoá ngoài cùng của một tệp parser.
+var topKeys = []string{"id", "version", "author", "license", "read", "mask", "cases", "core"}
+
 // Compile biên dịch nội dung một tệp parser. Mọi lỗi nêu số dòng của tệp. Khoá lạ, trường lạ, kiểu sai, tên nhóm regex
 // không có và alias YAML đều là lỗi ở đây, để không lỗi nào đợi tới lúc có log mới lộ. Thuần, không I/O.
 func Compile(src []byte) (*Program, error) {
@@ -54,11 +67,11 @@ func Compile(src []byte) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	top, err := fields(root, "id", "version", "author", "license", "read", "mask", "cases", "core")
+	top, err := fields(root, topKeys...)
 	if err != nil {
 		return nil, err
 	}
-	c := &compiler{slots: map[string]int{"host": slotHost, "app": slotApp, "msg": slotMsg}}
+	c := &compiler{slots: map[string]int{"host": slotHost, "app": slotApp, "msg": slotMsg}, fields: map[string]bool{}}
 	p := &Program{}
 	for _, h := range []struct {
 		key  string
@@ -88,6 +101,8 @@ func Compile(src []byte) (*Program, error) {
 	}
 	n := len(c.slots)
 	p.branches = c.branches
+	p.maskSteps = append(p.maskSteps, c.includedMasks...)
+	p.fields = slices.Sorted(maps.Keys(c.fields))
 	p.pool.New = func() any { return &frame{slots: make([]string, n)} }
 	return p, nil
 }
@@ -221,6 +236,11 @@ type compiler struct {
 	slots     map[string]int
 	branches  []string // mọi nhánh của tệp, theo thứ tự trong tệp; cổng kiểm đòi mẫu đi qua đủ
 	regexSize int      // số lệnh của các regex đã nhận, để giữ maxRegexSize
+	maskCount int      // số regex mask đã nhận, để đặt tên nhánh
+	fields    map[string]bool
+	// includedMasks là các regex che của parser được include: lấy ca mà bỏ mask của nó là để lọt bí mật.
+	includedMasks []maskStep
+	including     bool // đang biên dịch ca của một parser được include: tệp đó không được include tiếp
 }
 
 // addRegexSize cộng cỡ chương trình của expr vào tổng của tệp và từ chối khi quá maxRegexSize. Dịch y như
@@ -259,21 +279,85 @@ func (c *compiler) cases(root, n *yaml.Node) ([]caseProgram, error) {
 	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 {
 		return nil, at(n, "cases must be a non-empty list")
 	}
-	if len(n.Content) > maxCases {
-		return nil, at(n, "at most %d cases", maxCases)
-	}
 	out := make([]caseProgram, 0, len(n.Content))
 	for _, item := range n.Content {
-		cp, err := c.oneCase(item)
-		if err != nil {
-			return nil, err
+		var add []caseProgram
+		if included(item) {
+			list, err := c.include(item)
+			if err != nil {
+				return nil, err
+			}
+			add = list
+		} else {
+			cp, err := c.oneCase(item)
+			if err != nil {
+				return nil, err
+			}
+			add = []caseProgram{cp}
 		}
-		if slices.ContainsFunc(out, func(o caseProgram) bool { return o.name == cp.name }) {
-			return nil, at(item, "case name %q appears twice", cp.name)
+		for _, cp := range add {
+			if slices.ContainsFunc(out, func(o caseProgram) bool { return o.name == cp.name }) {
+				return nil, at(item, "case name %q appears twice", cp.name)
+			}
+			out = append(out, cp)
 		}
-		out = append(out, cp)
+		if len(out) > maxCases {
+			return nil, at(n, "at most %d cases", maxCases)
+		}
 	}
 	return out, nil
+}
+
+// included báo mục item của cases là {include: …}.
+func included(item *yaml.Node) bool {
+	return item.Kind == yaml.MappingNode && len(item.Content) >= 2 && item.Content[0].Value == "include"
+}
+
+// include đọc mục {include: <id>}: biên dịch các ca của parser đi kèm <id> vào chỗ đó, chung bảng ô và trần regex với
+// tệp đang đọc, kèm các regex mask của nó. Chỉ include được parser đi kèm (nằm trong binary), nên biên dịch một tệp
+// không bao giờ phụ thuộc bảng parser của người dùng; và chỉ một tầng, nên không có vòng.
+func (c *compiler) include(item *yaml.Node) ([]caseProgram, error) {
+	m, err := fields(item, "include")
+	if err != nil {
+		return nil, err
+	}
+	id, err := text(m["include"])
+	if err != nil {
+		return nil, err
+	}
+	if c.including {
+		return nil, at(item, "an included parser cannot include another one")
+	}
+	if !idForm.MatchString(id) {
+		return nil, at(m["include"], "there is no shipped parser %q to include", id)
+	}
+	src, err := content.Parsers.ReadFile("parsers/" + id + ".yaml")
+	if err != nil {
+		return nil, at(m["include"], "there is no shipped parser %q to include", id)
+	}
+	root, err := parseYAML(src)
+	if err != nil {
+		return nil, fmt.Errorf("included parser %s: %w", id, err)
+	}
+	top, err := fields(root, topKeys...)
+	if err != nil {
+		return nil, fmt.Errorf("included parser %s: %w", id, err)
+	}
+	if err := checkReaders(root, top["read"]); err != nil {
+		return nil, fmt.Errorf("included parser %s: %w", id, err)
+	}
+	masks, err := c.masks(top["mask"])
+	if err != nil {
+		return nil, fmt.Errorf("included parser %s: %w", id, err)
+	}
+	c.includedMasks = append(c.includedMasks, masks...)
+	c.including = true
+	defer func() { c.including = false }()
+	list, err := c.cases(root, top["cases"])
+	if err != nil {
+		return nil, fmt.Errorf("included parser %s: %w", id, err)
+	}
+	return list, nil
 }
 
 // oneCase biên dịch một ca. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca
@@ -308,18 +392,15 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	if !slices.Contains(classes, cp.class) {
 		return cp, at(m["class"], "class %d is not one a parser may produce", cp.class)
 	}
-	if cp.activity, err = integer(m["activity"]); err != nil {
-		return cp, err
-	}
-	if cp.activity > ocsf.ActivityOther {
-		return cp, at(m["activity"], "activity must be at most %d", ocsf.ActivityOther)
-	}
 	readable := []string{"host", "app", "msg"}
 	groups, err := c.condition(m["when"], &cp)
 	if err != nil {
 		return cp, err
 	}
 	readable = append(readable, groups...)
+	if err := c.activity(m["activity"], &cp, readable); err != nil {
+		return cp, err
+	}
 
 	names, specs, err := entries(m["set"])
 	if err != nil {
@@ -333,6 +414,41 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		cp.steps = append(cp.steps, s)
 	}
 	return cp, nil
+}
+
+// activity đọc khoá activity của một ca: một số, hoặc {from: <trường>, as: http_method} cho lớp 4002, khi hành động
+// nằm trong dòng log.
+func (c *compiler) activity(n *yaml.Node, cp *caseProgram, readable []string) error {
+	if n.Kind != yaml.MappingNode {
+		var err error
+		if cp.activity, err = integer(n); err != nil {
+			return err
+		}
+		if cp.activity > ocsf.ActivityOther {
+			return at(n, "activity must be at most %d", ocsf.ActivityOther)
+		}
+		return nil
+	}
+	m, err := fields(n, "from", "as")
+	if err != nil {
+		return err
+	}
+	from, err := required(n, m, "from")
+	if err != nil {
+		return err
+	}
+	as, err := required(n, m, "as")
+	if err != nil {
+		return err
+	}
+	if as != "http_method" || cp.class != ocsf.ClassHTTPActivity {
+		return at(n, "activity takes a number, or {from, as: http_method} for class %d", ocsf.ClassHTTPActivity)
+	}
+	if !slices.Contains(readable, from) {
+		return at(m["from"], "nothing provides %q in this case", from)
+	}
+	cp.byMethod, cp.method = true, c.slots[from]
+	return nil
 }
 
 // dropCase biên dịch một ca có bước drop: chỉ có name, when và drop. Khoá khác là lỗi, vì một ca bỏ dòng mà còn set
@@ -466,6 +582,7 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable []string) (st
 	if !ok {
 		return nil, at(key, "unknown field %q", name)
 	}
+	c.fields[name] = true
 	m, err := fields(n, "from", "const", "map", "as", "split", "keep_empty")
 	if err != nil {
 		return nil, err
@@ -552,10 +669,10 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable []string) (st
 // constant đổi một hằng trong tệp sang đúng kiểu của trường đích.
 func constant(k kind, n *yaml.Node) (value, error) {
 	switch k {
-	case kindUint, kindPort:
+	case kindUint, kindPort, kindCode, kindLong:
 		v, err := integer(n)
-		if err == nil && k == kindPort && v > math.MaxUint16 {
-			return value{}, at(n, "a port is at most %d", math.MaxUint16)
+		if err == nil && (k == kindPort || k == kindCode) && v > math.MaxUint16 {
+			return value{}, at(n, "the value is at most %d", math.MaxUint16)
 		}
 		return value{num: uint64(v)}, err
 	case kindIP:
@@ -623,9 +740,17 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, err
 		return number(16), nil
 	case k == kindUint && name == "int":
 		return number(32), nil
+	case k == kindCode && name == "int":
+		return number(16), nil
+	case k == kindLong && name == "int":
+		return number(64), nil
 	case k == kindTime && name == "time":
 		return func(s string) (value, error) {
 			at, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				// Dạng của access log nginx và Apache: 30/Dec/2026:10:00:00 +0700.
+				at, err = time.Parse(accessLogTime, s)
+			}
 			if err != nil || at.UnixMilli() <= 0 {
 				return value{}, fail()
 			}

@@ -148,9 +148,11 @@ where    = "where" and_expr
 | `src_endpoint.port`, `dst_endpoint.port` | số | 0 là thiếu |
 | `src_endpoint.ip`, `dst_endpoint.ip` | IP | `::` là thiếu |
 | `user.name`, `device.hostname`, `process.name`, `process.cmd_line`, `source_id`, `parser`, `parse_error`, `raw_data` | chữ | rỗng |
+| `http_request.url.url_string` (giai đoạn 3B) | chữ | rỗng |
+| `http_response.code` (giai đoạn 3B) | số | 0 là thiếu |
 | `event_id` | 32 ký tự hex | luôn có |
 
-`time` không dùng được trong bộ lọc: khoảng thời gian là tham số riêng, để không câu nào quét cả kho vì quên nó. Trường HTTP, DNS và quốc gia đã có cột nhưng chưa parser nào ghi; thêm sau là thêm trường, không đổi nghĩa câu nào.
+`time` không dùng được trong bộ lọc: khoảng thời gian là tham số riêng, để không câu nào quét cả kho vì quên nó. Hai trường HTTP được thêm khi có parser ghi chúng ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.9). Trường DNS và quốc gia đã có cột nhưng chưa parser nào ghi; thêm sau là thêm trường, không đổi nghĩa câu nào.
 
 **Ngữ nghĩa.** Mọi giá trị là chuỗi; thiếu là chuỗi rỗng. **Số** là chuỗi khớp `-?[0-9]+(\.[0-9]+)?` có tối đa 15 chữ số.
 

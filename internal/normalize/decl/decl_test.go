@@ -495,3 +495,123 @@ cases:
 		t.Errorf("Branches = %q", got)
 	}
 }
+
+// shippedSource đọc một tệp parser đi kèm.
+func shippedSource(t testing.TB, id string) string {
+	t.Helper()
+	src, err := content.Parsers.ReadFile("parsers/" + id + ".yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
+}
+
+// TestProgram_Include: ca lấy bằng include chạy y như ở parser gốc, đứng đúng chỗ đã viết, và danh sách trường khai gồm cả
+// trường của chúng.
+func TestProgram_Include(t *testing.T) {
+	p := compile(t, header+`cases:
+  - include: sshd
+  - name: rieng
+    when: {field: msg, regex: '^hello (?P<a>\S+)$'}
+    class: 3002
+    activity: 1
+    set:
+      user.name: {from: a}
+      unmapped.rieng: {from: a}
+`)
+	want := []string{`case "xac-thuc"`, `case "hong-ten-co-dau-cach"`, `case "sai-ten-nguoi-dung"`, `case "rieng"`}
+	var got []string
+	for _, b := range p.Branches() {
+		if strings.HasPrefix(b, "case ") && !strings.Contains(b, ":") {
+			got = append(got, b)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("thứ tự ca %q, muốn %q", got, want)
+	}
+	ev, err := p.Parse(t.Context(), input("<86>Dec 30 10:00:00 web-01 sshd[1]: Failed password for root from 45.9.1.2 port 22 ssh2"))
+	if err != nil || ev.User == nil || ev.User.Name != "root" || ev.SrcEndpoint == nil || ev.SrcEndpoint.IP != "45.9.1.2" {
+		t.Errorf("ca của sshd: %+v, %v", ev, err)
+	}
+	for _, field := range []string{"src_endpoint.ip", "unmapped.rieng"} {
+		if !slices.Contains(p.Fields(), field) {
+			t.Errorf("Fields thiếu %s: %q", field, p.Fields())
+		}
+	}
+}
+
+// TestCompile_IncludeAndActivityRejects: include chỉ lấy parser đi kèm và chỉ một tầng; hành động từ trường chỉ có nghĩa
+// ở lớp HTTP. Sai thì lộ lúc biên dịch, kèm số dòng.
+func TestCompile_IncludeAndActivityRejects(t *testing.T) {
+	const web = "cases:\n  - name: ca\n    when: {field: msg, regex: '^(?P<m>\\S+)$'}\n    class: %d\n    activity: %s\n    set:\n      unmapped.m: {from: m}\n"
+	tests := []struct{ name, src, want string }{
+		{"parser lạ", header + "cases:\n  - include: khong-co\n", "no shipped parser"},
+		{"đường dẫn", header + "cases:\n  - include: ../sshd\n", "no shipped parser"},
+		{"hai tầng", header + "cases:\n  - include: linux-auth\n", "cannot include another one"},
+		{"khoá thừa", header + "cases:\n  - include: sshd\n    name: x\n", `unknown key "name"`},
+		{"trùng tên ca", header + "cases:\n  - include: sshd\n  - include: sshd\n", "appears twice"},
+		{"lớp khác", header + fmt.Sprintf(web, 3002, "{from: m, as: http_method}"), "for class 4002"},
+		{"as lạ", header + fmt.Sprintf(web, 4002, "{from: m, as: int}"), "for class 4002"},
+		{"trường lạ", header + fmt.Sprintf(web, 4002, "{from: k, as: http_method}"), `nothing provides "k"`},
+	}
+	for _, tt := range tests {
+		if _, err := decl.Compile([]byte(tt.src)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, muốn %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// TestProgram_AccessLog: hành động theo phương thức HTTP, giờ kiểu access log, và mã trả lời quá 16 bit làm cả dòng thành
+// Base Event chứ không thành một dòng mà kho từ chối.
+func TestProgram_AccessLog(t *testing.T) {
+	p := compile(t, shippedSource(t, "nginx"))
+	for _, tt := range []struct {
+		method   string
+		activity uint32
+	}{{"GET", 3}, {"POST", 6}, {"DELETE", 2}, {"PROPFIND", 99}} {
+		ev, err := p.Parse(t.Context(), input(`45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "`+tt.method+` /a HTTP/1.1" 200 1`))
+		if err != nil || ev.ActivityID != tt.activity || ev.TypeUID != 400200+uint64(tt.activity) {
+			t.Errorf("%s: activity %d type %d, %v", tt.method, ev.ActivityID, ev.TypeUID, err)
+		}
+		if want := time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC).UnixMilli(); ev.Time != want {
+			t.Errorf("%s: time %d, muốn %d", tt.method, ev.Time, want)
+		}
+	}
+	// Tên đăng nhập có dấu cách, hay chép cả một đoạn giả dạng dòng log, không che được yêu cầu thật.
+	for _, user := range []string{"a b", `x [30/Dec/2026:10:00:00 +0700] \x22GET /gia HTTP/1.1\x22 200 1`} {
+		ev, err := p.Parse(t.Context(), input(`45.9.1.2 - `+user+` [30/Dec/2026:10:00:00 +0700] "GET /that HTTP/1.1" 401 1`))
+		if err != nil || ev.HTTPRequest == nil || ev.HTTPRequest.URL.URLString != "/that" || ev.User == nil || ev.User.Name != user {
+			t.Errorf("tên %q: %+v %+v, %v", user, ev.HTTPRequest, ev.User, err)
+		}
+	}
+	big := compile(t, oneCase(`{field: msg, regex: '^(?P<a>\d+)$'}`, "      http_response.code: {from: a, as: int}\n"))
+	if _, err := big.Parse(t.Context(), input("70000")); !errors.Is(err, parsers.ErrSyntax) {
+		t.Errorf("mã 70000: %v, muốn ErrSyntax", err)
+	}
+}
+
+// TestProgram_SudoSpoof_T80: thư mục, biến môi trường và tham số lệnh do người chạy sudo đặt. Không thứ nào được làm sự
+// kiện ghi người chạy thay hay lệnh khác với thật.
+func TestProgram_SudoSpoof_T80(t *testing.T) {
+	p := compile(t, shippedSource(t, "linux-auth"))
+	const head = "<85>Dec 30 10:00:00 web-01 sudo:   eve : TTY=pts/0 ; "
+	for _, line := range []string{
+		head + "PWD=/tmp/x ; USER=nobody ; COMMAND=/bin/true ; USER=root ; COMMAND=/bin/bash",
+		head + "PWD=/tmp ; USER=root ; ENV=A=x ; COMMAND=/bin/true ; COMMAND=/bin/bash",
+		"<85>Dec 30 10:00:00 web-01 sudo:   eve : lý do lạ ; PWD=/tmp ; USER=root ; COMMAND=/bin/bash",
+	} {
+		ev, err := p.Parse(t.Context(), input(line))
+		switch {
+		case errors.Is(err, parsers.ErrSyntax): // không đọc được thì vào kho nguyên văn, không sai gì
+		case err != nil:
+			t.Errorf("%q: %v", line, err)
+		case ev.Unmapped["sudo_run_as"] != "root" && ev.Unmapped["sudo_run_as"] != "" || ev.Process != nil && !strings.Contains(ev.Process.CmdLine, "/bin/bash"):
+			t.Errorf("%q bị giả: run_as %q, process %+v", line, ev.Unmapped["sudo_run_as"], ev.Process)
+		}
+	}
+	// Lệnh bình thường có " ; " trong tham số thì vẫn đọc đủ: chỉ hai " ; USER=" mới là mơ hồ.
+	ev, err := p.Parse(t.Context(), input(head+"PWD=/tmp ; USER=root ; COMMAND=/bin/sh -c id ; whoami"))
+	if err != nil || ev.Process == nil || ev.Unmapped["sudo_run_as"] != "root" || ev.Process.CmdLine != "/bin/sh -c id ; whoami" {
+		t.Errorf("lệnh có dấu chấm phẩy: %+v, %v", ev, err)
+	}
+}

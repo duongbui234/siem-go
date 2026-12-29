@@ -44,7 +44,7 @@ func (c *compiler) masks(n *yaml.Node) ([]maskStep, error) {
 		return nil, at(n, "at most %d mask expressions", maxMasks)
 	}
 	out := make([]maskStep, 0, len(n.Content))
-	for i, item := range n.Content {
+	for _, item := range n.Content {
 		expr, err := text(item)
 		if err != nil {
 			return nil, err
@@ -59,7 +59,8 @@ func (c *compiler) masks(n *yaml.Node) ([]maskStep, error) {
 		if re.NumSubexp() < 1 {
 			return nil, at(item, "a mask expression needs a group: the text it matches is replaced, the rest stays")
 		}
-		branch := fmt.Sprintf("mask %d", i+1)
+		c.maskCount++ // đếm chung cả tệp được include, để hai nhánh không trùng tên
+		branch := fmt.Sprintf("mask %d", c.maskCount)
 		c.branches = append(c.branches, branch)
 		out = append(out, maskStep{branch: branch, re: re})
 	}

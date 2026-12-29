@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/duongbui234/siem-go/content"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
 
 // good là một parser nhỏ đạt cả sáu cổng với goodSamples: hai địa chỉ, một người dùng, một bảng map hai khoá và giờ lấy
@@ -270,11 +272,39 @@ func TestContentParsers_F21(t *testing.T) {
 					t.Errorf("mẫu %d không ghi source và license (F-22)", i+1)
 				}
 			}
+			checkDeclaredFields(t, source, list)
 		})
 		checked++
 	}
 	if checked == 0 {
 		t.Fatal("không thấy parser đi kèm nào")
+	}
+}
+
+// checkDeclaredFields đòi mỗi trường parser khai (Program.Fields) có ít nhất một mẫu cho ra nó. Trường không mẫu nào cho
+// ra là trường luật tưởng có mà không ai chứng minh: regex sai nhóm, hay tên đích gõ nhầm sang một đích hợp lệ khác.
+func checkDeclaredFields(t *testing.T, source []byte, list []Sample) {
+	t.Helper()
+	program, err := decl.Compile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	produced := map[string]bool{}
+	for _, s := range list {
+		received := s.ReceivedAt
+		payload, _ := program.Mask([]byte(s.Line))
+		ev, err := program.Parse(t.Context(), parsers.Input{Payload: payload, Location: time.UTC, ReceivedAt: received})
+		if err != nil {
+			continue // mẫu bị bỏ; cổng 3 đã đòi mẫu khác phải đọc được
+		}
+		for field := range flatten(ev) {
+			produced[field] = true
+		}
+	}
+	for _, field := range program.Fields() {
+		if !produced[field] {
+			t.Errorf("parser khai trường %s nhưng không mẫu nào cho ra nó", field)
+		}
 	}
 }
 

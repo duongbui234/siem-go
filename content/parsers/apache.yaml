@@ -1,0 +1,47 @@
+# Access log của Apache, dạng "combined" hay "common", trần hay bọc trong header syslog (LLD 11 mục 3.9). Cùng dạng dòng
+# với nginx nhưng là tệp riêng, vì tên sản phẩm trong sự kiện khác nhau. Dạng "vhost_combined" và log lỗi chưa có ca.
+id: apache
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  - name: truy-cap
+    # 45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /admin?x=1 HTTP/1.1" 404 153 "-" "curl/8.0"
+    # Tên đăng nhập do người gửi đặt và có thể có dấu cách, nên không dùng \S+: không thì một tên "a b" làm cả yêu cầu
+    # thoát khỏi mọi luật web. Giờ phải đúng dạng và theo sau là dấu nháy, thứ máy chủ luôn thoát trong tên, nên không giả được.
+    # Hai trường cuối không có ở dạng "common". Dấu nháy trong chữ được nginx ghi thành \x22, Apache ghi thành \".
+    when: {field: msg, regex: '^(?P<ip>\S+) \S+ (?:-|(?P<user>.+?)) \[(?P<t>\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\] "(?P<method>[A-Z]+) (?P<url>\S+)(?: HTTP/(?P<ver>[\d.]+))?" (?P<code>\d{3}) (?:-|(?P<bytes>\d+))(?: "(?:-|(?P<ref>(?:[^"\\]|\\.)*))" "(?:-|(?P<ua>(?:[^"\\]|\\.)*))")?(?: .*)?$'}
+    class: 4002
+    activity: {from: method, as: http_method}
+    set:
+      severity_id: {const: 1}
+      time: {from: t, as: time}
+      src_endpoint.ip: {from: ip, as: ip}
+      user.name: {from: user}
+      http_request.http_method: {from: method}
+      http_request.url.url_string: {from: url}
+      http_request.version: {from: ver}
+      http_request.referrer: {from: ref}
+      http_request.user_agent: {from: ua}
+      http_response.code: {from: code, as: int}
+      http_response.body_length: {from: bytes, as: int}
+      dst_endpoint.hostname: {from: host}
+      metadata.product.name: {const: Apache HTTP Server}
+  - name: yeu-cau-hong
+    # Máy quét gửi byte TLS vào cổng HTTP, hay không gửi gì: dòng yêu cầu không có dạng "PHƯƠNG-THỨC đường-dẫn".
+    # 45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "\x16\x03\x01" 400 157 "-" "-"
+    when: {field: msg, regex: '^(?P<ip>\S+) \S+ (?:-|(?P<user>.+?)) \[(?P<t>\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\] "(?P<req>(?:[^"\\]|\\.)*)" (?P<code>\d{3}) (?:-|(?P<bytes>\d+))(?: .*)?$'}
+    class: 4002
+    activity: 99
+    set:
+      severity_id: {const: 1}
+      time: {from: t, as: time}
+      src_endpoint.ip: {from: ip, as: ip}
+      user.name: {from: user}
+      http_response.code: {from: code, as: int}
+      http_response.body_length: {from: bytes, as: int}
+      dst_endpoint.hostname: {from: host}
+      metadata.product.name: {const: Apache HTTP Server}
+      unmapped.request: {from: req}
+core: [src_endpoint.ip, http_response.code]

@@ -30,6 +30,7 @@ type Program struct {
 	maskSteps     []maskStep
 	cases         []caseProgram
 	core          []string
+	fields        []string
 	branches      []string
 	pool          sync.Pool // *frame cỡ đúng cho chương trình này
 }
@@ -46,6 +47,8 @@ type caseProgram struct {
 	captures []capture
 	class    uint32
 	activity uint32
+	byMethod bool // activity lấy từ phương thức HTTP ở ô method
+	method   int
 	steps    []step
 	drop     bool   // bước drop: dòng khớp không ra sự kiện nào
 	oneIn    uint32 // bước sample: giữ một trong chừng này dòng; 0 là giữ hết
@@ -73,6 +76,11 @@ func (p *Program) Version() string { return p.version }
 
 // Format báo parser đọc chữ. Bộ đọc duy nhất hiện có là syslog; bộ đọc JSON (ticket 39) sẽ trả parsers.JSON.
 func (p *Program) Format() parsers.Format { return parsers.Text }
+
+// Fields trả mọi trường mà parser có thể ghi qua set của các ca, xếp theo tên, kể cả unmapped.<tên>. Đây là danh sách
+// trường parser khai (kế hoạch 3B mục 3B.2): suy từ tệp nên không lệch được với tệp, và CI đòi mỗi trường có ít nhất một
+// mẫu cho ra nó. Người gọi không được sửa.
+func (p *Program) Fields() []string { return p.fields }
 
 // Core trả các trường mà tệp khai là cốt lõi: mất chúng thì nguồn đã đổi định dạng (mục 3.2, ticket 36). Người gọi
 // không được sửa.
@@ -133,11 +141,17 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		if c.oneIn > 0 && in.Sample%c.oneIn != 0 {
 			return ocsf.Event{}, parsers.ErrSampled
 		}
+		activity := c.activity
+		if c.byMethod {
+			if activity = httpMethods[f.slots[c.method]]; activity == 0 {
+				activity = ocsf.ActivityOther
+			}
+		}
 		ev := ocsf.Event{
 			ClassUID:    c.class,
 			CategoryUID: c.class / 1000,
-			ActivityID:  c.activity,
-			TypeUID:     ocsf.TypeUID(c.class, c.activity),
+			ActivityID:  activity,
+			TypeUID:     ocsf.TypeUID(c.class, activity),
 			Time:        parsers.UnixMilli(f.time),
 		}
 		for _, s := range c.steps {

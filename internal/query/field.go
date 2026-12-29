@@ -30,6 +30,8 @@ const (
 	FieldParseError
 	FieldRawData
 	FieldEventID
+	FieldHTTPURL
+	FieldHTTPStatus
 	// FieldCount là cột đếm của stats. Chỉ có trong where đứng sau stats, và tên nó do câu đặt.
 	FieldCount
 	// FieldDNSQuery và FieldUnmapped là cột của kho mà câu không gọi tên được: ioc đọc tên miền đã hỏi,
@@ -90,6 +92,8 @@ var fields = [...]fieldInfo{
 	FieldParseError:     {"parse_error", KindString, false},
 	FieldRawData:        {"raw_data", KindString, false},
 	FieldEventID:        {"event_id", KindEventID, false},
+	FieldHTTPURL:        {"http_request.url.url_string", KindString, false},
+	FieldHTTPStatus:     {"http_response.code", KindNumber, true},
 	FieldCount:          {"count", KindNumber, false},
 	FieldDNSQuery:       {"dns_query", KindString, false},
 	FieldUnmapped:       {"unmapped_json", KindString, false},
@@ -118,7 +122,7 @@ func (f Field) Kind() Kind {
 	return fields[f].kind
 }
 
-// ZeroIsMissing báo trường mà 0 nghĩa là sự kiện không có giá trị: cổng và original_size.
+// ZeroIsMissing báo trường mà 0 nghĩa là sự kiện không có giá trị: cổng, mã trả lời HTTP và original_size.
 func (f Field) ZeroIsMissing() bool { return int(f) < len(fields) && fields[f].zeroMissing }
 
 // Fields trả mọi trường của sự kiện (không gồm cột đếm), theo thứ tự khai. Kho dùng nó để kiểm mỗi

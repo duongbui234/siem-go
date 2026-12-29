@@ -71,7 +71,7 @@ Tệp luật (ticket 17, 18) do `detect` đọc, kiểm và đưa vào bảng, k
 
 ```yaml
 id: sshd                  # tên parser, khớp cấu hình nguồn
-version: 1.1.0            # đổi đầu ra là tăng số
+version: 1.2.0            # đổi đầu ra là tăng số
 author: siem-go           # bắt buộc, như license (F-22)
 license: MIT
 read: [syslog]
@@ -91,8 +91,10 @@ core: [user.name, src_endpoint.ip]
 - **Trường đọc được** của một ca: `host`, `app`, `msg` do bộ đọc `syslog` điền, cộng các nhóm có tên trong regex **của chính ca đó**. Đọc nhóm của ca khác là lỗi lúc biên dịch.
 - **`when`:** đúng một trong `regex`, `eq`, `in`, `prefix`, `exists`, trên `host`, `app` hay `msg`.
 - **`class`:** một trong 1001, 1007, 3002, 4001, 4002, 4003, 4004, 6003. Lớp 0 chỉ `Normalizer` tạo, 2004 là tín hiệu của luật. `category_uid` và `type_uid` tự tính.
+- **`activity`:** một số, hoặc `{from: <trường>, as: http_method}` cho lớp 4002: GET là 3, POST là 6 và tiếp theo OCSF, phương thức khác là 99. Bảng nằm ở mã vì là định nghĩa của OCSF, giống nhau ở mọi máy chủ web.
+- **`include`:** một mục `{include: <id>}` trong `cases` lấy mọi ca của parser **đi kèm** `<id>` vào đúng chỗ đó, cùng các regex `mask` của nó (lấy ca mà bỏ mask là lọt bí mật). Một tầng: tệp được lấy không được `include`. `core` của nó không đi theo. Parser người dùng không `include` được parser người dùng, để biên dịch một tệp không phụ thuộc bảng parser. Vì vậy `decl` import gói `content`.
 - **`set`:** `{from: …}` hoặc `{const: …}`. `from` kèm được `map` (không kèm thứ khác), hay `as` và `split: {by, take}`, và `keep_empty` cho trường chữ. Giá trị rỗng thì không ghi trường, trừ khi `keep_empty`.
-- **`as`:** `ip` (bắt buộc cho `*.ip`), `port` (bắt buộc cho `*.port`, chỉ nhận 0 tới 65.535), `int` (cho trường số còn lại), `time` (RFC 3339, cho `time`), `lower`, `basename`, `url_decode` cho trường chữ. Trường số, IP và giờ không có `map` thì bắt buộc khai `as`.
+- **`as`:** `ip` (bắt buộc cho `*.ip`), `port` (bắt buộc cho `*.port`, chỉ nhận 0 tới 65.535), `int` (cho trường số còn lại), `time` (RFC 3339 hay dạng access log `02/Jan/2006:15:04:05 -0700`, cho `time`), `lower`, `basename`, `url_decode` cho trường chữ. Trường số, IP và giờ không có `map` thì bắt buộc khai `as`.
 - **`id`** là chữ thường, số và gạch nối, tối đa 64; **`version`** có dạng `1.2.0`. Hai giá trị này đi vào cột `parser` và `parser_version`.
 - **Trường đích** là danh sách đóng trong `targets.go`, cộng `unmapped.<tên>`. `metadata.uid`, `siem.*` và `unmapped.siem*` không có trong đó.
 - Khoá lạ, khoá lặp, trường lạ, kiểu sai, alias: lỗi lúc biên dịch kèm số dòng.
@@ -254,6 +256,27 @@ Che trên dòng chứ không theo tên trường: che `user.name` mà `raw_data`
 
 **`split_array`** cần một dòng mang mảng, tức bộ đọc `json`, mà đợt A chưa parser nào đọc JSON. Nó làm cùng bộ đọc đó ở ticket 39, mã sự kiện con đã có (`ids.SplitEventID`).
 
+### 3.9 `linux-auth`, `nginx`, `apache`
+
+| Parser | Ca | Lớp |
+|---|---|---|
+| `linux-auth` | `include: sshd` | 3002 |
+| | Lệnh chạy qua sudo | 1007, `process.cmd_line` |
+| | Sudo từ chối (sai mật khẩu, không trong sudoers, lệnh không được phép) | 3002, thất bại |
+| `nginx`, `apache` | Yêu cầu có phương thức và đường dẫn | 4002, hành động theo phương thức |
+| | Dòng yêu cầu hỏng (máy quét gửi byte TLS) | 4002, hành động 99, giữ ở `unmapped.request` |
+
+Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
+
+- **Tên đăng nhập SSH có dấu cách** (`ssh 'a b'@máy`): trước đây dòng thành Base Event, nên dò mật khẩu với tên như vậy thoát mọi luật. `sshd` 1.2.0 thêm một ca chỉ nhận dòng `Failed password|none|keyboard-interactive/pam` kết thúc bằng phiên bản SSH: neo `$` buộc sau địa chỉ thật không còn chữ nào của người gửi, nên chỉ có một cách tách dù tên chứa cả ` from `. Dòng `publickey` còn đuôi chứa ID chứng chỉ do người gửi đặt, nên **không** nới: tên có dấu cách ở đó vẫn là Base Event.
+- **Sudo:** thư mục, biến môi trường và tham số lệnh được ghi nguyên. Dòng có hai ` ; USER=` thì không biết cái nào thật: hai ca "mơ hồ" đứng trước, không ghi người chạy thay, giữ nguyên cả đoạn làm lệnh (luật so một phần chữ vẫn thấy) và đặt `unmapped.sudo_ambiguous`. Chỉ cấm dấu `;` trong `PWD` thì **không** đủ, vì chính dấu `;` giả bị đọc thành dấu ngăn.
+- **Access log:** tên đăng nhập basic auth có dấu cách không được làm yêu cầu thành Base Event. Neo vào giờ đúng dạng theo sau là dấu nháy, thứ máy chủ luôn thoát trong tên.
+- Dòng `pam_unix` không có ca: `sshd` và `sudo` đã ghi cùng việc đó bằng dòng riêng.
+
+**Trường tìm được mới:** `http_request.url.url_string` và `http_response.code`, đọc hai cột `http_url`, `http_status` có sẵn. `process.cmd_line` nay có người ghi. Phương thức, user agent và referrer nằm trong `ocsf_json` nhưng chưa gọi tên được trong câu (TD-78).
+
+**Danh sách trường parser khai** (`Program.Fields`): suy từ các khoá của `set`, không viết tay, nên không lệch được với tệp. CI đòi mỗi trường có ít nhất một mẫu cho ra nó.
+
 ## 4. Dữ liệu
 
 Migration `00042_parser.sql`:
@@ -349,6 +372,10 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Dòng bỏ không ra `events.norm`, offset vẫn commit, số đếm | `TestService_DroppedLines_INV11`, `TestStore_Skips`, `TestWeb_Source_Skipped` | 10 |
 | Cổng với dòng bỏ và `mask` | `TestGates_EachCatches` | 10 |
 | `mask`: chạy, trần, `raw_data` và Base Event đã che | `TestProgram_Mask_T39`, `TestProcess_ParserMask_T39` | 10 |
+| `include`, hành động theo HTTP, giờ access log, mã trả lời quá 16 bit | `TestProgram_Include`, `TestCompile_IncludeAndActivityRejects`, `TestProgram_AccessLog` | 11 |
+| Không giả được người, địa chỉ hay lệnh bằng chữ người gửi đặt | `TestSshd_SpacedUser_T67`, `TestProgram_SudoSpoof_T80` | 11 |
+| Dòng thô tới cột `http_url`, `http_status`, `process_cmd_line` | `TestProcess_HTTPAndProcessColumns` | 11 |
+| Mỗi trường parser khai có mẫu cho ra | `TestContentParsers_F21` | 11 |
 | Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |
 | Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
 

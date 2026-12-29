@@ -66,6 +66,9 @@ var pools = func() map[query.Field][]string {
 		query.FieldParser:         {"", "sshd", "json"},
 		query.FieldParseError:     {"", "bad_json", "7"},
 		query.FieldRawData:        text,
+		// Hai trường của access log: đường dẫn do người ngoài gửi nên lấy cả ký tự phải thoát, mã trả lời là cột UInt16.
+		query.FieldHTTPURL:    {"", "/", "/admin", "/ADMIN", "/?q=%27+OR+1=1", `/a\b`, "/đặng", "/{p0:String}"},
+		query.FieldHTTPStatus: {"", "200", "404", "500", "65535"},
 	}
 }()
 
@@ -160,9 +163,9 @@ func insertReceived(t *testing.T, db string, rows []query.Row, delay func(i int)
 		typeUID        = make([]uint64, len(rows))
 		srcIP, dstIP   = strs(query.FieldSrcIP), strs(query.FieldDstIP)
 		u8Fields       = []query.Field{query.FieldSeverityID, query.FieldStatusID, query.FieldTruncated, query.FieldTimeSuspect}
-		u16Fields      = []query.Field{query.FieldCategoryUID, query.FieldActivityID, query.FieldSrcPort, query.FieldDstPort}
+		u16Fields      = []query.Field{query.FieldCategoryUID, query.FieldActivityID, query.FieldSrcPort, query.FieldDstPort, query.FieldHTTPStatus}
 		u32Fields      = []query.Field{query.FieldClassUID, query.FieldOriginalSize}
-		columnNames    = map[query.Field]string{query.FieldSeverityID: "severity_id", query.FieldStatusID: "status_id", query.FieldTruncated: "truncated", query.FieldTimeSuspect: "time_suspect", query.FieldCategoryUID: "category_uid", query.FieldActivityID: "activity_id", query.FieldSrcPort: "src_port", query.FieldDstPort: "dst_port", query.FieldClassUID: "class_uid", query.FieldOriginalSize: "original_size"}
+		columnNames    = map[query.Field]string{query.FieldSeverityID: "severity_id", query.FieldStatusID: "status_id", query.FieldTruncated: "truncated", query.FieldTimeSuspect: "time_suspect", query.FieldCategoryUID: "category_uid", query.FieldActivityID: "activity_id", query.FieldSrcPort: "src_port", query.FieldDstPort: "dst_port", query.FieldClassUID: "class_uid", query.FieldOriginalSize: "original_size", query.FieldHTTPStatus: "http_status"}
 	)
 	for i := range rows {
 		b, err := hex.DecodeString(rows[i].Values[query.FieldEventID])
@@ -201,6 +204,7 @@ func insertReceived(t *testing.T, db string, rows []query.Row, delay func(i int)
 		{Name: "device_hostname", Values: strs(query.FieldDeviceHostname)},
 		{Name: "process_name", Values: strs(query.FieldProcessName)},
 		{Name: "process_cmd_line", Values: strs(query.FieldProcessCmdLine)},
+		{Name: "http_url", Values: strs(query.FieldHTTPURL)},
 		{Name: "source_id", Values: strs(query.FieldSourceID)},
 		{Name: "parser", Values: strs(query.FieldParser)},
 		{Name: "parse_error", Values: strs(query.FieldParseError)},

@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/duongbui234/siem-go/content"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
@@ -853,5 +854,39 @@ cases:
 		if !bytes.Contains(res.Event.GetOcsfJson(), []byte(`"masked":true`)) {
 			t.Errorf("thiếu cờ siem.masked: %s", res.Event.GetOcsfJson())
 		}
+	}
+}
+
+// TestProcess_HTTPAndProcessColumns đi từ dòng thô tới cột lọc nhanh của kho: access log điền http_url, http_status, còn
+// một lệnh sudo điền process_cmd_line. Cột rỗng thì sự kiện vẫn đúng mà câu http_response.code>=500 không bao giờ ra gì.
+func TestProcess_HTTPAndProcessColumns(t *testing.T) {
+	t.Parallel()
+	shipped := func(id string) *decl.Program {
+		src, err := content.Parsers.ReadFile("parsers/" + id + ".yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := decl.Compile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Nguồn giả web01 khai parser sshd, nên chương trình cần thử được đặt vào tên đó.
+	run := func(parser, line string) *eventv1.NormalizedEvent {
+		n := newNormalizer(t, normalize.WithParser(renamed{Program: shipped(parser), name: "sshd"}))
+		res := process(t, n, record(t, envelope(t, "web01", 7, []byte(line))))
+		if res.Event == nil {
+			t.Fatalf("%s: %+v", line, res)
+		}
+		return res.Event
+	}
+	web := run("nginx", `45.9.1.2 - - [25/Nov/2026:09:15:02 +0700] "GET /a?x=1 HTTP/1.1" 503 10 "-" "curl/8.0"`)
+	if c := web.GetColumns(); web.GetClassUid() != 4002 || web.GetTypeUid() != 400203 || c.GetHttpUrl() != "/a?x=1" || c.GetHttpStatus() != 503 {
+		t.Errorf("nginx: class %d type %d url %q status %d", web.GetClassUid(), web.GetTypeUid(), c.GetHttpUrl(), c.GetHttpStatus())
+	}
+	cmd := run("linux-auth", `<85>Nov 25 09:15:00 web-01 sudo:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt update`)
+	if c := cmd.GetColumns(); cmd.GetClassUid() != 1007 || c.GetProcessCmdLine() != "/usr/bin/apt update" || c.GetDeviceHostname() != "web-01" || c.GetUserName() != "deploy" {
+		t.Errorf("sudo: class %d cmd %q host %q user %q", cmd.GetClassUid(), c.GetProcessCmdLine(), c.GetDeviceHostname(), c.GetUserName())
 	}
 }

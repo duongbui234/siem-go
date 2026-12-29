@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
@@ -30,13 +29,11 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 		auth    string
 		parser  string
 		ocsf    string
-		url     string
-		status  uint64
 		country string
 		origin  []string
 	)
-	b.WriteString("SELECT time, received_at, ingest_time, source_auth, parser_version, ocsf_version, http_url, " +
-		"toUInt64(http_status), src_country, origin_source_ids")
+	b.WriteString("SELECT time, received_at, ingest_time, source_auth, parser_version, ocsf_version, src_country, " +
+		"origin_source_ids")
 	for _, f := range fields {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
@@ -57,7 +54,7 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 	}
 	defer func() { _ = rows.Close() }()
 	reader := newRowReader(fields)
-	dest := append([]any{&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &url, &status, &country, &origin}, reader.cells...)
+	dest := append([]any{&when, &out.ReceivedAt, &out.IngestedAt, &auth, &parser, &ocsf, &country, &origin}, reader.cells...)
 	if rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return query.Record{}, false, readError(err)
@@ -73,16 +70,10 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 	out.Row = reader.row()
 	out.Row.Origin = origin
 	out.Row.Time, out.ReceivedAt, out.IngestedAt = when.UTC(), out.ReceivedAt.UTC(), out.IngestedAt.UTC()
-	code := ""
-	if status != 0 {
-		code = strconv.FormatUint(status, 10)
-	}
 	out.Others = []query.Column{
 		{Name: "source_auth", Value: auth},
 		{Name: "parser_version", Value: parser},
 		{Name: "ocsf_version", Value: ocsf},
-		{Name: "http_url", Value: url},
-		{Name: "http_status", Value: code},
 		{Name: "src_country", Value: country},
 	}
 	return out, true, nil
