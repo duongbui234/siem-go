@@ -17,7 +17,9 @@
       ],
       "last_seen": "2026-12-28T09:05:00Z",
       "batches_7d": 5,
-      "unnamed_batches_7d": 2
+      "unnamed_batches_7d": 2,
+      "dropped_lines_7d": 0,
+      "sampled_out_lines_7d": 0
     },
     {
       "id": "web-1",
@@ -28,7 +30,9 @@
       "created_at": "2026-12-28T09:00:00Z",
       "identities": [],
       "batches_7d": 0,
-      "unnamed_batches_7d": 0
+      "unnamed_batches_7d": 0,
+      "dropped_lines_7d": 0,
+      "sampled_out_lines_7d": 0
     }
   ]
 }

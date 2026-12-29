@@ -22,6 +22,7 @@ import (
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -319,5 +320,78 @@ func TestNormalizer_OutputTopicRecreated(t *testing.T) {
 	}
 	if at := committed(); at != 1 {
 		t.Errorf("offset đã commit = %d, muốn 1: lô chưa ghi được không được commit", at)
+	}
+}
+
+// TestService_DroppedLines_INV11: dòng bị parser bỏ không ra events.norm, offset của nó vẫn được commit (không đọc lại
+// mãi), và số đếm theo nguồn chờ app lấy ra ghi.
+func TestService_DroppedLines_INV11(t *testing.T) {
+	t.Parallel()
+	in, out, dlq := testkit.Topic(t, 1), testkit.Topic(t, 1), testkit.Topic(t, 1)
+	group := testkit.Name(t, "normalizer")
+	program, err := decl.Compile([]byte(thinned))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lines := []string{"health a", "noisy b", "health c"}
+	var recs []*kgo.Record
+	for i, l := range lines {
+		env := envelope(t, "web01", uint64(i), []byte(l))
+		env.EventId = []byte("0000-giu-0000000") // 4 byte đầu "0000" = 0x30303030, chia hết cho 4: bước sample giữ
+		b, err := proto.Marshal(env)
+		if err != nil {
+			t.Fatalf("proto.Marshal: %v", err)
+		}
+		recs = append(recs, &kgo.Record{Topic: in, Value: b})
+	}
+	p, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	defer p.Close()
+	if err := p.ProduceSync(t.Context(), recs...); err != nil {
+		t.Fatalf("ProduceSync: %v", err)
+	}
+
+	svc, err := normalize.New(normalize.Config{
+		Kafka:   kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:    testkit.InstallGate(),
+		Table:   newFakeTable(t),
+		Parsers: newFakeParsers(),
+		Fill:    queueFill(t, out),
+		Group:   group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+	}, slog.New(slog.DiscardHandler), nil, normalize.WithParser(renamed{Parser: program, name: "sshd"}))
+	if err != nil {
+		t.Fatalf("normalize.New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- svc.Run(ctx, health.NewChecker(nil).Probe("normalizer")) }()
+
+	adm := testkit.Admin(t)
+	for deadline := time.Now().Add(60 * time.Second); ; {
+		if o, ok := testkit.FetchOffsets(t, adm, group).Lookup(in, 0); ok && o.At == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("offset của nhóm không tới 3")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v, muốn nil khi tắt", err)
+	}
+	if n := written(t, out); n != 1 {
+		t.Errorf("events.norm có %d bản ghi, muốn 1", n)
+	}
+	if diff := cmp.Diff(map[string]normalize.SkipCount{"web01": {Dropped: 2}}, svc.TakeSkips()); diff != "" {
+		t.Errorf("số dòng bỏ (-muốn +nhận):\n%s", diff)
+	}
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer closeCancel()
+	if err := svc.Close(closeCtx); err != nil {
+		t.Errorf("Close = %v", err)
 	}
 }

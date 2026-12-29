@@ -476,6 +476,21 @@ func TestWeb_Source_NoMask_T39(t *testing.T) {
 	}
 }
 
+// TestWeb_Source_Skipped: trang nguồn chỉ nói về dòng parser không giữ khi có, và nói cả hai con số.
+func TestWeb_Source_Skipped(t *testing.T) {
+	t.Parallel()
+	quiet := sourceRecord("web-1", 0, -1)
+	noisy := sourceRecord("web-2", 0, -1)
+	noisy.Dropped, noisy.Sampled = 12, 340
+	f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{quiet, noisy}}, nil)
+	if _, _, body := page(t, f.h, "/sources/web-1"); strings.Contains(body, "Parser không giữ") {
+		t.Errorf("nguồn không bỏ dòng nào mà trang vẫn nói:\n%s", body)
+	}
+	if _, _, body := page(t, f.h, "/sources/web-2"); !strings.Contains(body, "12 dòng bỏ, 340 dòng loại khi lấy mẫu") {
+		t.Errorf("trang không nói số dòng bỏ:\n%s", body)
+	}
+}
+
 // TestWeb_Source_Update: nút lưu chỉ ghi trường người dùng đổi, nên thay đổi người khác vừa làm ở trường khác còn nguyên;
 // chữ sai thì ở lại ô và kho không bị chạm.
 func TestWeb_Source_Update(t *testing.T) {

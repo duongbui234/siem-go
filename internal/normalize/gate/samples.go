@@ -28,6 +28,8 @@ type Sample struct {
 	// activity_id bắt buộc, status_id bắt buộc khi parser ghi nó (cổng 3). Trường khác không nêu thì không bị xét. "time"
 	// viết được dạng RFC 3339.
 	Event map[string]any `json:"event"`
+	// Dropped nói parser phải bỏ dòng này (bước drop); khi đó không có Event.
+	Dropped bool `json:"dropped,omitempty"`
 	// Source và License nói dòng này từ đâu ra. Bắt buộc với mẫu của parser đi kèm (F-22).
 	Source  string `json:"source,omitempty"`
 	License string `json:"license,omitempty"`
@@ -80,7 +82,9 @@ func parseSample(line []byte) (Sample, error) {
 		return Sample{}, errors.New(`missing "line"`)
 	case len(s.Line) > maxLine:
 		return Sample{}, fmt.Errorf("line is longer than %d bytes", maxLine)
-	case s.Event["class_uid"] == nil || s.Event["activity_id"] == nil:
+	case s.Dropped && s.Event != nil:
+		return Sample{}, errors.New(`a dropped line has no "event"`)
+	case !s.Dropped && (s.Event["class_uid"] == nil || s.Event["activity_id"] == nil):
 		return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line`)
 	}
 	if s.ReceivedAt.IsZero() {

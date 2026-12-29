@@ -84,6 +84,7 @@ type Service struct {
 	// loaded đóng khi bảng nguồn có bản đầu tiên, parsersLoaded khi bảng parser có.
 	loaded        <-chan struct{}
 	parsersLoaded <-chan struct{}
+	skips         skipCounter // dòng parser bỏ, chờ app lấy ra ghi
 }
 
 // New đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
@@ -227,7 +228,8 @@ func (s *Service) waitForRoom(ctx context.Context, p *health.Probe) error {
 // nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record) error {
 	out := make([]outgoing, 0, len(recs))
-	set := s.n.current(ctx) // một tập parser cho cả lô
+	set := s.n.current(ctx)          // một tập parser cho cả lô
+	var skipped map[string]SkipCount // dòng parser bỏ trong lô này; chỉ đếm khi lô đã bền
 	for _, r := range recs {
 		topicID, _ := s.cons.TopicID(r.Topic) // r vừa được đọc, nên mã đã có
 		in := Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value}
@@ -239,6 +241,10 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 				return nil
 			}
 			return err
+		}
+		if res.Skipped != SkipNone {
+			skipped = count(skipped, res.Source, res.Skipped)
+			continue // không ghi gì; offset của nó được commit cùng lô
 		}
 		o, err := s.encode(in, res)
 		if err != nil {
@@ -255,6 +261,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 		s.cons.AllowRebalance()
 		return nil
 	}
+	s.skips.merge(skipped)
 	// Đã bền ở events.norm hoặc DLQ: commit được kể cả khi đang tắt.
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
@@ -280,6 +287,9 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 // Kafka treo sau khi nhận yêu cầu thì ProduceEach chờ quá hạn của ctx (xem kafkax.Producer): lúc
 // tắt, app bỏ sau shutdown_timeout và lô được đọc lại.
 func (s *Service) produce(ctx context.Context, p *health.Probe, out []outgoing) (durable bool, err error) {
+	if len(out) == 0 {
+		return true, nil // cả lô bị parser bỏ: không có gì để hỏi Kafka
+	}
 	backoff := 100 * time.Millisecond
 	for {
 		limit := produceTimeout

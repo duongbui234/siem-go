@@ -405,3 +405,37 @@ func TestStore_MaskSwitch_T39(t *testing.T) {
 		t.Errorf("bật lại: %v", err)
 	}
 }
+
+// TestStore_Skips: normalizer (siem_app) cộng số dòng bỏ vào cùng bảng theo ngày với số lô, và trang nguồn (siem_api) đọc
+// được; nguồn không bỏ dòng nào thì vắng mặt. Hai cột mới cần GRANT riêng (migration 00045).
+func TestStore_Skips(t *testing.T) {
+	t.Parallel()
+	admin := testkit.MigratedPostgres(t)
+	as := func(role string) *source.Store {
+		return source.NewStore(connect(t, testkit.PostgresDSNAs(t, admin, role, testkit.PostgresServicePassword)), parsers)
+	}
+	app, api := as("siem_app"), as("siem_api")
+	ctx := t.Context()
+	if err := app.AddBatches(ctx, map[string]source.BatchCount{"a": {Batches: 2, Unnamed: 1}, "b": {Batches: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := app.AddSkips(ctx, map[string]source.SkipCount{"a": {Dropped: 3, Sampled: 5}, "c": {Sampled: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skips, err := api.Skips(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(map[string]source.SkipCount{"a": {Dropped: 6, Sampled: 10}, "c": {Sampled: 2}}, skips); diff != "" {
+		t.Errorf("số dòng bỏ (-muốn +nhận):\n%s", diff)
+	}
+	batches, err := api.Batches(ctx, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := batches["a"]; got != (source.BatchCount{Batches: 2, Unnamed: 1}) {
+		t.Errorf("số lô của a = %+v", got)
+	}
+}

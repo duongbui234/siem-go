@@ -17,6 +17,13 @@ import (
 // thử lại cùng byte sẽ lỗi y hệt (nhóm Data, quy-tac-code mục 3).
 var ErrSyntax = errors.New("syntax")
 
+// ErrDropped và ErrSampled báo parser cố ý không ra sự kiện cho dòng này: ca khớp có bước drop, hay bước sample loại
+// dòng. Đây không phải lỗi của dòng: Normalizer đếm rồi đi tiếp, không tạo Base Event.
+var (
+	ErrDropped = errors.New("dropped by the parser")
+	ErrSampled = errors.New("sampled out by the parser")
+)
+
 // Format là dạng đầu vào một parser đọc được. Nó quyết định Normalizer có bóc vỏ JSON mà bộ
 // chuyển log bọc quanh dòng gốc hay không (ADR-0040).
 type Format int
@@ -33,6 +40,9 @@ type Input struct {
 	Payload    logging.RawLine // bản ghi gốc, tự che khi vào slog hay fmt (T-17); parser chỉ đọc, không giữ lại sau Parse
 	Location   *time.Location  // múi giờ cấu hình của nguồn, cho định dạng không có múi giờ
 	ReceivedAt time.Time       // lúc gateway nhận, để suy năm của RFC 3164
+	// Sample là số cố định của dòng cho bước sample: hai lần đọc cùng một bản ghi cho cùng số, nên đọc lại Kafka giữ
+	// đúng những dòng cũ. Parser không thấy định danh của sự kiện, chỉ 32 bit này. 0 thì luôn được giữ.
+	Sample uint32
 }
 
 // File là tệp YAML của một parser do người vận hành thêm: tên (id trong tệp) và nội dung. Kiểu nằm ở gói này để kho

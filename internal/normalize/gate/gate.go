@@ -150,9 +150,14 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	for i, s := range list {
 		p := parsed{sample: s, number: i + 1}
 		ev, err := r.parse(s.Line, s.ReceivedAt, func(branch string) { r.visited[branch] = true })
-		if err != nil {
+		switch {
+		case s.Dropped:
+			if !errors.Is(err, parsers.ErrDropped) {
+				g[2].fail("sample %d: the sample says this line is dropped, the parser keeps it", p.number)
+			}
+		case err != nil:
 			g[2].fail("sample %d: not read: %v", p.number, err)
-		} else {
+		default:
 			p.flat, p.ok = flatten(ev), true
 			checkRequired(&g[2], p)
 			checkOutcomeStated(&g[2], p)
@@ -169,8 +174,12 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 		}
 	}
 	for i, line := range junk() {
-		if ev, err := r.parse(line, defaultReceived, nil); err == nil {
+		switch ev, err := r.parse(line, defaultReceived, nil); {
+		case err == nil:
 			g[3].fail("junk line %d was read as class %d", i+1, ev.ClassUID)
+		case errors.Is(err, parsers.ErrDropped):
+			// Ca drop rộng quá mức thì nuốt cả log lạ mà không ai thấy.
+			g[3].fail("junk line %d was dropped: the condition of a drop case is too wide", i+1)
 		}
 	}
 	checkCoverage(&g[4], results)
@@ -324,6 +333,9 @@ func (r *runner) checkPrevious(g *Result, previous []byte) {
 		return
 	}
 	for i, s := range list {
+		if s.Dropped {
+			continue // bản mới giữ lại dòng từng bỏ thì không mất gì
+		}
 		ev, err := r.parse(s.Line, s.ReceivedAt, nil)
 		if err != nil {
 			g.fail("old sample %d: not read any more: %v", i+1, err)

@@ -102,6 +102,8 @@ type SourceRecord struct {
 	LastSeen   *time.Time // giờ nhận của log mới nhất đã vào kho, chậm tối đa một nhịp của jobs; nil là chưa gửi
 	// Batches và Unnamed là số lô HTTP bảy ngày gần nhất, và trong đó bao nhiêu lô không có Idempotency-Key.
 	Batches, Unnamed int64
+	// Dropped và Sampled là số dòng parser cố ý không giữ trong bảy ngày: bước drop và bước sample.
+	Dropped, Sampled int64
 	// Addresses là dải địa chỉ đã khai cho syslog không mã hoá; rỗng là nguồn chỉ có danh tính mạnh.
 	Addresses []SourceAddress
 }
@@ -157,6 +159,8 @@ type SourceInfo struct {
 	LastSeen     *time.Time       `json:"last_seen,omitempty"`
 	Batches      int64            `json:"batches_7d"`
 	Unnamed      int64            `json:"unnamed_batches_7d"`
+	Dropped      int64            `json:"dropped_lines_7d"`     // bước drop của parser
+	Sampled      int64            `json:"sampled_out_lines_7d"` // bước sample của parser loại
 	// Errors vắng khi không hỏi được kho sự kiện.
 	Errors *SourceErrorInfo `json:"errors_24h,omitempty"`
 	// Addresses và WeakIdentity chỉ có khi nguồn khai địa chỉ syslog không mã hoá: khi đó sự kiện của nó có thể mang
@@ -222,6 +226,7 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 		out[i] = SourceInfo{
 			ID: r.ID, Parser: r.Parser, Timezone: r.Timezone, StorageClass: r.StorageClass, CreatedAt: r.CreatedAt.UTC(),
 			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
+			Dropped: r.Dropped, Sampled: r.Sampled,
 			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0, MaskSecrets: !r.NoMask,
 		}
 		if r.SilentAfter > 0 {

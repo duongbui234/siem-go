@@ -31,6 +31,8 @@ const (
 	// nhưng nhân với cỡ biểu thức: đo ngày 30/12/2026, một regex 2.000 lệnh mất 4,4 s trên một dòng 256 KiB, mà một tệp
 	// được 200 ca. sshd đi kèm dùng 124 lệnh.
 	maxRegexSize = 5000
+	// maxOneIn là mẫu số lớn nhất của bước sample.
+	maxOneIn = 1_000_000
 )
 
 // Hình của id và phiên bản. id đi vào cấu hình nguồn, nhãn metric và cột parser; phiên bản đi vào cột parser_version,
@@ -275,7 +277,7 @@ func (c *compiler) cases(root, n *yaml.Node) ([]caseProgram, error) {
 // khác không bao giờ có giá trị lúc chạy.
 func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	var cp caseProgram
-	m, err := fields(n, "name", "when", "class", "activity", "set")
+	m, err := fields(n, "name", "when", "class", "activity", "set", "drop", "sample")
 	if err != nil {
 		return cp, err
 	}
@@ -284,6 +286,14 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	}
 	cp.branch = fmt.Sprintf("case %q", cp.name)
 	c.branches = append(c.branches, cp.branch)
+	if m["drop"] != nil {
+		return cp, c.dropCase(n, m, &cp)
+	}
+	if m["sample"] != nil {
+		if cp.oneIn, err = sampling(m["sample"]); err != nil {
+			return cp, err
+		}
+	}
 	for _, key := range []string{"when", "class", "activity", "set"} {
 		if m[key] == nil {
 			return cp, at(n, "case %q: missing key %q", cp.name, key)
@@ -320,6 +330,44 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		cp.steps = append(cp.steps, s)
 	}
 	return cp, nil
+}
+
+// dropCase biên dịch một ca có bước drop: chỉ có name, when và drop. Khoá khác là lỗi, vì một ca bỏ dòng mà còn set
+// trường thì người viết đang nghĩ nó làm việc khác.
+func (c *compiler) dropCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgram) error {
+	if v := m["drop"]; v.Kind != yaml.ScalarNode || v.Value != "true" {
+		return at(v, "drop must be true; remove the key to keep the lines")
+	}
+	cp.drop = true
+	for _, key := range []string{"class", "activity", "set", "sample"} {
+		if m[key] != nil {
+			return at(m[key], "case %q drops its lines, so it cannot have %q", cp.name, key)
+		}
+	}
+	if m["when"] == nil {
+		return at(n, "case %q: missing key %q", cp.name, "when")
+	}
+	_, err := c.condition(m["when"], cp)
+	return err
+}
+
+// sampling đọc bước sample {one_in: N} và trả N: giữ một trong N dòng khớp ca.
+func sampling(n *yaml.Node) (uint32, error) {
+	m, err := fields(n, "one_in")
+	if err != nil {
+		return 0, err
+	}
+	if m["one_in"] == nil {
+		return 0, at(n, "sample: missing key %q", "one_in")
+	}
+	oneIn, err := integer(m["one_in"])
+	if err != nil {
+		return 0, err
+	}
+	if oneIn < 2 || oneIn > maxOneIn {
+		return 0, at(m["one_in"], "one_in must be between 2 and %d", maxOneIn)
+	}
+	return oneIn, nil
 }
 
 // condition biên dịch when vào cp và trả tên các nhóm mà regex của nó đặt.

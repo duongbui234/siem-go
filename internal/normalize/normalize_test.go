@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
@@ -734,3 +736,74 @@ func TestProcess_SystemFieldsComeFromEnvelope_T19(t *testing.T) {
 		t.Errorf("unmapped_json = %s", ev.GetUnmappedJson())
 	}
 }
+
+// thinned là parser khai báo bỏ dòng "health" và giữ một trong bốn dòng "noisy".
+const thinned = `id: thinned
+version: 1.0.0
+author: test
+license: MIT
+read: [syslog]
+cases:
+  - name: health
+    when: {field: msg, prefix: "health"}
+    drop: true
+  - name: noisy
+    when: {field: msg, prefix: "noisy"}
+    class: 3002
+    activity: 1
+    sample: {one_in: 4}
+    set:
+      user.name: {const: an}
+`
+
+// TestProcess_DropAndSample_INV11: dòng bị bỏ không ra đầu ra nào và nói lý do; bước sample chọn theo event_id nên đọc lại
+// cùng bản ghi ra đúng lựa chọn cũ, và giữ quanh một phần tư.
+func TestProcess_DropAndSample_INV11(t *testing.T) {
+	t.Parallel()
+	p, err := decl.Compile([]byte(thinned))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// web01 khai parser sshd; thay parser cùng tên bằng bản khai báo trên.
+	n := newNormalizer(t, normalize.WithParser(renamed{Parser: p, name: "sshd"}))
+
+	res := process(t, n, record(t, envelope(t, "web01", 1, []byte("health ok"))))
+	if res.Event != nil || res.DeadLetter != nil || res.Skipped != normalize.SkipDropped || res.Source != "web01" {
+		t.Fatalf("dòng drop = %+v", res)
+	}
+
+	const lines = 400
+	choose := func() []bool {
+		kept := make([]bool, lines)
+		for i := range kept {
+			res := process(t, n, record(t, envelope(t, "web01", uint64(i), []byte("noisy x"))))
+			kept[i] = res.Event != nil
+			if !kept[i] && res.Skipped != normalize.SkipSampled {
+				t.Fatalf("dòng %d = %+v", i, res)
+			}
+		}
+		return kept
+	}
+	first := choose()
+	if !slices.Equal(first, choose()) {
+		t.Error("đọc lại chọn khác")
+	}
+	count := 0
+	for _, k := range first {
+		if k {
+			count++
+		}
+	}
+	if count < lines/8 || count > lines/2 {
+		t.Errorf("giữ %d trên %d dòng, muốn quanh một phần tư", count, lines)
+	}
+}
+
+// renamed là một parser mang tên khác, để thay parser mà nguồn giả đang khai.
+type renamed struct {
+	parsers.Parser
+	name string
+}
+
+// Name trả tên thay.
+func (r renamed) Name() string { return r.name }

@@ -90,7 +90,7 @@ func defaultTargets() []Target {
 }
 
 // newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
-func newNormalizer(_ context.Context, d Deps) (Service, error) {
+func newNormalizer(ctx context.Context, d Deps) (Service, error) {
 	if d.userParsers == nil {
 		return nil, errNoParserSnapshot
 	}
@@ -102,7 +102,7 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("normalizer: %w", err)
 	}
-	return normalize.New(normalize.Config{
+	service, err := normalize.New(normalize.Config{
 		Fill:        fill,
 		Kafka:       d.Kafka("normalizer"),
 		Gate:        d.Gate("normalizer"),
@@ -113,6 +113,15 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 		OutputTopic: d.Topics.EventsNorm,
 		DLQTopic:    d.Topics.IngestRawDLQ,
 	}, d.Logger, d.Metrics, opts...)
+	if err != nil {
+		return nil, err
+	}
+	// Một kết nối là đủ: chỉ vòng ghi số dòng bỏ dùng. pgx nối lúc cần, nên PostgreSQL chết không chặn khởi động.
+	db, err := pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.MaxConns(1), pgdb.Dialer(d.PostgresDial))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("normalizer: %w", err), service.Close(ctx))
+	}
+	return countedNormalizer{Service: service, db: db, log: d.Logger}, nil
 }
 
 // chainEvery là quãng trang kiểm toán giữ kết quả kiểm chuỗi trước khi đọc lại cả bảng (LLD 09 mục 3.10).

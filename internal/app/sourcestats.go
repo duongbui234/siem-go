@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/duongbui234/siem-go/internal/ingest"
+	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/source"
@@ -52,13 +53,24 @@ type countedIngest struct {
 // Run cài Service: chạy cổng nhận, ghi số lô, địa chỉ lạ, số gói UDP và tình trạng chứng chỉ theo nhịp, và ghi nốt
 // các số đếm khi cổng đã tắt hẳn.
 func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
-	// Vòng ghi có vòng đời riêng: nó chỉ dừng sau khi cổng đã trả về, để lô cuối cùng cũng được đếm.
-	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
-	done, reported := make(chan struct{}), make(chan struct{})
+	certs, stop := context.WithCancel(context.WithoutCancel(ctx))
+	reported := make(chan struct{})
 	go func() {
 		defer close(reported)
-		reportCerts(loop, c.db, c.instance, c.CertStatus, c.log)
+		reportCerts(certs, c.db, c.instance, c.CertStatus, c.log)
 	}()
+	defer func() {
+		stop()
+		<-reported
+	}()
+	return runFlushing(ctx, func() error { return c.Gateway.Run(ctx, p) }, c.flush)
+}
+
+// runFlushing chạy run, gọi flush mỗi statsEvery trong lúc đó, và gọi flush lần cuối (hạn statsDrain) sau khi run đã trả
+// về, để việc của lô cuối cùng cũng được đếm. Vòng ghi có vòng đời riêng: ctx huỷ thì run còn đang tắt. Trả lỗi của run.
+func runFlushing(ctx context.Context, run func() error, flush func(context.Context)) error {
+	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(statsEvery)
@@ -68,17 +80,16 @@ func (c countedIngest) Run(ctx context.Context, p *health.Probe) error {
 			case <-loop.Done():
 				return
 			case <-ticker.C:
-				c.flush(loop)
+				flush(loop)
 			}
 		}
 	}()
-	err := c.Gateway.Run(ctx, p)
+	err := run()
 	stop()
 	<-done
-	<-reported
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), statsDrain)
 	defer cancel()
-	c.flush(last)
+	flush(last)
 	return err
 }
 
@@ -93,16 +104,63 @@ func (c countedIngest) flush(ctx context.Context) {
 // Close cài Service: đóng cổng nhận rồi đóng pool.
 func (c countedIngest) Close(ctx context.Context) error {
 	err := c.Gateway.Close(ctx)
+	closePool(c.db)
+	return err
+}
+
+// closePool đóng pool, chờ nhiều nhất closeGrace: một kết nối đang chết dở vì PostgreSQL treo không giữ tiến trình lại.
+func closePool(db *pgxpool.Pool) {
 	closed := make(chan struct{})
 	go func() {
-		c.db.Close()
+		db.Close()
 		close(closed)
 	}()
 	select {
 	case <-closed:
 	case <-time.After(closeGrace):
 	}
+}
+
+// skipSource là phần của normalizer mà vòng ghi số dòng bỏ dùng.
+type skipSource interface {
+	TakeSkips() map[string]normalize.SkipCount
+	ReturnSkips(map[string]normalize.SkipCount)
+}
+
+// countedNormalizer là target normalizer kèm phần ghi PostgreSQL thay cho nó: số dòng parser cố ý không giữ, theo nguồn.
+// PostgreSQL chết thì chuẩn hoá vẫn chạy, số đếm nằm chờ trong bộ nhớ.
+type countedNormalizer struct {
+	*normalize.Service
+	db  *pgxpool.Pool // pool siem_app riêng, một kết nối
+	log *slog.Logger
+}
+
+// Run cài Service: chạy normalizer, ghi số dòng bỏ theo nhịp, và ghi nốt khi nó đã tắt hẳn.
+func (c countedNormalizer) Run(ctx context.Context, p *health.Probe) error {
+	store := source.NewStore(c.db, nil)
+	return runFlushing(ctx, func() error { return c.Service.Run(ctx, p) }, func(ctx context.Context) {
+		flushSkips(ctx, c.Service, store, c.log)
+	})
+}
+
+// Close cài Service: đóng normalizer rồi đóng pool.
+func (c countedNormalizer) Close(ctx context.Context) error {
+	err := c.Service.Close(ctx)
+	closePool(c.db)
 	return err
+}
+
+// flushSkips lấy số dòng bỏ đã đếm và cộng vào kho. Ghi hỏng thì trả số lại cho from, để nhịp sau ghi.
+func flushSkips(ctx context.Context, from skipSource, store *source.Store, log *slog.Logger) {
+	taken := from.TakeSkips()
+	counts := make(map[string]source.SkipCount, len(taken))
+	for id, c := range taken {
+		counts[id] = source.SkipCount(c)
+	}
+	if err := store.AddSkips(ctx, counts); err != nil {
+		from.ReturnSkips(taken)
+		log.WarnContext(ctx, "dropped line counts per source were not saved; they are kept for the next round", logging.KeyError, err)
+	}
 }
 
 // flushBatches lấy số lô đã đếm và cộng vào kho. Ghi hỏng thì trả số lại cho from, để nhịp sau ghi.

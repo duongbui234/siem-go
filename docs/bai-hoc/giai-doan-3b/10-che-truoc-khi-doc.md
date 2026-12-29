@@ -2,7 +2,7 @@
 
 ## 1. Ticket này làm gì
 
-Một dòng log có `password=abc123` mà vào kho nguyên văn thì ai tìm cũng thấy (T-39). `normalizer` giờ thay giá trị đó bằng `***` **trước** khi parser đọc dòng. Che bật sẵn cho mọi nguồn, tắt được từng nguồn. Đây là phần đầu của ticket 10; bỏ dòng, tách mảng và lấy mẫu là phần sau.
+Một dòng log có `password=abc123` mà vào kho nguyên văn thì ai tìm cũng thấy (T-39). `normalizer` giờ thay giá trị đó bằng `***` **trước** khi parser đọc dòng. Che bật sẵn cho mọi nguồn, tắt được từng nguồn. Đây là phần đầu của ticket 10; phần "bỏ dòng và lấy mẫu" ở mục 7.
 
 ```sh
 go test -run 'MaskSecrets|AllSurfaces' ./internal/normalize/    # ok
@@ -140,3 +140,37 @@ Người gửi log chọn nội dung dòng, nên hàm đọc byte của người
 4. Không. `event_id` tính ở `ingest` trên dòng gốc.
 
 </details>
+
+## 7. Bỏ dòng và lấy mẫu
+
+Hai bước này làm mất log có chủ ý (LLD 11 mục 3.7). Một parser có ca:
+
+```yaml
+  - name: noisy
+    when: {field: msg, prefix: "noisy"}
+    class: 3002
+    activity: 1
+    sample: {one_in: 4}
+    set: {user.name: {const: an}}
+```
+
+Đi theo dòng `noisy x` của nguồn `web01`:
+
+```go
+Sample: binary.BigEndian.Uint32(env.GetEventId()), // 4 byte đầu của event_id, ví dụ 0x30303030
+// … trong decl.Program.parse
+if c.drop { return ocsf.Event{}, parsers.ErrDropped }        // ca này không drop
+if c.oneIn > 0 && in.Sample%c.oneIn != 0 {                   // 0x30303030 % 4 == 0 → không vào
+	return ocsf.Event{}, parsers.ErrSampled
+}
+```
+
+Số chia hết nên dòng được giữ và ra sự kiện như thường. Nếu không chia hết thì `Normalizer` trả `Result{Skipped: SkipSampled, Source: "web01"}`: không có gì để ghi, nhưng offset vẫn được commit, không thì lô bị đọc lại mãi.
+
+**Lỗi canh gác làm kết quả.** `ErrDropped` là `error` mà không phải hỏng. Go không có kiểu hợp như `Event | Dropped` của TypeScript, nên "không có kết quả, và vì sao" hay đi đường `error`, người gọi phân biệt bằng `errors.Is` (bài 0-19). Cái giá: người gọi mới quên nhánh này thì biến dòng bỏ thành Base Event.
+
+**Vì sao không dùng số ngẫu nhiên.** Đọc lại một lô sau khi sập sẽ giữ tập dòng khác: cùng một dòng lúc có lúc không, và kho có thể nhận thêm dòng mà lần trước đã bỏ.
+
+**Nhúng kiểu để thêm việc.** `countedNormalizer` (`internal/app/sourcestats.go`) nhúng `*normalize.Service`, nên mọi phương thức của nó dùng được, rồi viết đè `Run` và `Close` để thêm vòng ghi số đếm. Gần với `extends` của TypeScript, nhưng không có đa hình: bên trong `Service`, lời gọi `s.Run` vẫn là `Run` cũ.
+
+**Thử phá:** đổi điều kiện đếm để cộng `skipped` ngay trong vòng lặp bản ghi (trước `produce`), rồi nghĩ: Kafka chết giữa chừng thì số sai thế nào?

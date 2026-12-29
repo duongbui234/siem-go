@@ -46,6 +46,8 @@ type caseProgram struct {
 	class    uint32
 	activity uint32
 	steps    []step
+	drop     bool   // bước drop: dòng khớp không ra sự kiện nào
+	oneIn    uint32 // bước sample: giữ một trong chừng này dòng; 0 là giữ hết
 }
 
 // capture chép nhóm thứ group của regex vào ô slot.
@@ -122,6 +124,12 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		}
 		if visit != nil {
 			visit(c.branch)
+		}
+		if c.drop {
+			return ocsf.Event{}, parsers.ErrDropped
+		}
+		if c.oneIn > 0 && in.Sample%c.oneIn != 0 {
+			return ocsf.Event{}, parsers.ErrSampled
 		}
 		ev := ocsf.Event{
 			ClassUID:    c.class,

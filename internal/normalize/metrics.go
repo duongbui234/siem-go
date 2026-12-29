@@ -30,7 +30,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	m := &Metrics{
 		records: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_normalize_records_total",
-			Help: "Records read from ingest.raw by source and outcome (event, base_event, dlq).",
+			Help: "Records read from ingest.raw by source and outcome (event, base_event, dlq, dropped, sampled).",
 		}, []string{"source", "result"}),
 		parseErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_normalize_parse_errors_total",

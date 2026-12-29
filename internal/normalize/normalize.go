@@ -3,13 +3,15 @@
 // được envelope hoặc làm parser panic vào ingest.raw.dlq. Không bản ghi nào bị bỏ mà không
 // để lại dấu vết (INV-04).
 //
-// Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra;
+// Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra, hoặc không đầu ra nào khi parser
+// cố ý bỏ dòng;
 // Service quanh nó lo đọc, ghi và commit offset.
 package normalize
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -98,10 +100,13 @@ type Record struct {
 	Value     []byte
 }
 
-// Result là đầu ra của đúng một bản ghi: Event, hoặc DeadLetter khi bản ghi phải vào DLQ.
+// Result là đầu ra của đúng một bản ghi: Event, hoặc DeadLetter khi bản ghi phải vào DLQ, hoặc không gì cả khi parser cố
+// ý bỏ dòng (Skipped khác SkipNone, Source là nguồn của dòng).
 type Result struct {
 	Event      *eventv1.NormalizedEvent
 	DeadLetter *dlqv1.DeadLetter
+	Skipped    Skip
+	Source     string // chỉ có khi Skipped
 }
 
 // Normalizer biến bản ghi thô thành sự kiện chuẩn hoá. Dùng đồng thời được.
@@ -229,6 +234,7 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - nguồn không tra được, parser lỗi hoặc không có parser: Base Event có parse_error, giữ nguyên
 //     dòng gốc;
+//   - ca khớp của parser có bước drop, hay bước sample loại dòng: không đầu ra nào, Result.Skipped nói lý do;
 //   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
@@ -299,9 +305,19 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 				input, wrapper = msg, extra
 			}
 		}
-		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{Payload: input, Location: src.Location, ReceivedAt: receivedAt}, r, env.GetSourceId())
+		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{
+			Payload: input, Location: src.Location, ReceivedAt: receivedAt,
+			// event_id là SHA-256 nên 32 bit bất kỳ của nó chia đều; đọc lại Kafka ra đúng số cũ (INV-11).
+			Sample: binary.BigEndian.Uint32(env.GetEventId()),
+		}, r, env.GetSourceId())
 		if panicked {
 			return n.dead(r, env.GetSourceId(), StagePanic, reasonPanic), nil
+		}
+		if errors.Is(err, parsers.ErrDropped) {
+			return n.skip(env.GetSourceId(), SkipDropped), nil
+		}
+		if errors.Is(err, parsers.ErrSampled) {
+			return n.skip(env.GetSourceId(), SkipSampled), nil
 		}
 		parseErr = parseErrorKind(err)
 		// Khoá của vỏ có tiền tố "envelope." nên không đè khoá của parser, và không thành siem.*.
@@ -341,6 +357,16 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 	}
 	n.m.records.WithLabelValues(label, result).Inc()
 	return Result{Event: event}, nil
+}
+
+// skip là đầu ra của một dòng parser cố ý không giữ.
+func (n *Normalizer) skip(source string, why Skip) Result {
+	result := "dropped"
+	if why == SkipSampled {
+		result = "sampled"
+	}
+	n.m.records.WithLabelValues(source, result).Inc()
+	return Result{Skipped: why, Source: source}
 }
 
 // overHTTP báo kênh là một cửa đi qua HTTP, nơi bộ chuyển log có thể bọc dòng gốc trong JSON.

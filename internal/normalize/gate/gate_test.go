@@ -39,6 +39,16 @@ const goodSamples = `{"line":"<86>Dec  3 10:00:00 web-01 app[1]: login ok user=a
 {"line":"<86>Dec  3 11:00:00 web-01 app[1]: login bad user=binh src=10.0.0.3 dst=10.0.0.4","event":{"class_uid":3002,"activity_id":1,"severity_id":2,"user.name":"binh"}}
 `
 
+// dropping là good thêm một ca bỏ dòng kiểm tra sức khoẻ, và droppedSample là mẫu của ca đó.
+var dropping = strings.Replace(good, "cases:\n", `cases:
+  - name: health
+    when: {field: msg, prefix: "healthcheck"}
+    drop: true
+`, 1)
+
+const droppedSample = `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: healthcheck ok","dropped":true}
+`
+
 // failed trả số của các cổng hỏng.
 func failed(r Report) []int {
 	var out []int
@@ -142,6 +152,27 @@ core:`, 1), samples: goodSamples + `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: 
 			name: "đổi nghĩa trường của bản trước", source: strings.Replace(good, "user.name: {from: user}", "user.name: {from: kq}", 1),
 			samples: strings.NewReplacer(`"user.name":"an"`, `"user.name":"ok"`, `"user.name":"binh"`, `"user.name":"bad"`).Replace(goodSamples),
 			old:     goodSamples, want: []int{5, 6}, message: `old sample 1: user.name = "ok", want "an"`,
+		},
+		{name: "bỏ dòng có mẫu", source: dropping, samples: goodSamples + droppedSample},
+		{name: "mẫu cũ có dòng bỏ, bản mới thôi bỏ", source: good, samples: goodSamples, old: goodSamples + droppedSample},
+		{name: "ca bỏ dòng không có mẫu", source: dropping, samples: goodSamples, want: []int{4}, message: `no sample reaches case "health"`},
+		{
+			name: "mẫu nói bỏ mà parser giữ", source: good, samples: goodSamples + droppedSample,
+			want: []int{3}, message: "says this line is dropped",
+		},
+		{
+			name: "ca bỏ quá rộng", source: strings.Replace(dropping, `prefix: "healthcheck"`, `regex: '^[^l]'`, 1),
+			samples: goodSamples + droppedSample, want: []int{4}, message: "was dropped",
+		},
+		{
+			name: "bản mới bỏ dòng bản trước đọc", source: strings.Replace(dropping, `"healthcheck"`, `"login bad"`, 1),
+			samples: strings.Split(goodSamples, "\n")[0] + "\n" + `{"line":"<86>Dec  3 11:00:00 web-01 app[1]: login bad x","dropped":true}`,
+			old:     goodSamples, want: []int{4, 6}, message: "not read any more",
+		},
+		{
+			name: "dòng bỏ mà có event", source: dropping,
+			samples: `{"line":"x","dropped":true,"event":{"class_uid":3002,"activity_id":1}}`,
+			want:    []int{2, 3, 4, 5, 6}, message: `a dropped line has no "event"`,
 		},
 	}
 	for _, tc := range cases {

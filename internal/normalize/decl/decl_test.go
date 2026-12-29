@@ -3,6 +3,7 @@ package decl_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,14 @@ func TestCompile_Rejects(t *testing.T) {
 		{"keep_empty on number", oneCase(msg, "      status_id: {from: a, as: int, keep_empty: true}\n"), "keep_empty"},
 		{"split without take", oneCase(msg, "      user.name: {from: a, split: {by: x}}\n"), `missing key "take"`},
 		{"core unknown", oneCase(msg, ok) + "core: [user.nmae]\n", `line 13: unknown field "user.nmae"`},
+		{"drop false", header + "cases:\n  - name: ca\n    when: " + msg + "\n    drop: false\n", "line 9: drop must be true"},
+		{"drop with class", oneCase(msg, ok) + "    drop: true\n", `cannot have "class"`},
+		{"drop with sample", header + "cases:\n  - name: ca\n    when: " + msg + "\n    drop: true\n    sample: {one_in: 2}\n", `cannot have "sample"`},
+		{"drop without when", header + "cases:\n  - name: ca\n    drop: true\n", `missing key "when"`},
+		{"sample without one_in", oneCase(msg, ok) + "    sample: {}\n", `missing key "one_in"`},
+		{"sample keeps all", oneCase(msg, ok) + "    sample: {one_in: 1}\n", "one_in must be between 2"},
+		{"sample too rare", oneCase(msg, ok) + "    sample: {one_in: 1000001}\n", "one_in must be between 2"},
+		{"sample unknown key", oneCase(msg, ok) + "    sample: {keep: 2}\n", `unknown key "keep"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -405,4 +414,47 @@ func FuzzDeclCompile(f *testing.F) {
 			_, _ = p.Parse(t.Context(), input(line))
 		}
 	})
+}
+
+// TestProgram_DropAndSample: ca drop không ra sự kiện; ca sample giữ đúng những dòng có số chia hết cho one_in, và số 0
+// (cổng kiểm, test) luôn được giữ. Ca đứng sau không được thử khi ca drop đã khớp.
+func TestProgram_DropAndSample(t *testing.T) {
+	p := compile(t, header+`cases:
+  - name: health
+    when: {field: msg, prefix: "health"}
+    drop: true
+  - name: noisy
+    when: {field: msg, prefix: "noisy"}
+    class: 3002
+    activity: 1
+    sample: {one_in: 3}
+    set: {}
+  - name: rest
+    when: {field: msg, exists: true}
+    class: 3002
+    activity: 2
+    set: {}
+`)
+	for _, tc := range []struct {
+		line     string
+		sample   uint32
+		activity uint32
+		err      error
+	}{
+		{line: "health ok", sample: 0, err: parsers.ErrDropped},
+		{line: "noisy one", sample: 0, activity: 1},
+		{line: "noisy one", sample: 9, activity: 1},
+		{line: "noisy one", sample: 10, err: parsers.ErrSampled},
+		{line: "other", sample: 10, activity: 2},
+	} {
+		in := input(tc.line)
+		in.Sample = tc.sample
+		ev, err := p.Parse(t.Context(), in)
+		if !errors.Is(err, tc.err) || ev.ActivityID != tc.activity {
+			t.Errorf("Parse(%q, sample %d) = activity %d, %v; muốn %d, %v", tc.line, tc.sample, ev.ActivityID, err, tc.activity, tc.err)
+		}
+	}
+	if got := p.Branches(); !slices.Equal(got, []string{`case "health"`, `case "noisy"`, `case "rest"`}) {
+		t.Errorf("Branches = %q", got)
+	}
 }

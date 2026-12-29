@@ -1,9 +1,10 @@
 # LLD 11. Nội dung đi kèm và cài bằng một lệnh (đợt A)
 
-**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.6 (bộ chạy parser, parser người dùng, sáu cổng và che bí mật, ticket 05, 06, 08, 09 và phần đầu của 10) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (bốn bước xử lý, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
+**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.7 (bộ chạy parser, parser người dùng, sáu cổng, che bí mật, bỏ dòng và lấy mẫu, ticket 05, 06, 08, 09 và một phần của 10) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (`mask`, `split_array`, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (5):** mục 3.7, bước `drop` và `sample` (ticket 10).
 **Thay đổi 30/12/2026 (4):** mục 3.6, che bí mật (ticket 10, phần đầu).
 **Thay đổi 30/12/2026 (3):** mục 3.5, sáu cổng (ticket 09); trần cỡ regex.
 **Thay đổi 30/12/2026 (2):** mục 3.4, parser người dùng (ticket 08).
@@ -31,7 +32,7 @@ Cho phần đã viết (mục 3.1 tới 3.3):
 
 **Mục tiêu của phần này:** thêm một loại log bằng một tệp YAML mà đường nóng không chậm đi (F-05), và chuyển `sshd` sang dạng đó làm bằng chứng. Giữ INV-04 (dòng không hiểu vẫn vào kho nguyên văn) và T-19 (parser không ghi được trường hệ thống).
 
-**Không làm ở đây:** parser người dùng thêm và đổi khi đang chạy (ticket 08), sáu cổng (09), bốn bước xử lý (10, phần sau), bộ đọc ngoài `syslog` (39). Che bí mật (10, phần đầu) ở mục 3.6 vì nó đứng ngay trước parser.
+**Không làm ở đây:** parser người dùng thêm và đổi khi đang chạy (ticket 08), sáu cổng (09), bước `mask` và `split_array` (10, phần sau), bộ đọc ngoài `syslog` (39). Che bí mật (10, phần đầu) ở mục 3.6 vì nó đứng ngay trước parser.
 
 ## 2. Chạy thử khi xong
 
@@ -208,6 +209,31 @@ app: login user=an password=kho-BAU-42
 
 **Những chỗ còn giữ dòng gốc:** `ingest.raw` và `ingest.raw.dlq` trong Kafka. Đổi công tắc hay thêm mẫu **không** che lại sự kiện đã vào kho.
 
+### 3.7 Bỏ dòng và lấy mẫu
+
+```yaml
+cases:
+  - name: kiem-suc-khoe
+    when: {field: msg, prefix: "GET /healthz"}
+    drop: true                 # ca chỉ có name, when, drop
+  - name: nhieu-tieng
+    when: {field: msg, prefix: "debug"}
+    class: 3002
+    activity: 1
+    sample: {one_in: 10}       # giữ một trong mười dòng khớp
+    set: {…}
+```
+
+Ca vẫn được thử theo thứ tự; ca đầu khớp thì dừng. Ca `drop` khớp thì parser trả `parsers.ErrDropped`; ca có `sample` mà dòng không trúng thì trả `parsers.ErrSampled`. `Normalizer` không coi hai cái này là lỗi: `Result` không có sự kiện hay thư lỗi, và offset được commit cùng lô.
+
+**Chọn mẫu:** giữ khi `Input.Sample % one_in == 0`, với `Sample` là 4 byte đầu của `event_id` (SHA-256, chia đều). Đọc lại Kafka giữ đúng những dòng cũ (INV-11). Parser chỉ thấy 32 bit đó, không thấy định danh (T-19).
+
+**Đếm:** metric `siem_normalize_records_total{result="dropped"|"sampled"}`, và `siem.source_stats.dropped`, `.sampled` theo ngày cho trang nguồn và `GET /v1/sources`. `Service` chỉ cộng sau khi lô đã bền; `app` ghi vào PostgreSQL mỗi phút bằng một kết nối `siem_app` riêng. Đây là số để hiển thị: tiến trình chết thì mất phần chưa ghi, đọc lại một lô thì đếm hai lần.
+
+**Sáu cổng:** mẫu của dòng bị bỏ là `{"line": "…", "dropped": true}`, không có `event`. Cổng 3 đòi parser bỏ đúng dòng đó. Cổng 4 đòi mỗi ca `drop` có mẫu, và không dòng rác nào bị bỏ, để một điều kiện quá rộng không nuốt log lạ. Cổng 6: dòng bản đang chạy đọc được mà bản mới bỏ thì hỏng; dòng bản đang chạy bỏ thì không xét.
+
+**Cái mất:** dòng bỏ không vào kho, không tìm được, luật không thấy. Nó đã bền ở `ingest.raw` (trả 200 vẫn đúng) và mất hẳn khi Kafka dọn. INV-04 (“không hiểu thì giữ”) vẫn giữ: đây là dòng parser đã hiểu và người vận hành chọn không giữ.
+
 ## 4. Dữ liệu
 
 Migration `00042_parser.sql`:
@@ -234,6 +260,8 @@ Migration `00043_parser_mau.sql` thêm cột `samples text NOT NULL DEFAULT ''` 
 
 Migration `00044_che_bi_mat.sql` thêm `mask_secrets boolean NOT NULL DEFAULT true` vào `siem.sources`, và `GRANT UPDATE (mask_secrets)` cho `siem_api`: role này chỉ được sửa bảng nguồn theo từng cột.
 
+Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_stats` và `GRANT UPDATE` hai cột đó cho `siem_app`.
+
 ## 5. Trần
 
 | Trần | Giá trị | Chạm thì |
@@ -246,6 +274,7 @@ Migration `00044_che_bi_mat.sql` thêm `mask_secrets boolean NOT NULL DEFAULT tr
 | Tệp mẫu | 256 KiB, 500 mẫu, mỗi dòng 16 KiB | Hỏng cổng 2 |
 | Sáu cổng cho một parser | 10 giây, hỏi giữa các dòng | Hỏng cổng 2 |
 | Số parser người dùng | 200 | Lệnh `add` bị từ chối; bản chụp vượt trần bị từ chối |
+| `sample.one_in` | 2 tới 1.000.000 | Lỗi biên dịch |
 | Che bí mật một dòng | Tuyến tính theo độ dài dòng; dòng đã bị cắt ở 256 KiB | T-09 |
 | Thời gian khớp một regex | Tuyến tính theo độ dài dòng (RE2) nhân cỡ biểu thức; dòng đã bị cắt ở 256 KiB | T-09 |
 
@@ -295,6 +324,9 @@ Migration `00044_che_bi_mat.sql` thêm `mask_secrets boolean NOT NULL DEFAULT tr
 | Không còn bí mật ở bề mặt nào; `event_id` và lớp không đổi; nguồn tắt che | `TestMask_AllSurfaces_T39` | 10 |
 | Không cấp phát khi không che; dòng để hại không thành bình phương; byte bất kỳ | `TestMaskSecrets_NothingNoAlloc`, `TestMaskSecrets_Linear_T09`, `FuzzMaskSecrets_T39` | 10 |
 | Công tắc qua kho, bản chụp, role `siem_api`, CLI, REST, web | `TestStore_MaskSwitch_T39`, `TestSourceMask_Flag_T39`, `TestSources_Create`, `TestWeb_Source_NoMask_T39` | 10 |
+| `drop`, `sample`: biên dịch, chạy, chọn lại như cũ | `TestCompile_Rejects`, `TestProgram_DropAndSample`, `TestProcess_DropAndSample_INV11` | 10 |
+| Dòng bỏ không ra `events.norm`, offset vẫn commit, số đếm | `TestService_DroppedLines_INV11`, `TestStore_Skips`, `TestWeb_Source_Skipped` | 10 |
+| Cổng với dòng bỏ | `TestGates_EachCatches` | 10 |
 | Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |
 | Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
 
@@ -314,7 +346,7 @@ Migration `00044_che_bi_mat.sql` thêm `mask_secrets boolean NOT NULL DEFAULT tr
 
 - Phép thử 6 (UDP ở mạng máy chủ) và 7 (GeoIP) làm trước mục 3B.10 và 3B.3.
 - ADR cho giá trị "đọc được, chưa có lớp" (TD-39) viết ở ticket 07.
-- Chưa có số đếm bao nhiêu dòng bị che theo nguồn; `siem.masked` nằm trong từng sự kiện. Đếm được thêm cùng số đếm dòng bỏ và lấy mẫu (10, phần sau).
+- Không đếm số dòng bị che theo nguồn: `siem.masked` nằm trong từng sự kiện nên tìm được.
 - Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
 - Cổng 4 và 5 chưa nói gì về tiến trình cha với con vì `ocsf` chưa có trường tiến trình. Ticket thêm trường đó (12, 13) thêm cả phép thử đổi chỗ và giá trị tiến trình vào cổng.
 

@@ -466,6 +466,13 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		data.Facts[4].Note = "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +
 			"và gửi lại, log vào kho hai lần."
 	}
+	if info.Dropped > 0 || info.Sampled > 0 {
+		data.Facts = append(data.Facts, sourceFact{
+			Label: "Parser không giữ, 7 ngày",
+			Value: fmt.Sprintf("%d dòng bỏ, %d dòng loại khi lấy mẫu", info.Dropped, info.Sampled),
+			Note:  "Do bước drop và sample trong tệp parser. Những dòng này không vào kho.",
+		})
+	}
 	if info.WeakIdentity {
 		data.Facts = append(data.Facts, sourceFact{
 			Label: "Danh tính", Value: "có nhận danh tính yếu (theo địa chỉ gửi)", Bad: true,
