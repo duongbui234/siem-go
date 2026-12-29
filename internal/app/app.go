@@ -58,6 +58,9 @@ type Target struct {
 	// Sources: target cần bản chụp nguồn. Chỉ khi có target như vậy thì tiến trình đòi state_dir,
 	// postgres.dsn và chạy bản chụp.
 	Sources bool
+	// Parsers: target cần bản chụp parser người dùng. Chỉ target cũng đặt Sources mới đặt cờ này: hai bản chụp cần cùng
+	// state_dir và postgres.dsn, mà Sources đã kiểm.
+	Parsers bool
 }
 
 // Deps là phần dùng chung mà app trao cho target.
@@ -82,6 +85,8 @@ type Deps struct {
 	ready <-chan struct{}
 	// sources là bản chụp nguồn và tệp chặn khẩn của tiến trình; nil khi không target nào cần.
 	sources *sourceSnapshot
+	// userParsers là bản chụp parser người dùng; nil khi không target nào cần.
+	userParsers *parserSnapshot
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
@@ -287,12 +292,23 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		defer sources.close() // sau p.run: mọi target và vòng làm mới đã dừng
 		deps.sources = sources
 	}
+	var userParsers *parserSnapshot
+	if slices.ContainsFunc(selected, func(t Target) bool { return t.Parsers }) {
+		if userParsers, err = openParserSnapshot(ctx, cfg, deps.PostgresDial, log, reg); err != nil {
+			return err
+		}
+		defer userParsers.close()
+		deps.userParsers = userParsers
+	}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
 	}
 	if sources != nil {
 		// Đăng ký trước khi cổng quản trị mở, để /readyz không lần nào 200 khi chưa có bản chụp.
 		watchers = append(watchers, sources.watch(p.checker.Probe(snapshotProbe)))
+	}
+	if userParsers != nil {
+		watchers = append(watchers, userParsers.watch(p.checker.Probe(parserProbe)))
 	}
 	l, err := o.listen(cfg.Admin.Addr)
 	if err != nil {

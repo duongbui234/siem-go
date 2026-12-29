@@ -100,11 +100,12 @@ func TestService_IngestRawToEventsNorm(t *testing.T) {
 	}
 
 	svc, err := normalize.New(normalize.Config{
-		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:  testkit.InstallGate(),
-		Table: newFakeTable(t),
-		Fill:  queueFill(t, out),
-		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+		Kafka:   kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:    testkit.InstallGate(),
+		Table:   newFakeTable(t),
+		Parsers: newFakeParsers(),
+		Fill:    queueFill(t, out),
+		Group:   group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)
@@ -205,11 +206,12 @@ func TestNormalize_WaitsForFirstSnapshot_INV04(t *testing.T) {
 	}
 
 	svc, err := normalize.New(normalize.Config{
-		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:  testkit.InstallGate(),
-		Table: table,
-		Fill:  queueFill(t, out),
-		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+		Kafka:   kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:    testkit.InstallGate(),
+		Table:   table,
+		Parsers: newFakeParsers(),
+		Fill:    queueFill(t, out),
+		Group:   group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)
@@ -272,11 +274,12 @@ func TestNormalizer_OutputTopicRecreated(t *testing.T) {
 	produce(0)
 
 	svc, err := normalize.New(normalize.Config{
-		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:  testkit.InstallGate(),
-		Table: newFakeTable(t),
-		Fill:  queueFill(t, out),
-		Group: group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
+		Kafka:   kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:    testkit.InstallGate(),
+		Table:   newFakeTable(t),
+		Parsers: newFakeParsers(),
+		Fill:    queueFill(t, out),
+		Group:   group, InputTopic: in, OutputTopic: out, DLQTopic: dlq,
 	}, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)

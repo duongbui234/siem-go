@@ -32,6 +32,11 @@ if [ -z "$host" ]; then
     smoke\ *) set -- smoke -config /etc/siem-go/siem.yaml "${@:2}" ;;
     query\ *) set -- query -config /etc/siem-go/siem.yaml "${@:2}" ;;
   esac
+  # Tệp parser nằm trên máy chủ, container không thấy nó: đưa nội dung vào qua stdin.
+  case "$1 ${2:-}" in
+    "parser add" | "parser update")
+      if [ $# -eq 3 ] && [ "$3" != - ]; then exec "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2" <"$3"; fi ;;
+  esac
   exec "$here/compose.sh" "$dir" --progress quiet run --rm siemctl "$@"
 fi
 

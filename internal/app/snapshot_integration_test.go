@@ -182,7 +182,10 @@ func TestReadyz_NormalizerWaitsForSources(t *testing.T) {
 	}
 
 	adm, logs, stop := start()
-	waitUntil(t, `/readyz 503 chờ "snapshot" khi PostgreSQL chết`, func() bool { return waiting(adm) })
+	waitUntil(t, `/readyz 503 chờ hai bản chụp khi PostgreSQL chết`, func() bool {
+		code, body := adm.get("/readyz")
+		return code == http.StatusServiceUnavailable && strings.Contains(body, `"waiting":["parsers","snapshot"]`)
+	})
 	waitUntil(t, "log nói không đọc được PostgreSQL", func() bool {
 		return logValue(logs, "cannot refresh snapshot", "error") != ""
 	})
@@ -194,8 +197,10 @@ func TestReadyz_NormalizerWaitsForSources(t *testing.T) {
 	waitUntil(t, "log nói chưa có nguồn nào", func() bool {
 		return logValue(logs, "snapshot rejected, nothing to serve yet", "reason") == "empty"
 	})
-	if !waiting(adm) || endOffsets(t, names.EventsNorm) != 0 {
-		t.Fatal("bảng trống mà normalizer đã sẵn sàng hay đã đọc")
+	// Bảng parser trống là bản chụp hợp lệ nên "parsers" hết chờ; bảng nguồn trống thì không, nên còn lại đúng "snapshot".
+	waitUntil(t, `/readyz chỉ còn chờ "snapshot" khi bảng nguồn trống`, func() bool { return waiting(adm) })
+	if endOffsets(t, names.EventsNorm) != 0 {
+		t.Fatal("bảng nguồn trống mà normalizer đã đọc")
 	}
 
 	// Lớp 2 và múi giờ +07: cả hai phải đi từ PostgreSQL qua bản chụp tới sự kiện.

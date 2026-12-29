@@ -45,6 +45,7 @@ var commandKinds = map[string]string{
 	"source cert add": writes, "source cert revoke": writes, "source cert list": reads,
 	"source cert block": localOnly, "source cert unblock": localOnly,
 	"source address add": writes, "source address remove": writes, "source address list": reads,
+	"parser add": writes, "parser update": writes, "parser list": reads, "parser show": reads,
 	"token create": writes, "token revoke": writes, "token list": reads, "token block": localOnly, "token unblock": localOnly,
 	"retention set": writes, "retention show": reads,
 	"reconcile run": writes, "reconcile ack": writes, "reconcile status": reads,
@@ -229,6 +230,33 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	mark := cert.Fingerprint[:12]
 	b.run(t, "source cert add", no, nil, 0, succeeds, cmd("source cert add bastion -file", cert.CertFile), "cert.add "+mark)
 	b.run(t, "source cert revoke", no, nil, 0, succeeds, cmd("source cert revoke", mark), "cert.revoke "+mark)
+
+	// Parser người dùng (T-13). Tệp đi qua stdin, như siemctl.sh đưa nó vào container. Sửa một parser đi kèm bị từ chối:
+	// đường duy nhất là chép ra dưới id khác, và bản chép đó có dòng kiểm toán.
+	shippedYAML := b.run(t, "parser show", no, nil, 0, succeeds, cmd("parser show sshd"))
+	file := func(text string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(text)} }
+	b.run(t, "parser add", file(shippedYAML), nil, 0, fails, cmd("parser add"))
+	b.run(t, "parser update", file(shippedYAML), nil, 0, fails, cmd("parser update"))
+	b.run(t, "parser add", file("id: hong\n"), nil, 0, fails, cmd("parser add")) // không biên dịch được: không ghi gì
+	mine := strings.Replace(shippedYAML, "\nid: sshd\n", "\nid: sshd-cua-toi\n", 1)
+	b.run(t, "parser add", file(mine), nil, 0, succeeds, cmd("parser add -"), "parser.add sshd-cua-toi")
+	b.run(t, "parser add", file(mine), nil, 0, fails, cmd("parser add"))
+	b.run(t, "parser update", file(mine), nil, 0, succeeds, cmd("parser update")) // y hệt: không có gì để ghi
+	newer := strings.Replace(mine, "version: 1.1.0", "version: 1.1.1", 1)
+	path := filepath.Join(t.TempDir(), "sshd-cua-toi.yaml")
+	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.run(t, "parser update", no, nil, 0, succeeds, cmd("parser update", path), "parser.update sshd-cua-toi")
+	if out := b.run(t, "parser show", no, nil, 0, succeeds, cmd("parser show sshd-cua-toi")); out != newer {
+		t.Errorf("parser show sau khi sửa khác tệp đã nạp:\n%s", out)
+	}
+	list := b.run(t, "parser list", no, nil, 0, succeeds, cmd("parser list"))
+	for _, want := range []string{"sshd-cua-toi", "1.1.1", "syslog5424"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("parser list thiếu %q:\n%s", want, list)
+		}
+	}
 
 	// Hạn giữ.
 	b.run(t, "retention set", no, nil, 0, succeeds, cmd("retention set 0 30 -confirm 30"), "retention.set class 0")

@@ -164,7 +164,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `match`     | Bộ khớp luật tức thời, cách ly từng luật                                                                   | mới (03)    |
 | `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`; bộ đọc tệp MMDB. Không gọi mạng | mới (03) |
-| `content` | Luật, parser, dashboard, bảng tra nhúng trong binary: đọc, kiểm, nhập, không đè bản sao của người dùng | mới (03) |
+| `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này luật và dashboard. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
 | `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
 | `dashboard` | Ô, trang, hình SVG, độ phủ ATT&CK. Mỗi ô là một truy vấn, không có đường đọc riêng | mới (03) |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
@@ -274,6 +274,7 @@ flowchart TB
     CTL --> LE
     CTL --> RE
     CTL --> AR
+    CTL --> CO
 ```
 
 `platform` và `contract` dùng được ở mọi nơi nên không vẽ. `storage/chquery` vẽ riêng vì `sink` ghi thẳng qua lớp bọc client đó mà không qua gói `storage`. `siemctl` là gốc ghép thứ hai, như `app`: lệnh quản trị gọi thẳng các gói, không qua `api`.

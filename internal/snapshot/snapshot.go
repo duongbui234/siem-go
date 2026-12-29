@@ -55,6 +55,9 @@ type Size struct {
 	Name string
 	N    int
 	Max  int
+	// MayBeEmpty cho phần mà không có dòng nào là chuyện thường, như parser người dùng ở một bản cài chưa thêm cái nào.
+	// Bản nhỏ đi quá nửa vẫn bị từ chối như mọi phần khác.
+	MayBeEmpty bool
 }
 
 // Config là những gì một Holder cần.
@@ -329,14 +332,14 @@ type rejectedError struct {
 // Error nói phần nào sai thế nào.
 func (e *rejectedError) Error() string { return "rejected: " + e.detail }
 
-// checkLimits từ chối bản có phần vượt trần hay rỗng. Rỗng không được nhận kể cả khi đã xác nhận: không
-// lệnh nào xoá nguồn hay danh tính, nên rỗng luôn là hỏng (hoặc bản cài chưa có gì).
+// checkLimits từ chối bản có phần vượt trần, hay rỗng mà phần đó không được rỗng. Rỗng không được nhận kể cả khi đã
+// xác nhận: không lệnh nào xoá nguồn hay danh tính, nên rỗng luôn là hỏng (hoặc bản cài chưa có gì).
 func checkLimits(sizes []Size) error {
 	for _, s := range sizes {
 		if s.N > s.Max {
 			return &rejectedError{reason: reasonTooLarge, detail: fmt.Sprintf("%d %s, the limit is %d", s.N, s.Name, s.Max)}
 		}
-		if s.N == 0 {
+		if s.N == 0 && !s.MayBeEmpty {
 			return &rejectedError{reason: reasonEmpty, detail: "there are no " + s.Name}
 		}
 	}

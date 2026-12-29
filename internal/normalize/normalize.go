@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -107,12 +108,18 @@ type Result struct {
 type Normalizer struct {
 	gate    *install.Gate
 	sources Sources
-	parsers map[string]parsers.Parser
 	now     func() time.Time
 	log     *slog.Logger
 	m       *Metrics
 	// dlqTopic là nhãn topic của siem_dlq_records_total: tên thật, để người vận hành tìm đúng topic.
 	dlqTopic string
+
+	base      map[string]parsers.Parser // parser của binary
+	overrides map[string]parsers.Parser // WithParser, chỉ test đặt; thắng mọi thứ cùng tên
+	user      UserParsers               // nil khi không có bảng người dùng
+	static    *parserSet                // tập khi user nil
+	set       atomic.Pointer[parserSet] // tập dựng từ bản chụp người dùng gần nhất
+	building  sync.Mutex                // chỉ một goroutine dựng tập mới
 }
 
 // shipped là các parser khai báo đi kèm binary, biên dịch một lần cho cả tiến trình. Tệp hỏng là lỗi của bản phát
@@ -154,13 +161,29 @@ func ParserNames() []string {
 	return names
 }
 
+// ShippedParser là một parser của binary như lệnh liệt kê thấy.
+type ShippedParser struct{ Name, Version string }
+
+// Shipped trả mọi parser của binary cùng phiên bản, xếp theo tên.
+func Shipped() []ShippedParser {
+	var out []ShippedParser
+	for _, p := range builtin() {
+		out = append(out, ShippedParser{Name: p.Name(), Version: p.Version()})
+	}
+	slices.SortFunc(out, func(a, b ShippedParser) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
 // Option chỉnh Normalizer.
 type Option func(*Normalizer)
 
 // WithParser thêm hoặc thay parser cùng tên. Dùng trong test để cài parser panic.
 func WithParser(p parsers.Parser) Option {
-	return func(n *Normalizer) { n.parsers[p.Name()] = p }
+	return func(n *Normalizer) { n.overrides[p.Name()] = p }
 }
+
+// WithUserParsers nối bảng parser của người vận hành; không đặt thì chỉ có parser của binary.
+func WithUserParsers(u UserParsers) Option { return func(n *Normalizer) { n.user = u } }
 
 // WithClock thay đồng hồ ghi DeadLetter.failed_at.
 func WithClock(now func() time.Time) Option { return func(n *Normalizer) { n.now = now } }
@@ -177,20 +200,22 @@ func WithMetrics(m *Metrics) Option { return func(n *Normalizer) { n.m = m } }
 // NewNormalizer tạo Normalizer của bản cài mà gate kiểm, với các parser của builtin.
 func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer {
 	n := &Normalizer{
-		gate:     gate,
-		sources:  src,
-		parsers:  map[string]parsers.Parser{},
-		now:      time.Now,
-		log:      slog.New(slog.DiscardHandler),
-		dlqTopic: kafkax.NewNames("").IngestRawDLQ,
+		gate:      gate,
+		sources:   src,
+		base:      map[string]parsers.Parser{},
+		overrides: map[string]parsers.Parser{},
+		now:       time.Now,
+		log:       slog.New(slog.DiscardHandler),
+		dlqTopic:  kafkax.NewNames("").IngestRawDLQ,
 	}
 	n.m, _ = NewMetrics(nil) // reg nil: không đăng ký nên không có lỗi
 	for _, p := range builtin() {
-		n.parsers[p.Name()] = p
+		n.base[p.Name()] = p
 	}
 	for _, o := range opts {
 		o(n)
 	}
+	n.static = n.compileSet(context.Background(), nil, nil) // không có tệp người dùng nên không biên dịch gì
 	return n
 }
 
@@ -213,6 +238,12 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
 // và chỉ cửa nhận được ghi topic này.
 func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
+	return n.process(ctx, r, n.current(ctx))
+}
+
+// process là Process với tập parser đã chọn sẵn: Service lấy tập một lần cho cả lô, để đổi bảng giữa lô không làm hai
+// dòng liền nhau của một lô chạy hai bản parser.
+func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Result, error) {
 	var env ingestv1.RawRecord
 	if err := proto.Unmarshal(r.Value, &env); err != nil {
 		return n.dead(r, sourceUnknown, StageNormalize, reasonEnvelope), nil
@@ -248,7 +279,7 @@ func (n *Normalizer) Process(ctx context.Context, r Record) (Result, error) {
 		// Không parse thử: không biết parser nào thì đoán còn tệ hơn giữ nguyên dòng gốc.
 		parseErr = ParseErrorUnknownSource
 		n.m.unknownSource.Inc()
-	} else if p, ok := n.parsers[src.Parser]; ok {
+	} else if p, ok := set.byName[src.Parser]; ok {
 		parserName, parserVersion = p.Name(), p.Version()
 		var panicked bool
 		var err error

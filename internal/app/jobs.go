@@ -126,6 +126,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		emergencyCheck(auth.NewStore(pool), d.Config.OIDC.Enabled(), time.Now),
 		apiKeyIdleCheck(auth.NewStore(pool), time.Now),
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
+		parserCheck(pool), rawDLQCheck(kafka, d.Topics.IngestRawDLQ, time.Now),
 	}
 	early, err := s.earlyWarnings(d, events, pool, classes, kafka)
 	if err != nil {
@@ -185,7 +186,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
 		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
-		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName},
+		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.
 		ArchiveEvery: cmp.Or(d.Config.Archive.Every, archive.DefaultEvery),

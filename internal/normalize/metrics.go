@@ -19,6 +19,7 @@ type Metrics struct {
 	dlq              *prometheus.CounterVec // topic, stage
 	panics           *prometheus.CounterVec // stage
 	reservedStripped *prometheus.CounterVec // parser
+	compileErrors    *prometheus.CounterVec // parser
 	unknownSource    prometheus.Counter
 }
 
@@ -47,6 +48,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_normalize_reserved_stripped_total",
 			Help: "Reserved siem.* keys removed from parser output (T-19), by parser.",
 		}, []string{"parser"}),
+		compileErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_parser_compile_errors_total",
+			Help: "User parser files that failed to compile when the table was reloaded, by parser.",
+		}, []string{"parser"}),
 		unknownSource: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "siem_normalizer_unknown_source_total",
 			Help: "Records turned into Base Event because no source with their id was found.",
@@ -56,7 +61,9 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		return m, nil
 	}
 	var errs []error
-	for _, c := range []**prometheus.CounterVec{&m.records, &m.parseErrors, &m.dlq, &m.panics, &m.reservedStripped} {
+	for _, c := range []**prometheus.CounterVec{
+		&m.records, &m.parseErrors, &m.dlq, &m.panics, &m.reservedStripped, &m.compileErrors,
+	} {
 		var err error
 		*c, err = register(reg, *c)
 		errs = append(errs, err)

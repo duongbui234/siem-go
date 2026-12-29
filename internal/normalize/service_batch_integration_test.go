@@ -59,11 +59,12 @@ func startRigLogged(t *testing.T, partitions, dlqPartitions int32, log *slog.Log
 		group: testkit.Name(t, "normalizer"),
 	}
 	svc, err := normalize.New(normalize.Config{
-		Kafka: kafkax.Config{Brokers: testkit.KafkaBrokers()},
-		Gate:  testkit.InstallGate(),
-		Table: newFakeTable(t),
-		Fill:  queueFill(t, r.out),
-		Group: r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
+		Kafka:   kafkax.Config{Brokers: testkit.KafkaBrokers()},
+		Gate:    testkit.InstallGate(),
+		Table:   newFakeTable(t),
+		Parsers: newFakeParsers(),
+		Fill:    queueFill(t, r.out),
+		Group:   r.group, InputTopic: r.in, OutputTopic: r.out, DLQTopic: r.dlq,
 	}, log, nil)
 	if err != nil {
 		t.Fatalf("normalize.New: %v", err)

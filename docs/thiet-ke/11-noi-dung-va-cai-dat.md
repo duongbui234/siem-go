@@ -1,9 +1,10 @@
 # LLD 11. Nội dung đi kèm và cài bằng một lệnh (đợt A)
 
-**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.3 (bộ chạy parser, ticket 05 và 06) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (3B.1 phần bản chụp và sáu cổng, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
+**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.4 (bộ chạy parser và parser người dùng, ticket 05, 06, 08) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (sáu cổng và che bí mật, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (2):** mục 3.4, parser người dùng (ticket 08).
 **Thay đổi 30/12/2026:** bản đầu, phần bộ chạy parser.
 
 Đọc [kế hoạch 3B](../ke-hoach/giai-doan-3b.md) mục 3B.1, [ADR-0032](../adr/0032-cai-xong-la-dung-duoc.md) và [ADR-0036](../adr/0036-nam-cho-vo-truoc-khi-co-ma.md) trước.
@@ -114,9 +115,49 @@ core: [user.name, src_endpoint.ip]
 
 `Program` bất biến, nhiều goroutine dùng chung. Khung ô lấy từ `sync.Pool` và được xoá trước khi trả lại, để dòng sau không thấy chữ của dòng trước. Nguồn và mã sự kiện vẫn do `Normalizer` ghi đè từ envelope sau khi parser trả về (INV-03, T-19).
 
+### 3.4 Parser người dùng: thêm và đổi khi đang chạy
+
+Parser đi kèm nằm trong binary. Parser do người vận hành thêm nằm ở PostgreSQL, và `normalizer` lấy chúng bằng đúng cơ chế bản chụp đang dùng cho bảng nguồn (ADR-0023).
+
+```text
+siemctl parser add web-app.yaml
+  └─ biên dịch thử → tên không trùng parser đi kèm → một giao dịch: parsers, parser_versions,
+     config_versions.version + 1, một dòng kiểm toán (T-13)
+normalizer: snapshot.Holder hỏi version mỗi 5 giây → đọc trọn → ghi đĩa
+Service.handle: đầu mỗi lô lấy tập parser một lần → cả lô dùng đúng tập đó
+  └─ bảng đổi: chỉ biên dịch lại tệp có nội dung khác
+```
+
+- **Gói:** SQL nằm ở `internal/content`, gói chỉ biết PostgreSQL và `platform` (depguard, F-01). Trình biên dịch (`normalize.CheckParser`) và bản chụp do `app` và `siemctl` nối vào.
+- **Tên** là `id` trong tệp. Trùng tên parser đi kèm thì bị từ chối: muốn sửa một parser đi kèm thì `siemctl parser show sshd`, đổi `id`, rồi `add`. Nhờ vậy nâng cấp không đè bản của người dùng và bản của người dùng không lặng lẽ che bản đi kèm. Nếu một bản siem-go **sau** mang thêm parser trùng tên bản người dùng đã có thì bản người dùng thắng, có một dòng WARN.
+- **`update`** thêm một dòng `parser_versions` và trỏ `parsers.revision` tới nó. Nội dung y hệt thì không làm gì.
+- **Đổi ở ranh giới lô:** tập parser là một map bất biến; `handle` cầm con trỏ tới nó suốt lô. Một lô đọc lại sau khi sập có thể chạy bằng tập mới hơn, nên bản trùng của một sự kiện có thể khác nhau ở trường; `event_id` không đổi nên vẫn đếm một (INV-11).
+- **Tệp không biên dịch được** (bảng bị sửa tay, hay binary mới siết luật): riêng parser đó giữ bản đã biên dịch trước, không có thì nguồn của nó ra Base Event `no_parser`. `normalizer` log ERROR và đếm `siem_parser_compile_errors_total` (tệp hỏng được thử lại ở mỗi lần đọc trọn bảng, mỗi phút); việc `parser-check` của `jobs` mở một sự cố gấp.
+- **Parser panic:** như cũ, dòng vào `ingest.raw.dlq`. Việc `raw-dlq-check` của `jobs` mở một sự cố khi topic đó nhận thêm bản ghi trong 24 giờ qua.
+- **Khởi động:** `normalizer` chờ cả bản chụp nguồn lẫn bản chụp parser rồi mới đọc Kafka. Bảng parser rỗng vẫn là một bản chụp hợp lệ (`snapshot.Size.MayBeEmpty`). `/readyz` có phần riêng `parsers` cạnh `snapshot`, chỉ ở tiến trình chạy `normalizer`. **Cái mất:** lần khởi động đầu sau khi nâng cấp mà PostgreSQL chết thì `normalizer` chờ, vì đĩa chưa có `parsers.snapshot`; log nằm yên trong Kafka. Với `-target=all`, `/readyz` của cả tiến trình cũng 503 trong lúc đó, dù `ingest` vẫn nhận được bằng bản chụp nguồn trên đĩa.
+- **Nguồn khai parser người dùng:** `source.Store` nhận tên đi kèm, hoặc tên có trong `siem.parsers` đọc trong cùng giao dịch. Ô chọn parser trên web gồm cả hai.
+
 ## 4. Dữ liệu
 
-Không có bảng mới ở phần này.
+Migration `00042_parser.sql`:
+
+```sql
+CREATE TABLE siem.parsers (
+    name       text PRIMARY KEY CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    revision   integer NOT NULL CHECK (revision >= 1),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE siem.parser_versions (
+    name       text NOT NULL REFERENCES siem.parsers,
+    revision   integer NOT NULL CHECK (revision >= 1),
+    version    text NOT NULL,                                     -- semver khai trong tệp
+    source     text NOT NULL CHECK (octet_length(source) <= 65536),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (name, revision)
+);
+```
+
+`siem_app` chỉ đọc hai bảng. Ticket 09 thêm cột kết quả sáu cổng và quyền ghi cho `siem_api`.
 
 ## 5. Trần
 
@@ -126,6 +167,7 @@ Không có bảng mới ở phần này.
 | Số ca một tệp | 200 | Lỗi biên dịch |
 | Bộ đọc nối nhau | 3 (hôm nay chỉ `syslog`) | Lỗi biên dịch |
 | Alias YAML | Không cho | Lỗi biên dịch |
+| Số parser người dùng | 200 | Lệnh `add` bị từ chối; bản chụp vượt trần bị từ chối |
 | Thời gian khớp một regex | Tuyến tính theo độ dài dòng (RE2); dòng đã bị cắt ở 256 KiB | T-09 |
 
 ## 6. Khi lỗi
@@ -133,11 +175,12 @@ Không có bảng mới ở phần này.
 | Tình huống | Người gọi thấy | Bên trong |
 |---|---|---|
 | Tệp đi kèm không biên dịch được | Tiến trình panic lúc dựng `Normalizer` | Lỗi của bản phát hành; bài thử biên dịch mọi tệp nên CI chặn trước |
-| Parser panic | Bản ghi vào `ingest.raw.dlq`, như hiện nay | `recover` của `safeParse` |
+| Parser panic | Bản ghi vào `ingest.raw.dlq`, sự cố ở `siemctl issues` | `recover` của `safeParse`; việc `raw-dlq-check` |
+| PostgreSQL chết | `normalizer` chạy tiếp bằng `parsers.snapshot` | Báo động "bản chụp cũ" sau 15 phút, như bảng nguồn |
 
 ## 7. Quan sát
 
-Không thêm metric. `siem_parse_errors_total{parser="sshd"}` và cột `parser_version` giữ nguyên nghĩa.
+`siem_parse_errors_total` và cột `parser_version` giữ nguyên nghĩa. Thêm `siem_parser_compile_errors_total{parser}` và các số đo `siem_snapshot_*{name="parsers"}`.
 
 ## 8. Chuyển đổi từ mã hiện có
 
@@ -160,6 +203,11 @@ Không thêm metric. `siem_parse_errors_total{parser="sshd"}` và cột `parser_
 | Dòng gốc không lọt ra qua log hay `fmt` | `TestInput_HidesLine_T17` | 06 |
 | Dòng bất kỳ không panic | `FuzzDeclRun_T09` | 06 |
 | Không chậm quá 10% | Mục 3.0; `BenchmarkParser` và `BenchmarkProcess_Sshd` còn lại làm số nền | 06 |
+| Đổi 200 lần khi có tải, đủ số sự kiện | `TestDecl_SwapUnderLoad_INV11` | 08 |
+| Tệp hỏng trong bảng giữ bản cũ | `TestParsers_BrokenKeepsPrevious` | 08 |
+| Thêm, sửa, tên trùng, trần, quyền của `siem_app` | Bài tích hợp của `internal/content` | 08 |
+| `normalizer` đang chạy nhận parser mới và bản sửa, không mất dòng | `TestNormalizer_PicksUpUserParser_INV11` | 08 |
+| Báo động tệp hỏng và log vào topic lỗi | `TestParserCheck_Ticket08`, `TestRawDLQCheck_Ticket08`, kịch bản diễn tập `parser-hong`, `log-vao-topic-loi` | 08 |
 
 ## 10. Phương án đã loại
 
@@ -175,4 +223,4 @@ Không thêm metric. `siem_parse_errors_total{parser="sshd"}` và cột `parser_
 
 ## 12. Cần ddevtk xem
 
-Người viết tự chọn: `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` mới chỉ được lưu, ticket 36 mới dùng.
+Người viết tự chọn: parser người dùng không được trùng tên parser đi kèm (sửa bản đi kèm là thêm một bản tên khác); `normalizer` chờ bản chụp parser trước khi đọc; `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` mới chỉ được lưu, ticket 36 mới dùng.

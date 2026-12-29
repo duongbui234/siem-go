@@ -84,6 +84,8 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"khoa-vang":           (*drill).apiKeyIdle,
 			"chung-chi":           (*drill).certificates,
 			"mat-goi-udp":         (*drill).udpLost,
+			"parser-hong":         (*drill).parserBroken,
+			"log-vao-topic-loi":   (*drill).rawDeadLetter,
 			"kiem-toan-gay":       (*drill).auditBroken,
 			"kiem-toan-viet-lai":  (*drill).auditRewritten,
 			"kiem-toan-tre":       (*drill).auditCopyLate,
@@ -886,6 +888,34 @@ func (d *drill) apiKeyIdle() {
 	}
 	d.run("jobs", nil)
 	d.waitSent(15*time.Minute, "apikey-idle:")
+}
+
+// parserBroken: một parser người dùng đã lưu không còn biên dịch được. Bài ghi thẳng tệp hỏng vào database, vì mọi lệnh đều
+// biên dịch trước khi ghi; ngoài đời chuyện này tới sau khi đổi phiên bản siem-go.
+func (d *drill) parserBroken() {
+	d.t.Helper()
+	d.exec("INSERT INTO siem.parsers (name, revision) VALUES ('hong', 1)")
+	d.exec("INSERT INTO siem.parser_versions (name, revision, version, source) VALUES ('hong', 1, '1.0.0', 'id: hong')")
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "parser:hong")
+}
+
+// rawDeadLetter: một bản ghi của ingest.raw mà normalizer không đọc được, nên đi vào topic lỗi. Đường của parser panic kết
+// thúc ở cùng topic đó; bài dùng bản ghi rác vì không cài được parser panic vào bản chạy thật.
+func (d *drill) rawDeadLetter() {
+	d.t.Helper()
+	d.run("normalizer", nil)
+	names := kafkax.NewNames(d.prefix)
+	producer, err := kafkax.NewProducer(kafkax.Config{Brokers: testkit.KafkaBrokers()})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.t.Cleanup(producer.Close)
+	if err := producer.ProduceSync(d.t.Context(), &kafkax.Record{Topic: names.IngestRaw, Value: []byte("khong phai protobuf")}); err != nil {
+		d.t.Fatalf("ghi ingest.raw: %v", err)
+	}
+	d.run("jobs", nil)
+	d.waitSent(15*time.Minute, "raw-dlq")
 }
 
 // auditBroken: ai đó sửa một dòng kiểm toán chưa kịp chép ra ngoài.

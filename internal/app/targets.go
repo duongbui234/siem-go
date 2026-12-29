@@ -74,7 +74,7 @@ func defaultTargets() []Target {
 		{Name: "ingest", New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
-		{Name: "normalizer", New: newNormalizer, Sources: true, Topics: func(n kafkax.Names) []string {
+		{Name: "normalizer", New: newNormalizer, Sources: true, Parsers: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw, n.EventsNorm, n.IngestRawDLQ}
 		}},
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
@@ -91,6 +91,9 @@ func defaultTargets() []Target {
 
 // newNormalizer tạo target normalizer từ cấu hình chung và bản chụp nguồn của tiến trình.
 func newNormalizer(_ context.Context, d Deps) (Service, error) {
+	if d.userParsers == nil {
+		return nil, errNoParserSnapshot
+	}
 	var opts []normalize.Option
 	for _, p := range d.Parsers {
 		opts = append(opts, normalize.WithParser(p))
@@ -104,6 +107,7 @@ func newNormalizer(_ context.Context, d Deps) (Service, error) {
 		Kafka:       d.Kafka("normalizer"),
 		Gate:        d.Gate("normalizer"),
 		Table:       &sourceTable{holder: d.sources.holder},
+		Parsers:     parserTable{holder: d.userParsers.holder},
 		Group:       d.Group(normalize.Group),
 		InputTopic:  d.Topics.IngestRaw,
 		OutputTopic: d.Topics.EventsNorm,

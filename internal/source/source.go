@@ -132,7 +132,7 @@ func (s *Store) EnsureSmoke(ctx context.Context, parser string) error {
 
 // createSource là thân chung của CreateSource và EnsureSmoke.
 func (s *Store) createSource(ctx context.Context, src Source) error {
-	if err := s.check(&src.Parser, &src.Timezone, &src.StorageClass); err != nil {
+	if err := s.check(&src.Timezone, &src.StorageClass); err != nil {
 		return fmt.Errorf("create source %q: %w", src.ID, err)
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
@@ -143,6 +143,9 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 		}
 		if n >= MaxSources {
 			return fmt.Errorf("%w: %d sources", ErrTooMany, n)
+		}
+		if err := s.checkParser(ctx, tx, &src.Parser); err != nil {
+			return err
 		}
 		_, err := tx.Exec(ctx,
 			"INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after) VALUES ($1, $2, $3, $4, $5)",
@@ -159,13 +162,16 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 // ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass, ErrBadSilence; khi có lỗi thì không trường nào
 // đổi.
 func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
-	if err := s.check(c.Parser, c.Timezone, c.StorageClass); err != nil {
+	if err := s.check(c.Timezone, c.StorageClass); err != nil {
 		return fmt.Errorf("update source %q: %w", id, err)
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
 		var silent *time.Duration
 		if c.SilentAfter != nil {
 			silent = *c.SilentAfter
+		}
+		if err := s.checkParser(ctx, tx, c.Parser); err != nil {
+			return err
 		}
 		// Con trỏ nil đi tới PostgreSQL thành NULL, và coalesce giữ giá trị đang có. Riêng silent_after thì NULL là một giá trị thật, nên có cờ đi kèm.
 		tag, err := tx.Exec(ctx, `UPDATE siem.sources SET
@@ -241,13 +247,34 @@ FROM siem.sources AS s ORDER BY source_id`)
 	return out, nil
 }
 
-// check từ chối giá trị mà bảng không tự chặn được, trước khi mở giao dịch: parser không có trong
-// binary, múi giờ lạ, lớp ngoài 0 tới 7 (để giá trị quá lớn không thành lỗi mã hoá khó hiểu). Trường
-// nil là không sửa.
-func (s *Store) check(parser, timezone *string, class *int) error {
-	if parser != nil && !slices.Contains(s.parsers, *parser) {
-		return fmt.Errorf("%w %q: this binary has %s", ErrUnknownParser, *parser, strings.Join(s.parsers, ", "))
+// checkParser từ chối parser không có trong binary và cũng không phải parser người vận hành đã thêm. Chạy trong giao
+// dịch ghi nguồn, nên thấy đúng bảng parser lúc đó. Bảng siem.parsers do gói content ghi; ở đây chỉ đọc tên, như một
+// khoá ngoại mà database không khai được vì parser đi kèm không nằm trong bảng. nil là không sửa.
+func (s *Store) checkParser(ctx context.Context, tx pgx.Tx, parser *string) error {
+	if parser == nil || slices.Contains(s.parsers, *parser) {
+		return nil
 	}
+	rows, err := tx.Query(ctx, "SELECT name FROM siem.parsers ORDER BY name")
+	if err != nil {
+		return err
+	}
+	added, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if slices.Contains(added, *parser) {
+		return nil
+	}
+	known := "this binary has " + strings.Join(s.parsers, ", ")
+	if len(added) > 0 {
+		known += "; added here: " + strings.Join(added, ", ")
+	}
+	return fmt.Errorf("%w %q: %s", ErrUnknownParser, *parser, known)
+}
+
+// check từ chối giá trị mà bảng không tự chặn được, trước khi mở giao dịch: múi giờ lạ, lớp ngoài 0 tới 7 (để giá trị
+// quá lớn không thành lỗi mã hoá khó hiểu). Trường nil là không sửa.
+func (s *Store) check(timezone *string, class *int) error {
 	if timezone != nil {
 		// time.LoadLocation nhận "" là UTC, còn "Local" và "localtime" là múi giờ của máy đang chạy:
 		// máy gõ lệnh và máy đọc log hiểu khác nhau, nên cả ba bị từ chối.

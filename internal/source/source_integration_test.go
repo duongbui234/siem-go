@@ -317,3 +317,34 @@ func TestStore_SetRetention(t *testing.T) {
 		t.Errorf("Retention (-muốn +được):\n%s", diff)
 	}
 }
+
+// TestStore_UserParserIsAccepted khoá rằng nguồn khai được parser người vận hành đã thêm, cả lúc tạo lẫn lúc sửa, mà tên
+// không ai có thì vẫn bị từ chối kèm danh sách đủ.
+func TestStore_UserParserIsAccepted(t *testing.T) {
+	t.Parallel()
+	conn := connect(t, testkit.MigratedPostgres(t))
+	store := source.NewStore(conn, parsers)
+	ctx := t.Context()
+	app := source.Source{ID: "app01", Parser: "app-login", Timezone: "UTC"}
+	if err := store.CreateSource(ctx, app); !errors.Is(err, source.ErrUnknownParser) {
+		t.Fatalf("tạo khi parser chưa có: %v", err)
+	}
+	if _, err := conn.Exec(ctx, "INSERT INTO siem.parsers (name, revision) VALUES ('app-login', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateSource(ctx, app); err != nil {
+		t.Fatalf("tạo sau khi thêm parser: %v", err)
+	}
+	if err := store.CreateSource(ctx, bastion); err != nil {
+		t.Fatal(err)
+	}
+	name := "app-login"
+	if err := store.UpdateSource(ctx, bastion.ID, source.Change{Parser: &name}); err != nil {
+		t.Errorf("sửa sang parser người dùng: %v", err)
+	}
+	missing := "khong-co"
+	err := store.UpdateSource(ctx, bastion.ID, source.Change{Parser: &missing})
+	if !errors.Is(err, source.ErrUnknownParser) || !strings.Contains(err.Error(), "this binary has sshd; added here: app-login") {
+		t.Errorf("sửa sang tên lạ: %v", err)
+	}
+}

@@ -48,6 +48,9 @@ type Config struct {
 	Fill *kafkax.Fill
 	// Table là bảng nguồn đang giữ. Bắt buộc. Chưa có bản đầu tiên thì target không đọc Kafka.
 	Table Table
+	// Parsers là bảng parser người dùng đang giữ. Bắt buộc, để quên nối thì không khởi động thay vì lặng lẽ bỏ qua
+	// parser người vận hành đã thêm. Chưa có bản đầu tiên thì target không đọc Kafka.
+	Parsers UserParsers
 	// Group, InputTopic, OutputTopic, DLQTopic là tên thật, đã ghép tiền tố. Bắt buộc: không có
 	// mặc định, để quên truyền thì không khởi động thay vì đọc topic của bản cài khác.
 	Group, InputTopic, OutputTopic, DLQTopic string
@@ -55,6 +58,9 @@ type Config struct {
 
 // ErrNoTable là lỗi tạo target khi thiếu bảng nguồn: lỗi ghép target.
 var ErrNoTable = errors.New("normalizer source table missing")
+
+// ErrNoParsers là lỗi tạo target khi thiếu bảng parser người dùng: lỗi ghép target.
+var ErrNoParsers = errors.New("normalizer user parser table missing")
 
 // ErrNoGate là lỗi tạo target khi thiếu cửa kiểm mã bản cài: lỗi ghép target.
 var ErrNoGate = errors.New("normalizer install gate missing")
@@ -75,14 +81,18 @@ type Service struct {
 	log  *slog.Logger
 	out  string
 	dlq  string
-	// loaded đóng khi bảng nguồn có bản đầu tiên.
-	loaded <-chan struct{}
+	// loaded đóng khi bảng nguồn có bản đầu tiên, parsersLoaded khi bảng parser có.
+	loaded        <-chan struct{}
+	parsersLoaded <-chan struct{}
 }
 
 // New đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
 func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option) (*Service, error) {
 	if cfg.Table == nil {
 		return nil, ErrNoTable
+	}
+	if cfg.Parsers == nil {
+		return nil, ErrNoParsers
 	}
 	if cfg.Group == "" || cfg.InputTopic == "" || cfg.OutputTopic == "" || cfg.DLQTopic == "" {
 		return nil, ErrNoTopics
@@ -113,10 +123,10 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 		prod.Close()
 		return nil, err
 	}
-	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic)}, opts...)
+	opts = append([]Option{WithLogger(log), WithMetrics(m), WithDLQTopic(cfg.DLQTopic), WithUserParsers(cfg.Parsers)}, opts...)
 	return &Service{
 		cons: cons, prod: prod, n: NewNormalizer(NewSources(cfg.Table), cfg.Gate, opts...), fill: cfg.Fill, log: log,
-		out: cfg.OutputTopic, dlq: cfg.DLQTopic, loaded: cfg.Table.Loaded(),
+		out: cfg.OutputTopic, dlq: cfg.DLQTopic, loaded: cfg.Table.Loaded(), parsersLoaded: cfg.Parsers.Loaded(),
 	}, nil
 }
 
@@ -131,9 +141,9 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 }
 
 // consume đọc ingest.raw tới khi ctx bị huỷ (trả nil) hay gặp bản ghi của bản cài khác (trả lỗi, không
-// commit lô đó, ADR-0036 mục 8). Trước khi đọc, nó chờ bảng nguồn có bản đầu tiên: đọc sớm thì mọi
-// nguồn đều "lạ" và cả hàng đợi thành Base Event không parser; log nằm yên trong Kafka thì không mất
-// gì (LLD 03 mục 3.5). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
+// commit lô đó, ADR-0036 mục 8). Trước khi đọc, nó chờ bảng nguồn và bảng parser người dùng có bản đầu tiên: đọc sớm
+// thì mọi nguồn đều "lạ", hay nguồn dùng parser người dùng ra Base Event không parser; log nằm yên trong Kafka thì
+// không mất gì (LLD 03 mục 3.5, LLD 11 mục 3.4). Mỗi lô Poll được xử lý tuần tự theo thứ tự đọc (giữ
 // thứ tự theo partition), produce toàn bộ đầu ra và chờ Kafka xác nhận, rồi mới commit offset
 // của lô (F-04). Sập giữa lô thì lô được đọc lại: events.norm có thêm bản trùng ở offset khác và
 // kho có dòng trùng. event_id không đổi, nên phép đếm theo số event_id khác nhau vẫn đúng
@@ -141,12 +151,15 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 func (s *Service) consume(ctx context.Context, p *health.Probe) error {
 	// Target đã khởi động; thiếu bảng nguồn được /readyz nói riêng, ở phần "snapshot".
 	p.SetReady(true)
-	select {
-	case <-s.loaded:
-	default:
-		s.log.InfoContext(ctx, "waiting for the first source snapshot before reading ingest.raw")
+	for _, loaded := range []<-chan struct{}{s.loaded, s.parsersLoaded} {
 		select {
-		case <-s.loaded:
+		case <-loaded:
+			continue
+		default:
+		}
+		s.log.InfoContext(ctx, "waiting for the first source and parser snapshots before reading ingest.raw")
+		select {
+		case <-loaded:
 		case <-ctx.Done():
 			return nil
 		}
@@ -214,10 +227,11 @@ func (s *Service) waitForRoom(ctx context.Context, p *health.Probe) error {
 // nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record) error {
 	out := make([]outgoing, 0, len(recs))
+	set := s.n.current(ctx) // một tập parser cho cả lô
 	for _, r := range recs {
 		topicID, _ := s.cons.TopicID(r.Topic) // r vừa được đọc, nên mã đã có
 		in := Record{Topic: r.Topic, TopicID: topicID, Partition: r.Partition, Offset: r.Offset, Key: r.Key, Value: r.Value}
-		res, err := s.n.Process(ctx, in)
+		res, err := s.n.process(ctx, in, set)
 		if err != nil {
 			// Tắt giữa lúc chờ một nguồn lạ: bỏ cả lô chưa commit, lần sau đọc lại.
 			if ctx.Err() != nil && errors.Is(err, context.Canceled) {

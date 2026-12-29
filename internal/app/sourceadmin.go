@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
+	"github.com/duongbui234/siem-go/internal/content"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/source"
@@ -45,7 +47,18 @@ func (a sourceAdmin) Options(ctx context.Context) (api.SourceOptions, error) {
 	for class, d := range declared {
 		classes[class] = d.Days
 	}
-	return api.SourceOptions{Parsers: normalize.ParserNames(), Classes: classes, DefaultSilentAfter: source.DefaultSilentAfter}, nil
+	// Parser người dùng cũng phải có trong ô chọn: thiếu thì form sửa của một nguồn đang dùng nó đổi parser mà không ai hay.
+	parsers := normalize.ParserNames()
+	added, err := content.NewParserStore(a.db, parsers, normalize.CheckParser).List(ctx)
+	if err != nil {
+		return api.SourceOptions{}, err
+	}
+	for _, p := range added {
+		if !slices.Contains(parsers, p.Name) {
+			parsers = append(parsers, p.Name)
+		}
+	}
+	return api.SourceOptions{Parsers: parsers, Classes: classes, DefaultSilentAfter: source.DefaultSilentAfter}, nil
 }
 
 // Sources cài api.SourceStore. Vài câu đọc rời nhau, không chung giao dịch: trang chỉ hiển thị, lệch nhau một nhịp thì

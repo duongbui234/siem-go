@@ -20,6 +20,8 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `queue-filling:` | Nhẹ từ 50% hay đầy trong 6 giờ; gấp từ 80% hay đã phải ngừng | Kafka sắp hết chỗ cho phần chưa đọc; ở 90% siem-go ngừng nhận | Như `store-late`. Kho sống lại thì tự vơi | Không chạy `normalizer`; khi siem-go đã chạy, hạ `retention.bytes` của `ingest.raw` (hạ trước thì siem-go không chịu khởi động), rồi gửi log |
 | `queue-unmeasured` | Gấp | Năm phút không đo được hàng đợi | Kafka có trả lời không; tài khoản có quyền Describe không | Mới chỉ bài diễn tập làm được: cắt đường riêng từ `jobs` tới Kafka. Dừng cả ba broker thì tin là `ingest-failing` |
 | `source-silent:` | Nhẹ | Một nguồn ngừng gửi quá ngưỡng của nó | Máy đó có sống không; bộ chuyển log có chạy không. Nguồn vốn thưa log thì `siemctl source health` gợi ý ngưỡng. Cửa nhận vừa hỏng thì siem-go đợi nó thông lại 5 phút rồi mới đổ cho nguồn | Dừng `loggen`, chờ chín phút |
+| `raw-dlq` | Gấp, tự đóng sau 24 giờ | Có dòng log vào `ingest.raw.dlq` thay vì vào kho: parser panic, hay bản ghi không đọc được. Dòng đó không tìm được và không luật nào thấy | Log của `normalizer` nói lý do. Do một parser người dùng thì sửa bằng `siemctl parser update`. Dòng gốc còn nguyên trong topic tới hết hạn giữ của nó | Mới chỉ bài diễn tập làm được: ghi một bản ghi rác vào `ingest.raw` |
+| `parser:` | Gấp | Một parser đã thêm không biên dịch được với bản siem-go đang chạy. `normalizer` giữ bản biên dịch được gần nhất, không có thì dòng của nó vào kho dạng Base Event | Câu báo nói dòng nào sai. `siemctl parser show <tên>`, sửa, rồi `siemctl parser update` | Mới chỉ bài diễn tập làm được: ghi một tệp hỏng vào PostgreSQL |
 | `udp-loss:` | Gấp | Một bản ingest mất từ 0,1% số gói syslog UDP đã tới socket trong 5 phút, ở tải từ 1.000 gói mỗi giây. Gói mất không gửi lại được | Câu báo tách hai số. "Nhân bỏ": bộ đệm nhận đầy, xem cảnh báo `udp receive buffer` lúc khởi động và nới `net.core.rmem_max`, hay máy quá bận. "Không vào được hàng đợi": Kafka chậm hay đầy, xem như `queue-filling:`. Gói mất trên mạng trước khi tới máy không đếm được. Cần không mất thì chuyển thiết bị sang syslog TCP hay TLS | Mở `ingest.syslog_udp_addr`, khai địa chỉ máy gửi, hạ `ingest.queue_bytes` còn 4096, rồi gửi khoảng 2.000 gói mỗi giây trong bảy phút (kịch bản `mat-goi-udp`) |
 
 ## Kho có đủ không
@@ -117,6 +119,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `audit-rewritten`, `audit-chain-broken` và `audit-copy-late` thêm ngày 29/12/2026 (ticket 60) và **chưa có thư thật**: chỉ ba kịch bản `kiem-toan-*` chạy với máy nhận giả. Tin tới sau lúc bài bắt đầu chờ lần lượt 30 giây, 35 giây và 11 phút 30 giây (sự cố trễ nằm chờ 6 phút cho nguyên nhân lộ ra).
 
+`parser:` và `raw-dlq` thêm ngày 30/12/2026 (ticket 08 của 3B) và **chưa có thư thật**: chỉ hai kịch bản `parser-hong` và `log-vao-topic-loi` chạy với máy nhận giả, tin đi sau 35 giây và 1 phút 5 giây. Parser panic thật đi tới `ingest.raw.dlq` đã có bài riêng ở `internal/e2e`, nhưng chưa nối một lượt với tin báo.
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -127,6 +131,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `audit-copy-late` | Kafka không nhận vì trần cỡ bản ghi của một topic bị hạ, không phải vì broker chết |
 | `audit-rewritten`, `audit-chain-broken` | Dòng bị xoá hay sửa bằng tài khoản quản trị của lab; chưa thử một lần khôi phục PostgreSQL thật |
 | `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
+| `raw-dlq` | Bản ghi vào topic lỗi là byte rác ghi thẳng vào `ingest.raw`, không phải một parser panic |
+| `parser:` | Tệp hỏng được ghi thẳng vào PostgreSQL; chưa thử một lần nâng cấp làm một tệp cũ hết biên dịch được |
 | `reconcile-stuck` | Kho bị che bằng một row policy |
 | `reconcile-late` | Mốc cũ được ghi thẳng cho một partition không có thật |
 | `retention-class-` | Số ngày giữ và giờ đổi hạn (lùi hai tiếng) được ghi thẳng vào PostgreSQL |

@@ -783,3 +783,32 @@ func FuzzSnapshotFile(f *testing.F) {
 		}
 	})
 }
+
+// TestSnapshot_MayBeEmpty: phần khai MayBeEmpty được nhận khi không có dòng nào, ngay từ lượt đầu; nhưng đang có rồi mà
+// mất sạch thì vẫn là bản nhỏ đi quá nửa, bị từ chối tới khi được xác nhận (T-33).
+func TestSnapshot_MayBeEmpty(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := newLoader()
+		l.set(1, rows(0, 1))
+		optional := func(v table) []snapshot.Size {
+			return []snapshot.Size{{Name: "sources", N: len(v.Sources), Max: 100, MayBeEmpty: true}}
+		}
+		h, err := snapshot.New(snapshot.Config[table]{Name: "parsers", Dir: t.TempDir(), Install: installA, Loader: l, Sizes: optional},
+			slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(t, h)
+		wantRows(t, h, 0, 1)
+		l.set(2, rows(3, 1))
+		next()
+		wantRows(t, h, 3, 1)
+		l.set(3, rows(0, 1))
+		next()
+		wantRows(t, h, 3, 1)
+		l.with(func() { l.meta.Confirmed = 3 })
+		next()
+		wantRows(t, h, 0, 1)
+	})
+}

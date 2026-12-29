@@ -60,6 +60,10 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source list
        siemctl source health [-config path]
        siemctl source confirm
+       siemctl parser list
+       siemctl parser show <name>
+       siemctl parser add [<file>]
+       siemctl parser update [<file>]
        siemctl source address add|remove <name> -channel udp|tcp -cidr <address-or-range>
        siemctl source address list
        siemctl source cert add <name> -file <pem>
@@ -163,6 +167,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runMigrate(ctx, args[1:], env, out, errOut)
 		case "source":
 			return runSource(ctx, args[1:], env, out, errOut)
+		case "parser":
+			return runParser(ctx, args[1:], env, in, out, errOut)
 		case "token":
 			return runIdentity(ctx, source.KindToken, args[1:], env, out, errOut)
 		case "retention":

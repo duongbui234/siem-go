@@ -35,6 +35,13 @@ type Input struct {
 	ReceivedAt time.Time       // lúc gateway nhận, để suy năm của RFC 3164
 }
 
+// File là tệp YAML của một parser do người vận hành thêm: tên (id trong tệp) và nội dung. Kiểu nằm ở gói này để kho
+// PostgreSQL (internal/content) và Normalizer nói chung một thứ mà không import nhau.
+type File struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+}
+
 // Parser biến một bản ghi thành sự kiện OCSF. Parse không giữ trạng thái giữa các lần gọi.
 //
 // Khi Parse trả lỗi, Event vẫn có thể mang phần đã đọc được trước chỗ hỏng (Time,

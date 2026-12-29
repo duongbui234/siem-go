@@ -55,7 +55,7 @@ Sau đó `runSource` nối PostgreSQL, tạo `Store` với ba parser `[sshd sysl
 
 **Bước 2, giao dịch** (`CreateSource` và `write`, tệp `internal/source/source.go`):
 
-`check(&src.Parser, &src.Timezone, &src.StorageClass)` trả `nil`: cả ba hợp lệ. `CreateSource` gọi `write` với một hàm `fn`; `write` mở giao dịch bằng `pgdb.Transact` (`internal/platform/pgdb/tx.go`) rồi chạy, theo thứ tự:
+`check(&src.Timezone, &src.StorageClass)` trả `nil`: cả hai hợp lệ. Parser được xét bên trong giao dịch (`checkParser`), vì từ 3B nó có thể là parser người vận hành thêm, nằm ở `siem.parsers`. `CreateSource` gọi `write` với một hàm `fn`; `write` mở giao dịch bằng `pgdb.Transact` (`internal/platform/pgdb/tx.go`) rồi chạy, theo thứ tự:
 
 ```go
 tx, err := db.Begin(ctx)                                                       // BEGIN (trong Transact)
@@ -106,7 +106,7 @@ return fmt.Errorf("create source %q: %w", src.ID, constraintError(err))
 // → `create source "bastion": already exists`, và errors.Is(…, ErrExists) đúng
 ```
 
-**Bước 4, mã thoát.** `asUsage` hỏi `errors.Is` với bốn lỗi "giá trị sai". `ErrExists` không nằm trong đó, nên lỗi đi ra nguyên vẹn và `ExitCode` trả 1. Gõ `-parser nginx` thì `check` ở bước 2 trả `ErrUnknownParser`, chưa mở giao dịch nào, và mã thoát là 2.
+**Bước 4, mã thoát.** `asUsage` hỏi `errors.Is` với bốn lỗi "giá trị sai". `ErrExists` không nằm trong đó, nên lỗi đi ra nguyên vẹn và `ExitCode` trả 1. Gõ `-parser nginx` thì `checkParser` ở bước 2 trả `ErrUnknownParser`, giao dịch huỷ cùng số phiên bản vừa tăng, và mã thoát là 2.
 
 ## 3. Khái niệm Go mới
 

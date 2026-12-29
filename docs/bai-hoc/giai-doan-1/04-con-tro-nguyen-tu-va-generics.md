@@ -140,7 +140,7 @@ Bẫy: goroutine còn chạy khi hàm trong bong bóng kết thúc làm test h�
 
 Đã chạy thử trên bản sao của mã (`go test -overlay`). Chạy `go test -race ./internal/snapshot/`.
 
-1. Trong `checkLimits`, đổi `s.N == 0` thành `s.N < 0`. `TestSnapshot_EmptyTable_T33` và `TestSnapshot_NeverHadOne` đỏ.
+1. Trong `checkLimits`, đổi `s.N == 0 && !s.MayBeEmpty` thành `s.N < 0` (lúc viết bài chỉ có `s.N == 0`; `MayBeEmpty` thêm ở 3B cho bảng parser). `TestSnapshot_EmptyTable_T33` và `TestSnapshot_NeverHadOne` đỏ.
 2. Trong `refresh`, bỏ `&& time.Since(h.lastFull) < fullReadEvery`. `TestSnapshot_FullReadEvery60s` đỏ.
 3. Trong `source.Loader.Load`, bỏ `IsoLevel: pgx.RepeatableRead`. `TestLoader_OneMomentInTime` đỏ (chạy `go test -race -tags integration ./internal/source/`): phiên bản và bảng lệch nhau.
 
