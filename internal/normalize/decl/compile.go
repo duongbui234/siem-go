@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ const (
 	maxSource  = 64 << 10
 	maxCases   = 200
 	maxReaders = 3
+	// maxRegexSize là tổng số lệnh của mọi regex trong một tệp sau khi biên dịch. RE2 chạy tuyến tính theo độ dài dòng
+	// nhưng nhân với cỡ biểu thức: đo ngày 30/12/2026, một regex 2.000 lệnh mất 4,4 s trên một dòng 256 KiB, mà một tệp
+	// được 200 ca. sshd đi kèm dùng 124 lệnh.
+	maxRegexSize = 5000
 )
 
 // Hình của id và phiên bản. id đi vào cấu hình nguồn, nhãn metric và cột parser; phiên bản đi vào cột parser_version,
@@ -47,7 +52,7 @@ func Compile(src []byte) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	top, err := fields(root, "id", "version", "author", "license", "read", "cases", "core", "samples")
+	top, err := fields(root, "id", "version", "author", "license", "read", "cases", "core")
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +82,7 @@ func Compile(src []byte) (*Program, error) {
 		return nil, err
 	}
 	n := len(c.slots)
+	p.branches = c.branches
 	p.pool.New = func() any { return &frame{slots: make([]string, n)} }
 	return p, nil
 }
@@ -207,7 +213,27 @@ func checkReaders(root, n *yaml.Node) error {
 
 // compiler giữ bảng ô chung của cả tệp: mỗi tên trường đọc được hay nhóm regex một chỉ số.
 type compiler struct {
-	slots map[string]int
+	slots     map[string]int
+	branches  []string // mọi nhánh của tệp, theo thứ tự trong tệp; cổng kiểm đòi mẫu đi qua đủ
+	regexSize int      // số lệnh của các regex đã nhận, để giữ maxRegexSize
+}
+
+// addRegexSize cộng cỡ chương trình của expr vào tổng của tệp và từ chối khi quá maxRegexSize. Dịch y như
+// regexp.Compile làm, nên số đo đúng thứ sẽ chạy; làm trước regexp.Compile để biểu thức quá cỡ không được giữ lại.
+func (c *compiler) addRegexSize(expr string) error {
+	tree, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return fmt.Errorf("bad regular expression: %w", err)
+	}
+	prog, err := syntax.Compile(tree.Simplify())
+	if err != nil {
+		return fmt.Errorf("bad regular expression: %w", err)
+	}
+	if c.regexSize += len(prog.Inst); c.regexSize > maxRegexSize {
+		return fmt.Errorf("the regular expressions of this file compile to more than %d instructions; shorten the repeats",
+			maxRegexSize)
+	}
+	return nil
 }
 
 // slot trả chỉ số của tên, cấp mới ở lần đầu.
@@ -256,6 +282,8 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	if cp.name, err = required(n, m, "name"); err != nil {
 		return cp, err
 	}
+	cp.branch = fmt.Sprintf("case %q", cp.name)
+	c.branches = append(c.branches, cp.branch)
 	for _, key := range []string{"when", "class", "activity", "set"} {
 		if m[key] == nil {
 			return cp, at(n, "case %q: missing key %q", cp.name, key)
@@ -285,7 +313,7 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		return cp, err
 	}
 	for i, name := range names {
-		s, err := c.step(name, specs[i], readable)
+		s, err := c.step(cp.branch, name, specs[i], readable)
 		if err != nil {
 			return cp, err
 		}
@@ -357,6 +385,9 @@ func (c *compiler) regex(n *yaml.Node, cp *caseProgram) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := c.addRegexSize(expr); err != nil {
+		return nil, at(n, "%v", err)
+	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
 		return nil, at(n, "bad regular expression: %v", err)
@@ -376,8 +407,9 @@ func (c *compiler) regex(n *yaml.Node, cp *caseProgram) ([]string, error) {
 	return names, nil
 }
 
-// step biên dịch một dòng của set thành closure ghi đúng một trường. key là nút tên trường, n là nút cách lấy giá trị.
-func (c *compiler) step(key, n *yaml.Node, readable []string) (step, error) {
+// step biên dịch một dòng của set thành closure ghi đúng một trường. branch là tên nhánh của ca đang biên dịch, key là
+// nút tên trường, n là nút cách lấy giá trị.
+func (c *compiler) step(branch string, key, n *yaml.Node, readable []string) (step, error) {
 	name := key.Value
 	t, ok := targetFor(name)
 	if !ok {
@@ -416,10 +448,21 @@ func (c *compiler) step(key, n *yaml.Node, readable []string) (step, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Mỗi giá trị của bảng là một nhánh riêng: bảng sai ở một giá trị chỉ lộ khi có mẫu mang đúng giá trị đó.
+		taken := make(map[string]string, len(table))
+		for i := 0; i < len(m["map"].Content); i += 2 { // mapping của YAML xếp khoá, giá trị xen kẽ
+			key := m["map"].Content[i].Value
+			taken[key] = fmt.Sprintf("%s: map value %q of %s", branch, key, name)
+			c.branches = append(c.branches, taken[key])
+		}
 		// Giá trị không có trong bảng thì bỏ trường: sáu cổng là nơi bắt bảng thiếu.
 		return func(f *frame, ev *ocsf.Event) error {
-			if v, ok := table[f.slots[idx]]; ok {
+			s := f.slots[idx]
+			if v, ok := table[s]; ok {
 				t.set(ev, v)
+				if f.visit != nil {
+					f.visit(taken[s])
+				}
 			}
 			return nil
 		}, nil

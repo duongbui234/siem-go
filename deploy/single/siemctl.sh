@@ -32,10 +32,19 @@ if [ -z "$host" ]; then
     smoke\ *) set -- smoke -config /etc/siem-go/siem.yaml "${@:2}" ;;
     query\ *) set -- query -config /etc/siem-go/siem.yaml "${@:2}" ;;
   esac
-  # Tệp parser nằm trên máy chủ, container không thấy nó: đưa nội dung vào qua stdin.
+  # Tệp parser và tệp mẫu nằm trên máy chủ, container không thấy chúng: đưa nội dung vào qua stdin, ngăn bằng một byte
+  # NUL. Không nêu tệp mẫu thì lấy tệp cùng tên đuôi .ndjson, nếu có.
   case "$1 ${2:-}" in
-    "parser add" | "parser update")
-      if [ $# -eq 3 ] && [ "$3" != - ]; then exec "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2" <"$3"; fi ;;
+    "parser add" | "parser update" | "parser test")
+      if [ $# -ge 3 ] && [ $# -le 4 ] && [ "$3" != - ]; then
+        case ${3##*/} in *.*) samples=${3%.*}.ndjson ;; *) samples=$3.ndjson ;; esac
+        samples=${4:-$samples}
+        if [ ! -r "$3" ]; then echo "siemctl: không đọc được $3" >&2; exit 1; fi
+        if [ $# -eq 4 ] && [ ! -r "$samples" ]; then echo "siemctl: không đọc được $samples" >&2; exit 1; fi
+        { cat -- "$3"; printf '\0'; if [ -r "$samples" ]; then cat -- "$samples"; fi; } |
+          "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2"
+        exit
+      fi ;;
   esac
   exec "$here/compose.sh" "$dir" --progress quiet run --rm siemctl "$@"
 fi

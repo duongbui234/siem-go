@@ -1,9 +1,10 @@
 # LLD 11. Nội dung đi kèm và cài bằng một lệnh (đợt A)
 
-**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.4 (bộ chạy parser và parser người dùng, ticket 05, 06, 08) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (sáu cổng và che bí mật, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
+**Trạng thái:** Bản nháp đang viết theo từng khối. Mục 3.1 tới 3.5 (bộ chạy parser, parser người dùng và sáu cổng, ticket 05, 06, 08, 09) đủ tiêu chí và đã viết theo uỷ quyền ngày 27/12/2026. Các khối còn lại của đợt A (che bí mật, 3B.2, 3B.3, 3B.7, 3B.8, 3B.9, 3B.10) được thêm vào đây **trước** ticket đầu tiên của chúng.
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (3):** mục 3.5, sáu cổng (ticket 09); trần cỡ regex.
 **Thay đổi 30/12/2026 (2):** mục 3.4, parser người dùng (ticket 08).
 **Thay đổi 30/12/2026:** bản đầu, phần bộ chạy parser.
 
@@ -137,6 +138,40 @@ Service.handle: đầu mỗi lô lấy tập parser một lần → cả lô dù
 - **Khởi động:** `normalizer` chờ cả bản chụp nguồn lẫn bản chụp parser rồi mới đọc Kafka. Bảng parser rỗng vẫn là một bản chụp hợp lệ (`snapshot.Size.MayBeEmpty`). `/readyz` có phần riêng `parsers` cạnh `snapshot`, chỉ ở tiến trình chạy `normalizer`. **Cái mất:** lần khởi động đầu sau khi nâng cấp mà PostgreSQL chết thì `normalizer` chờ, vì đĩa chưa có `parsers.snapshot`; log nằm yên trong Kafka. Với `-target=all`, `/readyz` của cả tiến trình cũng 503 trong lúc đó, dù `ingest` vẫn nhận được bằng bản chụp nguồn trên đĩa.
 - **Nguồn khai parser người dùng:** `source.Store` nhận tên đi kèm, hoặc tên có trong `siem.parsers` đọc trong cùng giao dịch. Ô chọn parser trên web gồm cả hai.
 
+### 3.5 Sáu cổng
+
+Một parser chỉ được chạy khi qua sáu cổng của ADR-0032. `internal/normalize/gate` là một hàm thuần nhận tệp parser, tệp mẫu và mẫu của bản đang chạy; CI, `siemctl parser test` và lúc thêm hay sửa gọi cùng hàm đó.
+
+```text
+gate.Run(tệp, mẫu, mẫu bản trước) → sáu kết quả, mỗi cổng một danh sách lỗi
+  1 biên dịch được                       decl.Compile; hỏng thì năm cổng sau tính là hỏng
+  2 chạy mẫu và rác trong trần           không panic, cả sáu cổng trong 10 giây
+  3 mỗi mẫu ra đúng và đủ trường OCSF    class_uid, activity_id, severity_id khác 0; 3002 cần user.name; 4001 cần dst_endpoint
+  4 giá trị lấy từ dòng                  đổi chỗ hay thay IP trong dòng thì src/dst đi theo; ít nhất hai giờ khác nhau;
+                                         mọi ca và mọi giá trị của map có mẫu; 50 dòng rác không dòng nào đọc được
+  5 không bỏ sót giá trị                 ít nhất 80% IP, người dùng, máy viết trong mẫu nằm ở một trường
+  6 mẫu cũ vẫn ra trường cũ              chỉ khi sửa một parser đã có
+```
+
+**Tệp mẫu** là NDJSON, mỗi dòng một đối tượng: `line` là dòng thô, `event` là các trường phải ra, tên như trong tệp parser. `source`, `license` bắt buộc với parser đi kèm (F-22). `received_at` là giờ nhận giả; bỏ trống thì là cuối năm 2026, nên dòng RFC 3164 ra cùng kết quả dù kiểm ngày nào. Mẫu của parser đi kèm ở `content/parsers/samples/<id>.ndjson`, nằm trong binary để `parser list` chạy được cổng trên máy đã cài. Khoá lạ trong mẫu là lỗi.
+
+**Mẫu phải nói chuyện gì đã xảy ra.** `event` bắt buộc có `class_uid` và `activity_id`, và `status_id` khi parser ghi nó. ADR-0032 đòi “loại hành động không phải hằng số”; máy không tự biết dòng nào là đăng nhập hỏng, nên người viết mẫu nói và cổng 3 so từng dòng. Đòi các mẫu ra ít nhất hai hành động thì loại log chỉ có một việc (log truy vấn DNS) không bao giờ qua. **Cái mất:** người viết sai cả parser lẫn mẫu theo cùng một kiểu thì cổng không thấy.
+
+**Ghi vết nhánh.** `decl.Program.Branches` kể mọi ca và mọi giá trị của mọi `map`; `Program.Trace` chạy như `Parse` và báo nhánh đã đi qua. Cổng 4 đòi mẫu đi qua hết: nhánh không mẫu nào chạm là chỗ ánh xạ sai nằm yên.
+
+**Lúc nào chạy:**
+
+| Nơi | Chạy | Hỏng thì |
+|---|---|---|
+| CI (`TestContentParsers_F21`) | Mọi parser đi kèm; thiếu tệp mẫu cũng đỏ | Không phát hành |
+| `siemctl parser test <tệp> [<mẫu>]` | Năm cổng đầu, không đụng bản cài | Mã thoát khác 0 |
+| `parser add`, `parser update` | Trước giao dịch; cổng 6 chạy trong giao dịch, sau khi khoá, vì cần mẫu của đúng bản đang chạy | Không ghi gì, không có dòng kiểm toán |
+| `parser list` | Chạy lại cho bản đang chạy bằng binary đang chạy | In `4/6`; `normalizer` vẫn chạy bản đó |
+
+`normalizer` không chạy cổng: nó chỉ biên dịch (mục 3.4). Vì vậy một binary mới siết cổng không làm parser đang chạy ngừng đọc log.
+
+`siemctl.sh` của bản cài chạy lệnh trong container, không thấy tệp trên máy chủ, nên gửi tệp parser, một byte NUL, rồi tệp mẫu qua stdin. Không nêu tệp mẫu thì lấy tệp cùng tên đuôi `.ndjson`.
+
 ## 4. Dữ liệu
 
 Migration `00042_parser.sql`:
@@ -157,7 +192,9 @@ CREATE TABLE siem.parser_versions (
 );
 ```
 
-`siem_app` chỉ đọc hai bảng. Ticket 09 thêm cột kết quả sáu cổng và quyền ghi cho `siem_api`.
+Migration `00043_parser_mau.sql` thêm cột `samples text NOT NULL DEFAULT ''` (tối đa 256 KiB) vào `parser_versions`: cổng 6 cần mẫu của bản đang chạy. Kết quả cổng **không** được lưu, khác dòng 3B.1 của kế hoạch: lúc ghi thì luôn là 6/6, còn binary sau siết cổng thì số đã lưu nói sai; `parser list` chạy lại.
+
+`siem_app` chỉ đọc hai bảng. Quyền ghi cho `siem_api` thêm cùng màn hình thử parser (ticket 35).
 
 ## 5. Trần
 
@@ -167,8 +204,11 @@ CREATE TABLE siem.parser_versions (
 | Số ca một tệp | 200 | Lỗi biên dịch |
 | Bộ đọc nối nhau | 3 (hôm nay chỉ `syslog`) | Lỗi biên dịch |
 | Alias YAML | Không cho | Lỗi biên dịch |
+| Tổng cỡ mọi regex của một tệp | 5.000 lệnh sau biên dịch (`sshd` dùng 124) | Lỗi biên dịch |
+| Tệp mẫu | 256 KiB, 500 mẫu, mỗi dòng 16 KiB | Hỏng cổng 2 |
+| Sáu cổng cho một parser | 10 giây, hỏi giữa các dòng | Hỏng cổng 2 |
 | Số parser người dùng | 200 | Lệnh `add` bị từ chối; bản chụp vượt trần bị từ chối |
-| Thời gian khớp một regex | Tuyến tính theo độ dài dòng (RE2); dòng đã bị cắt ở 256 KiB | T-09 |
+| Thời gian khớp một regex | Tuyến tính theo độ dài dòng (RE2) nhân cỡ biểu thức; dòng đã bị cắt ở 256 KiB | T-09 |
 
 ## 6. Khi lỗi
 
@@ -176,6 +216,7 @@ CREATE TABLE siem.parser_versions (
 |---|---|---|
 | Tệp đi kèm không biên dịch được | Tiến trình panic lúc dựng `Normalizer` | Lỗi của bản phát hành; bài thử biên dịch mọi tệp nên CI chặn trước |
 | Parser panic | Bản ghi vào `ingest.raw.dlq`, sự cố ở `siemctl issues` | `recover` của `safeParse`; việc `raw-dlq-check` |
+| Tệp hay mẫu không qua cổng | Lệnh in cổng nào và vì sao, mã thoát khác 0 | Không ghi gì. Lời báo có thể chép giá trị từ dòng mẫu: nó chỉ đi ra terminal của người đưa mẫu, không vào log hay nhật ký kiểm toán |
 | PostgreSQL chết | `normalizer` chạy tiếp bằng `parsers.snapshot` | Báo động "bản chụp cũ" sau 15 phút, như bảng nguồn |
 
 ## 7. Quan sát
@@ -209,18 +250,27 @@ CREATE TABLE siem.parser_versions (
 | `normalizer` đang chạy nhận parser mới và bản sửa, không mất dòng | `TestNormalizer_PicksUpUserParser_INV11` | 08 |
 | Báo động tệp hỏng và log vào topic lỗi | `TestParserCheck_Ticket08`, `TestRawDLQCheck_Ticket08`, kịch bản diễn tập `parser-hong`, `log-vao-topic-loi` | 08 |
 
+| Mỗi cổng bắt đúng lỗi của nó; mẫu cũ | `TestGates_EachCatches`, `TestRun_OutOfTime` | 09 |
+| Mọi parser đi kèm qua sáu cổng, có nguồn và giấy phép | `TestContentParsers_F21` | 09 |
+| Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |
+| Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
+
 ## 10. Phương án đã loại
 
 - **Đọc lại cấu hình ở mỗi dòng** (cây thao tác duyệt lúc chạy): chậm hơn và mọi lỗi tên trường chỉ lộ khi có log.
 - **Ngôn ngữ biểu thức** (Starlark, CEL, hay tự viết): G3B-5 đã chốt tập đóng.
+- **Lưu kết quả cổng cạnh bản parser:** xem mục 4.
+- **Mẫu nằm trong tệp parser** (khoá `samples`): tệp chạy và tệp thử đổi vì lý do khác nhau, và 64 KiB không đủ cho cả hai.
+- **Đo thời gian mỗi dòng thay vì trần cỡ regex:** `normalizer` không có chỗ nào dừng một lần khớp đang chạy.
 - **Sinh mã Go từ YAML lúc build:** nhanh nhất, nhưng parser người dùng thêm khi đang chạy (ticket 08) không chạy được bằng đường đó, thành hai đường.
 
 ## 11. Nợ và việc còn mở
 
 - Phép thử 6 (UDP ở mạng máy chủ) và 7 (GeoIP) làm trước mục 3B.10 và 3B.3.
 - ADR cho giá trị "đọc được, chưa có lớp" (TD-39) viết ở ticket 07.
-- Cỡ chương trình của một regex chưa có trần riêng. RE2 tuyến tính theo độ dài dòng nhưng nhân với cỡ biểu thức, nên một tệp 64 KiB đầy lặp `{1000}` làm mỗi dòng rất chậm. Tệp đi kèm do ta viết; trước khi nhận tệp của người dùng, ticket 09 đo và đặt trần.
+- Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
+- Cổng 4 và 5 chưa nói gì về tiến trình cha với con vì `ocsf` chưa có trường tiến trình. Ticket thêm trường đó (12, 13) thêm cả phép thử đổi chỗ và giá trị tiến trình vào cổng.
 
 ## 12. Cần ddevtk xem
 
-Người viết tự chọn: parser người dùng không được trùng tên parser đi kèm (sửa bản đi kèm là thêm một bản tên khác); `normalizer` chờ bản chụp parser trước khi đọc; `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` mới chỉ được lưu, ticket 36 mới dùng.
+Người viết tự chọn: parser người dùng không được trùng tên parser đi kèm (sửa bản đi kèm là thêm một bản tên khác); `normalizer` chờ bản chụp parser trước khi đọc; `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` mới chỉ được lưu, ticket 36 mới dùng; cổng 4 kiểm “hành động không phải hằng số” bằng cách bắt mẫu khai hành động (mục 3.5), yếu hơn một phép thử tự động.

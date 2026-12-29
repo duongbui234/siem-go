@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/content"
 	"github.com/duongbui234/siem-go/internal/monitor"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/normalize/gate"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -49,7 +50,7 @@ func (a sourceAdmin) Options(ctx context.Context) (api.SourceOptions, error) {
 	}
 	// Parser người dùng cũng phải có trong ô chọn: thiếu thì form sửa của một nguồn đang dùng nó đổi parser mà không ai hay.
 	parsers := normalize.ParserNames()
-	added, err := content.NewParserStore(a.db, parsers, normalize.CheckParser).List(ctx)
+	added, err := content.NewParserStore(a.db, parsers, gate.Check).List(ctx)
 	if err != nil {
 		return api.SourceOptions{}, err
 	}

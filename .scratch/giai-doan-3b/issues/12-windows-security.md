@@ -15,4 +15,5 @@
 - [ ] `TestWinEvent_XML` cho các mã ở trên
 - [ ] `FuzzWinEvent_T09`: XML bất kỳ không panic, không quá trần độ sâu và kích cỡ
 - [ ] Không dùng `Unmarshal` cho dữ liệu người lạ gửi
+- [ ] Thêm trường tiến trình thì cổng 4 thử đổi chỗ tiến trình cha và con, cổng 5 tính cả tiến trình (LLD 11 mục 11)
 - [ ] Phép thử 4 (máy Windows thật) chưa làm thì ghi rõ trong tệp mẫu và ticket này

@@ -30,7 +30,7 @@ func TestParserCheck_Ticket08(t *testing.T) {
 
 	const good = "id: lanh\nversion: 1.0.0\nauthor: a\nlicense: MIT\nread: [syslog]\ncases:\n  - name: ca\n" +
 		"    when: {field: msg, eq: x}\n    class: 3002\n    activity: 1\n    set: {}\n"
-	if _, err := content.NewParserStore(conn, nil, normalize.CheckParser).Add(ctx, []byte(good)); err != nil {
+	if _, err := content.NewParserStore(conn, nil, compileOnly).Add(ctx, []byte(good), nil); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := job.Run(ctx, nil); err != nil || len(out.Problems) != 0 {
@@ -49,3 +49,6 @@ func TestParserCheck_Ticket08(t *testing.T) {
 		t.Fatalf("parser hỏng: %+v, %v; muốn một sự cố gấp parser:hong", out.Problems, err)
 	}
 }
+
+// compileOnly đứng thay sáu cổng ở bài này: bài cần một parser nằm trong bảng, không thử cổng.
+func compileOnly(src, _, _ []byte) (string, string, error) { return normalize.CheckParser(src) }

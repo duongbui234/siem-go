@@ -23,9 +23,10 @@ import (
 // shipped là tên các parser đi kèm giả của bài: kho chỉ so tên.
 var shipped = []string{"sshd", "syslog5424"}
 
-// check đứng thay trình biên dịch: kho chỉ cần id, phiên bản và lỗi của nó. Tệp thiếu dòng "version:" là tệp hỏng.
-// Trình biên dịch thật được thử ở gói normalize và qua siemctl.
-func check(src []byte) (string, string, error) {
+// check đứng thay sáu cổng: kho chỉ cần id, phiên bản và lỗi của chúng. Tệp thiếu dòng "version:" là tệp hỏng, mẫu
+// "bad" là mẫu hỏng, còn "keep:X" ở mẫu của bản trước đòi tệp mới còn chứa X (cổng 6). Sáu cổng thật được thử ở gói
+// normalize/gate và qua siemctl.
+func check(src, samples, previous []byte) (string, string, error) {
 	var name, ver string
 	for line := range strings.SplitSeq(string(src), "\n") {
 		if v, ok := strings.CutPrefix(line, "id: "); ok {
@@ -37,6 +38,12 @@ func check(src []byte) (string, string, error) {
 	}
 	if name == "" || ver == "" {
 		return name, ver, errors.New("line 1: missing key")
+	}
+	if string(samples) == "bad" {
+		return name, ver, errors.New("gate 3: samples do not match")
+	}
+	if want, ok := strings.CutPrefix(string(previous), "keep:"); ok && !strings.Contains(string(src), want) {
+		return name, ver, errors.New("gate 6: old samples no longer match")
 	}
 	return name, ver, nil
 }
@@ -90,11 +97,11 @@ func TestParserStore_AddUpdate_T13(t *testing.T) {
 	ctx := t.Context()
 	before := version(t, conn)
 
-	added, err := store.Add(ctx, parserFile("nginx-login", "1.0.0"))
+	added, err := store.Add(ctx, parserFile("nginx-login", "1.0.0"), []byte("keep:when"))
 	if err != nil || added.Name != "nginx-login" || added.Version != "1.0.0" || added.Revision != 1 || added.UpdatedAt.IsZero() {
 		t.Fatalf("Add = %+v, %v", added, err)
 	}
-	updated, err := store.Update(ctx, parserFile("nginx-login", "1.0.1"))
+	updated, err := store.Update(ctx, parserFile("nginx-login", "1.0.1"), []byte("keep:when"))
 	if err != nil || updated.Revision != 2 || updated.Version != "1.0.1" {
 		t.Fatalf("Update = %+v, %v", updated, err)
 	}
@@ -103,12 +110,24 @@ func TestParserStore_AddUpdate_T13(t *testing.T) {
 		write func() error
 		want  error
 	}{
-		{"thêm lại id đã có", func() error { _, err := store.Add(ctx, parserFile("nginx-login", "2.0.0")); return err }, content.ErrExists},
-		{"thêm id của parser đi kèm", func() error { _, err := store.Add(ctx, parserFile("sshd", "9.0.0")); return err }, content.ErrShipped},
-		{"sửa parser đi kèm", func() error { _, err := store.Update(ctx, parserFile("sshd", "9.0.0")); return err }, content.ErrShipped},
-		{"sửa id chưa có", func() error { _, err := store.Update(ctx, parserFile("la", "1.0.0")); return err }, content.ErrUnknown},
-		{"sửa mà tệp y hệt", func() error { _, err := store.Update(ctx, parserFile("nginx-login", "1.0.1")); return err }, content.ErrUnchanged},
-		{"tệp không biên dịch được", func() error { _, err := store.Add(ctx, []byte("id: hong\n")); return err }, content.ErrInvalid},
+		{"thêm lại id đã có", func() error { _, err := store.Add(ctx, parserFile("nginx-login", "2.0.0"), nil); return err }, content.ErrExists},
+		{"thêm id của parser đi kèm", func() error { _, err := store.Add(ctx, parserFile("sshd", "9.0.0"), nil); return err }, content.ErrShipped},
+		{"id đi kèm được báo trước lỗi mẫu", func() error { _, err := store.Add(ctx, parserFile("sshd", "9.0.0"), []byte("bad")); return err }, content.ErrShipped},
+		{"sửa parser đi kèm", func() error { _, err := store.Update(ctx, parserFile("sshd", "9.0.0"), nil); return err }, content.ErrShipped},
+		{"sửa id chưa có", func() error { _, err := store.Update(ctx, parserFile("la", "1.0.0"), nil); return err }, content.ErrUnknown},
+		{"sửa mà tệp và mẫu y hệt", func() error {
+			_, err := store.Update(ctx, parserFile("nginx-login", "1.0.1"), []byte("keep:when"))
+			return err
+		}, content.ErrUnchanged},
+		{"bản mới không còn khớp mẫu cũ (cổng 6)", func() error {
+			_, err := store.Update(ctx, []byte("id: nginx-login\nversion: 2.0.0\n"), nil)
+			return err
+		}, content.ErrInvalid},
+		{"mẫu không qua cổng", func() error {
+			_, err := store.Update(ctx, parserFile("nginx-login", "1.0.2"), []byte("bad"))
+			return err
+		}, content.ErrInvalid},
+		{"tệp không biên dịch được", func() error { _, err := store.Add(ctx, []byte("id: hong\n"), nil); return err }, content.ErrInvalid},
 	} {
 		if err := tt.write(); !errors.Is(err, tt.want) {
 			t.Errorf("%s: lỗi %v, muốn %v", tt.name, err, tt.want)
@@ -133,6 +152,9 @@ func TestParserStore_AddUpdate_T13(t *testing.T) {
 	if src, err := store.Source(ctx, "nginx-login"); err != nil || !strings.Contains(src, "version: 1.0.1") {
 		t.Errorf("Source = %q, %v", src, err)
 	}
+	if samples, err := store.Samples(ctx, "nginx-login"); err != nil || samples != "keep:when" {
+		t.Errorf("Samples = %q, %v", samples, err)
+	}
 	if _, err := store.Source(ctx, "la"); !errors.Is(err, content.ErrUnknown) {
 		t.Errorf("Source của id lạ: %v", err)
 	}
@@ -147,7 +169,7 @@ func TestParserStore_Ceiling(t *testing.T) {
 	if _, err := conn.Exec(ctx, "INSERT INTO siem.parsers (name, revision) SELECT 'p' || i, 1 FROM generate_series(1, $1) AS i", content.MaxParsers); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := content.NewParserStore(conn, shipped, check).Add(ctx, parserFile("thua", "1.0.0")); !errors.Is(err, content.ErrTooMany) {
+	if _, err := content.NewParserStore(conn, shipped, check).Add(ctx, parserFile("thua", "1.0.0"), nil); !errors.Is(err, content.ErrTooMany) {
 		t.Errorf("Add khi đã đủ: %v, muốn ErrTooMany", err)
 	}
 }
@@ -158,7 +180,7 @@ func TestAppRole_ReadsParsersOnly_T13(t *testing.T) {
 	t.Parallel()
 	admin := testkit.MigratedPostgres(t)
 	testkit.InstallPostgres(t, admin)
-	if _, err := content.NewParserStore(connect(t, admin), shipped, check).Add(t.Context(), parserFile("app", "1.0.0")); err != nil {
+	if _, err := content.NewParserStore(connect(t, admin), shipped, check).Add(t.Context(), parserFile("app", "1.0.0"), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"siem_app", "siem_api"} {

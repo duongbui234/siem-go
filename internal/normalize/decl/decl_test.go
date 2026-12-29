@@ -124,6 +124,16 @@ func TestCompile_Limits(t *testing.T) {
 		src := cases(1) + "#"
 		return src + strings.Repeat("x", n-len(src))
 	}
+	// regexes dựng mỗi ca một regex là n chữ thường; regex như vậy biên dịch ra n+2 lệnh.
+	regexes := func(sizes ...int) string {
+		var b strings.Builder
+		b.WriteString(header + "cases:\n")
+		for i, n := range sizes {
+			fmt.Fprintf(&b, "  - {name: c%d, when: {field: msg, regex: '%s'}, class: 3002, activity: 1, set: {}}\n",
+				i, strings.Repeat("a", n))
+		}
+		return b.String()
+	}
 	// readers thay danh sách bộ đọc bằng n bộ.
 	readers := func(n int) string {
 		return strings.Replace(cases(1), "[syslog]", "["+strings.TrimSuffix(strings.Repeat("syslog,", n), ",")+"]", 1)
@@ -135,6 +145,9 @@ func TestCompile_Limits(t *testing.T) {
 		{"file over limit", sized(64<<10 + 1), "larger than 65536 bytes"},
 		{"cases at limit", cases(200), ""},
 		{"cases over limit", cases(201), "at most 200 cases"},
+		{"regex size at limit", regexes(4998), ""},
+		{"regex size over limit", regexes(4999), "more than 5000 instructions"},
+		{"regex sizes add up over cases", regexes(2500, 2500), "more than 5000 instructions"},
 		{"three readers are within the cap", readers(3), "only [syslog]"},
 		{"four readers", readers(4), "at most 3 readers"},
 	}

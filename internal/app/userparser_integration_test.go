@@ -40,6 +40,10 @@ cases:
 `, version))
 }
 
+// withoutGates đứng thay sáu cổng ở bài này: bài thử việc đổi parser khi đang chạy, không thử cổng, nên chỉ cần tệp biên
+// dịch được.
+func withoutGates(src, _, _ []byte) (string, string, error) { return normalize.CheckParser(src) }
+
 // TestNormalizer_PicksUpUserParser_INV11: nguồn khai parser vừa thêm được đọc bằng nó mà không phải khởi động lại gì; sửa
 // parser giữa lúc log đang tới thì vài giây sau bản mới có hiệu lực, và số sự kiện ra đúng bằng số dòng đã đưa vào.
 func TestNormalizer_PicksUpUserParser_INV11(t *testing.T) {
@@ -51,8 +55,8 @@ func TestNormalizer_PicksUpUserParser_INV11(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
-	parsers := content.NewParserStore(conn, normalize.ParserNames(), normalize.CheckParser)
-	if _, err := parsers.Add(t.Context(), myParser("1.0.0")); err != nil {
+	parsers := content.NewParserStore(conn, normalize.ParserNames(), withoutGates)
+	if _, err := parsers.Add(t.Context(), myParser("1.0.0"), nil); err != nil {
 		t.Fatalf("thêm parser: %v", err)
 	}
 	seedSource(t, db, source.Source{ID: "web-09", Parser: "sshd-rieng", Timezone: "UTC"})
@@ -100,7 +104,7 @@ func TestNormalizer_PicksUpUserParser_INV11(t *testing.T) {
 		t.Fatalf("parser_version = %q, muốn 1.0.0", seen[0])
 	}
 
-	if _, err := parsers.Update(t.Context(), myParser("1.0.1")); err != nil {
+	if _, err := parsers.Update(t.Context(), myParser("1.0.1"), nil); err != nil {
 		t.Fatalf("sửa parser: %v", err)
 	}
 	sent := 1

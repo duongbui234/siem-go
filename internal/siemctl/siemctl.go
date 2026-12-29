@@ -62,8 +62,10 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source confirm
        siemctl parser list
        siemctl parser show <name>
-       siemctl parser add [<file>]
-       siemctl parser update [<file>]
+       siemctl parser samples <name>
+       siemctl parser test [<file> [<samples>]]
+       siemctl parser add [<file> [<samples>]]
+       siemctl parser update [<file> [<samples>]]
        siemctl source address add|remove <name> -channel udp|tcp -cidr <address-or-range>
        siemctl source address list
        siemctl source cert add <name> -file <pem>

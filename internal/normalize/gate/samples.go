@@ -1,0 +1,90 @@
+package gate
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+// Trần của tệp mẫu: cả tệp đi vào một dòng PostgreSQL và được chạy lại mỗi lần kiểm.
+const (
+	// MaxSamplesSize là số byte lớn nhất của một tệp mẫu.
+	MaxSamplesSize = 256 << 10
+	maxSamples     = 500
+	maxLine        = 16 << 10
+)
+
+// defaultReceived là giờ nhận giả cho mẫu không ghi received_at: cuối năm 2026, nên giờ kiểu RFC 3164 (không có năm) của
+// mọi tháng đều được suy là năm 2026 và mẫu ra cùng kết quả dù kiểm vào ngày nào.
+var defaultReceived = time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+
+// Sample là một dòng mẫu của parser: dòng thô và sự kiện mà nó phải ra.
+type Sample struct {
+	Line string `json:"line"`
+	// Event là các trường phải có trong sự kiện, tên như trong tệp parser ("user.name", "src_endpoint.ip"). class_uid và
+	// activity_id bắt buộc, status_id bắt buộc khi parser ghi nó (cổng 3). Trường khác không nêu thì không bị xét. "time"
+	// viết được dạng RFC 3339.
+	Event map[string]any `json:"event"`
+	// Source và License nói dòng này từ đâu ra. Bắt buộc với mẫu của parser đi kèm (F-22).
+	Source  string `json:"source,omitempty"`
+	License string `json:"license,omitempty"`
+	// ReceivedAt là giờ nhận giả; bỏ trống thì defaultReceived.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
+}
+
+// ParseSamples đọc tệp mẫu NDJSON: mỗi dòng không trống là một Sample. Khoá lạ là lỗi, để một chữ gõ nhầm ("evnet")
+// không thành một mẫu không đòi gì. Lỗi nêu số dòng của tệp. Không có mẫu nào cũng là lỗi.
+func ParseSamples(data []byte) ([]Sample, error) {
+	if len(data) > MaxSamplesSize {
+		return nil, fmt.Errorf("samples file is larger than %d bytes", MaxSamplesSize)
+	}
+	var out []Sample
+	number := 0
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		number++
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		s, err := parseSample(line)
+		if err != nil {
+			return nil, fmt.Errorf("samples line %d: %w", number, err)
+		}
+		if out = append(out, s); len(out) > maxSamples {
+			return nil, fmt.Errorf("samples file holds more than %d samples", maxSamples)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no samples: give at least one line with its expected event")
+	}
+	return out, nil
+}
+
+// parseSample đọc đúng một đối tượng JSON thành Sample. Số giữ nguyên chữ (json.Number) để so với sự kiện không qua
+// float64.
+func parseSample(line []byte) (Sample, error) {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	var s Sample
+	if err := dec.Decode(&s); err != nil {
+		return Sample{}, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Sample{}, errors.New("one JSON object per line")
+	}
+	switch {
+	case s.Line == "":
+		return Sample{}, errors.New(`missing "line"`)
+	case len(s.Line) > maxLine:
+		return Sample{}, fmt.Errorf("line is longer than %d bytes", maxLine)
+	case s.Event["class_uid"] == nil || s.Event["activity_id"] == nil:
+		return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line`)
+	}
+	if s.ReceivedAt.IsZero() {
+		s.ReceivedAt = defaultReceived
+	}
+	return s, nil
+}

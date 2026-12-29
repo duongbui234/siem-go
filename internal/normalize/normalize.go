@@ -131,6 +131,9 @@ var shipped = sync.OnceValue(func() []parsers.Parser {
 	}
 	out := make([]parsers.Parser, 0, len(entries))
 	for _, e := range entries {
+		if e.IsDir() { // parsers/samples/ giữ dòng mẫu, không phải tệp parser
+			continue
+		}
 		src, err := content.Parsers.ReadFile("parsers/" + e.Name())
 		if err != nil {
 			panic(fmt.Sprintf("read shipped parser %s: %v", e.Name(), err))

@@ -4,7 +4,8 @@ package content
 
 import "embed"
 
-// Parsers là các tệp parser đi kèm, dưới thư mục parsers/.
+// Parsers là các tệp parser đi kèm, dưới thư mục parsers/, mỗi tệp kèm dòng mẫu ở parsers/samples/<id>.ndjson. Dòng
+// mẫu vào binary để `siemctl parser list` chạy được sáu cổng trên máy đã cài.
 //
-//go:embed parsers/*.yaml
+//go:embed parsers/*.yaml parsers/samples/*.ndjson
 var Parsers embed.FS

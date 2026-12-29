@@ -29,6 +29,7 @@ type Program struct {
 	name, version string
 	cases         []caseProgram
 	core          []string
+	branches      []string
 	pool          sync.Pool // *frame cỡ đúng cho chương trình này
 }
 
@@ -37,6 +38,7 @@ var _ parsers.Parser = (*Program)(nil)
 // caseProgram là một ca: điều kiện trên một ô, các nhóm regex chép ra ô, lớp và các bước ghi.
 type caseProgram struct {
 	name     string
+	branch   string // tên nhánh của ca, như Branches trả
 	field    int
 	re       *regexp.Regexp // nil khi điều kiện không phải regex
 	match    func(string) bool
@@ -57,6 +59,7 @@ type step func(f *frame, ev *ocsf.Event) error
 type frame struct {
 	slots []string
 	time  time.Time
+	visit func(string) // khác nil chỉ trong Trace: được gọi với từng nhánh đi qua
 }
 
 // Name trả id của tệp parser, khớp giá trị parser trong cấu hình nguồn.
@@ -72,10 +75,25 @@ func (p *Program) Format() parsers.Format { return parsers.Text }
 // không được sửa.
 func (p *Program) Core() []string { return p.core }
 
+// Branches trả mọi nhánh của tệp theo thứ tự trong tệp: mỗi ca, và mỗi giá trị của mỗi bảng map. Cổng kiểm đòi mẫu đi
+// qua hết, vì nhánh không mẫu nào chạm là chỗ ánh xạ sai nằm yên. Người gọi không được sửa.
+func (p *Program) Branches() []string { return p.branches }
+
+// Trace như Parse, thêm: gọi visit với từng nhánh (tên như Branches) mà dòng này đi qua. Dùng lúc kiểm parser, không
+// dùng ở đường nóng; Parse không trả giá gì cho nó ngoài một phép so nil.
+func (p *Program) Trace(_ context.Context, in parsers.Input, visit func(branch string)) (ocsf.Event, error) {
+	return p.parse(in, visit)
+}
+
 // Parse đọc header syslog rồi thử các ca theo thứ tự trong tệp; ca đầu khớp thì dừng. Dòng không có header nào được coi
 // là MSG trần, vì bộ chuyển log đọc journald chỉ gửi phần thông điệp. Không ca nào khớp, hay một giá trị không đổi được,
 // thì trả parsers.ErrSyntax kèm phần header đã đọc để Base Event còn máy và giờ.
 func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {
+	return p.parse(in, nil)
+}
+
+// parse là thân chung của Parse và Trace.
+func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error) {
 	m := syslog.Message{Msg: in.Payload}
 	if syslog.Detect(in.Payload) != 0 {
 		var err error
@@ -91,15 +109,19 @@ func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error)
 	// luôn ghi đủ mọi ô nó đọc, nên đây không phải thứ giữ cho kết quả đúng.
 	defer func() {
 		clear(f.slots)
+		f.visit = nil
 		p.pool.Put(f)
 	}()
-	f.time = m.Time
+	f.time, f.visit = m.Time, visit
 	f.slots[slotHost], f.slots[slotApp], f.slots[slotMsg] = m.Hostname, m.AppName, string(m.Msg)
 
 	for i := range p.cases {
 		c := &p.cases[i]
 		if !c.matches(f) {
 			continue
+		}
+		if visit != nil {
+			visit(c.branch)
 		}
 		ev := ocsf.Event{
 			ClassUID:    c.class,
