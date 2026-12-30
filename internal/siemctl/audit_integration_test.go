@@ -43,7 +43,8 @@ const (
 var commandKinds = map[string]string{
 	"migrate up": writes, "migrate down": writes,
 	"source create": writes, "source update": writes, "source confirm": writes, "source list": reads, "source health": reads,
-	"source cert add": writes, "source cert revoke": writes, "source cert list": reads,
+	"source accept-format": writes,
+	"source cert add":      writes, "source cert revoke": writes, "source cert list": reads,
 	"source cert block": localOnly, "source cert unblock": localOnly,
 	"source address add": writes, "source address remove": writes, "source address list": reads,
 	"parser add": writes, "parser update": writes, "parser list": reads, "parser show": reads,
@@ -227,6 +228,10 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	b.run(t, "source update", no, nil, 0, succeeds, cmd("source update bastion -tz Asia/Ho_Chi_Minh")) // lần hai không đổi gì
 	b.run(t, "source update", no, nil, 0, fails, cmd("source update khong-co -tz UTC"))
 	b.run(t, "source confirm", no, nil, 0, succeeds, cmd("source confirm"), "source.confirm ")
+	b.exec(t, "INSERT INTO siem.source_format_state (source_id, parser, thin, drifting, skewed, findings) VALUES ('bastion', 'sshd@1', false, true, false, '{}')")
+	b.run(t, "source accept-format", no, nil, 0, succeeds, cmd("source accept-format bastion"), "source.accept_format bastion")
+	b.run(t, "source accept-format", no, nil, 0, succeeds, cmd("source accept-format bastion")) // không còn gì để quên
+	b.run(t, "source accept-format", no, nil, 0, fails, cmd("source accept-format khong-co"))
 	address := cmd("source address add bastion -channel udp -cidr 192.168.1.1")
 	b.run(t, "source address add", no, nil, 0, succeeds, address, "address.add bastion")
 	b.run(t, "source address add", no, nil, 0, fails, address) // đã khai

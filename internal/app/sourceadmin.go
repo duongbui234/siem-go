@@ -93,6 +93,10 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	formats, err := monitor.ReadFormats(ctx, a.db)
+	if err != nil {
+		return nil, err
+	}
 	batches, err := store.Batches(ctx, statsDays)
 	if err != nil {
 		return nil, err
@@ -115,7 +119,7 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 		out[i] = api.SourceRecord{
 			SourceSettings: settingsOf(s), CreatedAt: s.CreatedAt, Identities: identities[s.ID], LastSeen: seen[i].Last,
 			Batches: batches[s.ID].Batches, Unnamed: batches[s.ID].Unnamed, Addresses: addresses[s.ID],
-			Dropped: skips[s.ID].Dropped, Sampled: skips[s.ID].Sampled,
+			Dropped: skips[s.ID].Dropped, Sampled: skips[s.ID].Sampled, Format: formats[s.ID].Label, FormatBad: formats[s.ID].Bad,
 		}
 	}
 	return out, nil

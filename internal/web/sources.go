@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,7 +52,8 @@ type sourceListData struct {
 // sourceRow là một nguồn trong danh sách.
 type sourceRow struct {
 	ID, Parser, Status, LastSeen, Errors, NoClass, Unnamed string
-	Bad                                                    bool // trạng thái cần người xem
+	Format                                                 string
+	Bad, FormatBad                                         bool // trạng thái, định dạng cần người xem
 	Weak                                                   bool // có khai địa chỉ syslog không mã hoá: danh tính yếu
 }
 
@@ -207,6 +209,11 @@ func sourceStatus(info api.SourceInfo, now time.Time) (text string, bad bool) {
 	return "không im quá ngưỡng", false
 }
 
+// formatText viết trạng thái định dạng mà jobs ghi; nguồn chưa được xét (vừa tạo, đã nghỉ, hay nguồn thử) là "—".
+func formatText(info api.SourceInfo) string {
+	return cmp.Or(info.Format, "—")
+}
+
 // errorText viết tỉ lệ sự kiện hỏng của một nguồn trong 24 giờ.
 func errorText(info api.SourceInfo) (text string, bad bool) {
 	switch e := info.Errors; {
@@ -358,6 +365,7 @@ func (s *Site) showSources(w http.ResponseWriter, r *http.Request, who auth.Prin
 		row.NoClass = noClassText(info)
 		row.Errors, broken = errorText(info)
 		row.Bad = row.Bad || broken
+		row.Format, row.FormatBad = formatText(info), info.FormatBad
 		if info.LastSeen != nil {
 			row.LastSeen = ago(now.Sub(*info.LastSeen))
 		}
@@ -478,6 +486,7 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info)},
 		{Label: "Tạo lúc", Value: localtime.Format(info.CreatedAt, zone)},
 		maskFact(info.MaskSecrets),
+		{Label: "Định dạng log", Value: formatText(info), Bad: info.FormatBad, Note: "So một giờ vừa qua với bảy ngày trước, 5 phút một lần."},
 	}
 	if info.Unnamed > 0 {
 		data.Facts[4].Note = "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +

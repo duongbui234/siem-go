@@ -320,6 +320,7 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT seq, hash FROM siem.audit_log O
 | Lệnh | Thao tác ghi lại | Đối tượng |
 |---|---|---|
 | `source create`, `update`, `confirm` | `source.create`, `source.update`, `source.confirm` | tên nguồn; `confirm` để trống |
+| `source accept-format` | `source.accept_format` ([LLD 11e](11e-bao-doi-dinh-dang.md)) | tên nguồn |
 | `token create`, `revoke`; `source cert add`, `revoke` | `token.create`, `token.revoke`, `cert.add`, `cert.revoke` | mã ngắn của danh tính |
 | `retention set` | `retention.set` | `class N` |
 | `reconcile run`, `ack`; `archive ack` | `reconcile.run`, `reconcile.ack`, `archive.ack` | để trống |

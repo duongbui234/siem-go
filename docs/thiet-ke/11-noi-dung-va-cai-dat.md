@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (8):** `core` được dùng và báo động lệch giờ đã có, ở [LLD 11e](11e-bao-doi-dinh-dang.md) (ticket 36).
 **Thay đổi 30/12/2026 (7):** mục 3.12, dòng đọc được mà chưa có lớp OCSF (ticket 07, ADR-0050, trả TD-39).
 **Thay đổi 30/12/2026:** mục 3.11, trang "Parser" trên web (ticket 35).
 **Thay đổi 30/12/2026 (6):** mục 3.8, bước `mask`; `split_array` dời sang ticket 39 cùng bộ đọc `json`.
@@ -532,7 +533,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 - Phép thử 7 (GeoIP): số đo ở [LLD 11d](11d-geoip.md).
 - Khác kế hoạch mục 3B.1, dời sang ticket sau:
   - `split_array` và `TestDecl_DottedKeyConflict` (ca nano 3) sang ticket 39, vì cần bộ đọc `json` mà đợt A không parser nào dùng. Cái mất tới khi đó: một dòng gói nhiều sự kiện trong một mảng vẫn là một sự kiện.
-  - Báo động khi giờ không kèm múi lệch giờ nhận từ 30 phút (nửa sau của `TestDecl_NaiveTime`, ca nano 23) sang ticket 36. Cái mất tới khi đó: nguồn khai sai múi giờ thì sự kiện lệch giờ mà không có tin báo.
+  - Báo động khi giờ không kèm múi lệch giờ nhận từ 30 phút (nửa sau của `TestDecl_NaiveTime`, ca nano 23) sang ticket 36. Đã làm ở [LLD 11e](11e-bao-doi-dinh-dang.md): sự cố `source-clock:`.
 - Còn mang `syntax` dù đọc được (mục 3.12): error log của `nginx`, `apache`; kênh Windows ngoài `Security` và Sysmon; dòng `sshd` hay `pam_unix` chưa liệt kê. Danh sách dạng dòng viết từ hiểu biết về OpenSSH và PAM; phần đã đối chiếu với log thật ở mục 3.12.
 - Không đếm số dòng bị che theo nguồn: `siem.masked` nằm trong từng sự kiện nên tìm được.
 - Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
@@ -540,4 +541,4 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 
 ## 12. Cần ddevtk xem
 
-Người viết tự chọn: parser người dùng không được trùng tên parser đi kèm (sửa bản đi kèm là thêm một bản tên khác); `normalizer` chờ bản chụp parser trước khi đọc; `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` mới chỉ được lưu, ticket 36 mới dùng; cổng 4 kiểm “hành động không phải hằng số” bằng cách bắt mẫu khai hành động (mục 3.5), yếu hơn một phép thử tự động; danh sách khoá được che và danh sách cố ý không che ở mục 3.6; không che lại sự kiện đã vào kho.
+Người viết tự chọn: parser người dùng không được trùng tên parser đi kèm (sửa bản đi kèm là thêm một bản tên khác); `normalizer` chờ bản chụp parser trước khi đọc; `map` thiếu giá trị thì bỏ riêng trường; `url_decode` hỏng thì giữ nguyên chuỗi; trường `*.ip` bắt buộc `as: ip`; hình của `id` và `version` như trên; `core` được ticket 36 dùng ([LLD 11e](11e-bao-doi-dinh-dang.md) mục 3.1); cổng 4 kiểm “hành động không phải hằng số” bằng cách bắt mẫu khai hành động (mục 3.5), yếu hơn một phép thử tự động; danh sách khoá được che và danh sách cố ý không che ở mục 3.6; không che lại sự kiện đã vào kho.

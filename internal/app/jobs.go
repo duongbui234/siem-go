@@ -159,6 +159,11 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	background = append(background, early...)
+	format, err := formatCheck(pool, events, classes)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, format)
 	// Tín hiệu của luật và dòng kiểm toán đi vào events.norm như log. Phép đo hàng đợi của topic đó, vốn chỉ để xem, giờ còn đếm byte jobs
 	// tự ghi và chặn khi đầy.
 	producer, err := kafkax.NewProducer(d.Kafka("jobs"), s.norm.Hook())
@@ -228,7 +233,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
-		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName},
+		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName},
 		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.

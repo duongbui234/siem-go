@@ -65,6 +65,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=true|false]
        siemctl source list
        siemctl source health [-config path]
+       siemctl source accept-format <name>
        siemctl source confirm
        siemctl parser list
        siemctl parser show <name>

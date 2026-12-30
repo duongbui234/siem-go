@@ -12,10 +12,12 @@ import (
 // Tên việc và chi tiết kiểm toán của các thay đổi trên nguồn. siemctl và api (qua app) cùng dùng, nên một việc để lại
 // cùng một dòng dù làm ở đâu. Gói này không ghi kiểm toán: bên gọi đưa giao dịch và người làm.
 const (
-	ActionCreate      = "source.create"
-	ActionUpdate      = "source.update"
-	ActionTokenCreate = "token.create"
-	ActionTokenRevoke = "token.revoke"
+	ActionCreate = "source.create"
+	ActionUpdate = "source.update"
+	// ActionAcceptFormat là nhận định dạng log hiện tại của một nguồn làm định dạng mới (LLD 11e mục 4.3). Chỉ siemctl làm.
+	ActionAcceptFormat = "source.accept_format"
+	ActionTokenCreate  = "token.create"
+	ActionTokenRevoke  = "token.revoke"
 	// ActionAddressAdd, ActionAddressRemove là khai và bỏ khai một dải địa chỉ syslog không mã hoá.
 	ActionAddressAdd    = "address.add"
 	ActionAddressRemove = "address.remove"

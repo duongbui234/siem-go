@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 36):** thêm TD-98, TD-99.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 31):** thêm TD-97.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 07):** trả TD-39.
@@ -228,3 +230,5 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-95 | Ô dashboard và mẫu `tests` của luật chưa dùng được `lookup`, `inputlookup`. Luật tra bảng vì vậy không bị `rule validate` đòi mẫu, nên bộ lọc sai của nó không bài nào bắt | Mẫu cần khai nội dung bảng đi kèm (khoá `lookup` của mẫu, đổi dạng tệp luật, cần ADR; ticket 19 để cho ticket 31). Ô dashboard dùng chung kết quả theo phạm vi nguồn, chưa xét `rules.read` | Cùng ticket 31 cho mẫu; dashboard khi có người cần | Vừa | Mở |
 | TD-96 | `matcher` đọc trọn các bảng tra mỗi phút và ghi lại cả bản chụp xuống đĩa mỗi lần, kể cả khi không bảng nào đổi. Thân bảng không tải lại, nhưng tệp bản chụp mang thân nén dạng base64: bảng nhỏ thì vài KB, 50 bảng sát trần thì cỡ 1 GB mỗi phút (ước tính, chưa đo) | Dùng chung `snapshot.Holder` với bản chụp luật, nơi ghi lại để giữ giờ kiểm gần nhất. Bảng cỡ thật (danh sách IP xấu vài trăm nghìn dòng) là vài MB mỗi phút | Trước khi bật danh sách tải (ticket 32): chỉ ghi khi nội dung đổi, hay để thân bảng ở tệp riêng theo băm | Vừa | Mở |
 | TD-97 | Dòng của bản bảng tra đã bỏ nằm lại trong `siem.lookup_rows` mãi: mỗi lần nạp bảng một triệu dòng thêm một triệu dòng | `jobs` chưa có quyền xoá ở kho: [ADR-0052](adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) không cấp. Cấp thêm là đổi biên tin cậy, đề xuất ở [ADR-0054](adr/0054-jobs-xoa-dong-bang-tra-da-bo.md). Nạp tay thì lớn rất chậm | **Trước ticket 32** (danh sách tải tự nạp lại mỗi ngày) | Vàng | Đang nợ |
+| TD-98 | Việc canh đổi định dạng (LLD 11e) không đếm quá khứ: bản cài mới, nguồn mới, sau `accept-format` hay sau khi đổi parser thì mốc dựng lại từ lúc chạy, và nguồn chỉ được xét sau khi mốc có 200 dòng ở ngoài giờ vừa qua (sớm nhất hơn một giờ). `jobs` ngừng quá một giờ cũng để lại lỗ trong mốc | Đếm lại bảy ngày là quét cả kho một lần cho mỗi lần dựng mốc; đổi định dạng ngay trong giờ đầu của một nguồn thì người khai nguồn đang nhìn nó | Khi có một lần đổi định dạng lọt vì mốc chưa có: đếm bù mốc từ kho, từng khoảng một | Thấp | Mở |
+| TD-99 | Một lần nâng cấp đổi định dạng ở nhiều nguồn cùng lúc (mọi máy chủ web) sinh một sự cố và một tin cho **mỗi** nguồn, không gom như `source-silent:` hay `rule-late:` | Gom đòi một câu báo khác cho nhiều nguồn khác parser; bản cài lab có vài nguồn | Khi một đợt đổi sinh từ bốn tin trở lên: thêm `format-drift:` vào danh sách được gom | Thấp | Mở |

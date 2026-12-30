@@ -1,6 +1,7 @@
 package siemctl
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -22,7 +23,7 @@ var brokenKinds = map[string]string{
 	"syntax": "parser không đọc được", "no_parser": "không có parser", "timeout": "parser quá lâu", "too_big": "quá to", "unknown_source": "nguồn chưa khai", "envelope": "phần vỏ hỏng",
 }
 
-// sourceHealth chạy `siemctl source health [-config path]`: mỗi nguồn im bao lâu, ngưỡng bao nhiêu, gửi hỏng bao nhiêu, và bao nhiêu dòng đọc được mà chưa có lớp OCSF. Hỏi PostgreSQL bằng tài khoản quản trị và ClickHouse bằng tài khoản chỉ đọc.
+// sourceHealth chạy `siemctl source health [-config path]`: mỗi nguồn im bao lâu, ngưỡng bao nhiêu, gửi hỏng bao nhiêu, bao nhiêu dòng đọc được mà chưa có lớp OCSF, và định dạng của nó có đổi không. Hỏi PostgreSQL bằng tài khoản quản trị và ClickHouse bằng tài khoản chỉ đọc.
 func sourceHealth(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	flags := newFlags("siemctl source health")
 	path := flags.String("config", "", "path to the YAML config file")
@@ -59,13 +60,17 @@ func sourceHealth(ctx context.Context, args, env []string, out, errOut io.Writer
 	if err != nil {
 		return err
 	}
-	return printSourceHealth(out, sources, broken, time.Now())
+	formats, err := monitor.ReadFormats(ctx, conn)
+	if err != nil {
+		return err
+	}
+	return printSourceHealth(out, sources, broken, formats, time.Now())
 }
 
 // printSourceHealth in bảng, rồi lệnh đổi ngưỡng cho nguồn nào đang bị canh quá chặt. Lỗi trả về là lỗi ghi ra out.
-func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map[string]storage.SourceErrors, now time.Time) error {
+func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map[string]storage.SourceErrors, formats map[string]monitor.FormatStatus, now time.Time) error {
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NGUỒN\tLẦN CUỐI\tIM DÀI NHẤT 7 NGÀY\tNGƯỠNG\tHỎNG 24 GIỜ\tCHƯA CÓ LỚP 24 GIỜ")
+	_, _ = fmt.Fprintln(w, "NGUỒN\tLẦN CUỐI\tIM DÀI NHẤT 7 NGÀY\tNGƯỠNG\tHỎNG 24 GIỜ\tCHƯA CÓ LỚP 24 GIỜ\tĐỊNH DẠNG")
 	for _, s := range sources {
 		last, longest, after := "chưa gửi lần nào", "-", "không canh"
 		if s.Last != nil {
@@ -91,7 +96,7 @@ func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map
 		if b.NoClass > 0 {
 			unclassed += " (" + share(b.NoClass, b.Events) + ")"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, last, longest, after, bad, unclassed)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, last, longest, after, bad, unclassed, cell(cmp.Or(formats[s.ID].Label, "-")))
 	}
 	if err := w.Flush(); err != nil {
 		return err

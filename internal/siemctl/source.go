@@ -137,6 +137,9 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 	if len(args) > 0 && args[0] == "health" {
 		return sourceHealth(ctx, args[1:], env, out, errOut)
 	}
+	if len(args) > 0 && args[0] == "accept-format" {
+		return acceptFormat(ctx, args[1:], env, errOut)
+	}
 	if len(args) > 0 && args[0] == "address" {
 		return runAddress(ctx, args[1:], env, out, errOut)
 	}

@@ -172,13 +172,21 @@ func ParserNames() []string {
 }
 
 // ShippedParser là một parser của binary như lệnh liệt kê thấy.
-type ShippedParser struct{ Name, Version string }
+type ShippedParser struct {
+	Name, Version string
+	// Core là các trường tệp parser khai là cốt lõi (ticket 36); rỗng với parser viết bằng Go và tệp không khai.
+	Core []string
+}
 
-// Shipped trả mọi parser của binary cùng phiên bản, xếp theo tên.
+// Shipped trả mọi parser của binary cùng phiên bản và trường cốt lõi, xếp theo tên. Người gọi không được sửa Core.
 func Shipped() []ShippedParser {
 	var out []ShippedParser
 	for _, p := range builtin() {
-		out = append(out, ShippedParser{Name: p.Name(), Version: p.Version()})
+		s := ShippedParser{Name: p.Name(), Version: p.Version()}
+		if declared, ok := p.(interface{ Core() []string }); ok {
+			s.Core = declared.Core()
+		}
+		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b ShippedParser) int { return strings.Compare(a.Name, b.Name) })
 	return out

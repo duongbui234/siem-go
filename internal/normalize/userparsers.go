@@ -30,6 +30,16 @@ func CheckParser(src []byte) (name, version string, err error) {
 	return p.Name(), p.Version(), nil
 }
 
+// CoreFields trả các trường mà tệp parser src khai là cốt lõi, rỗng khi không khai. Việc báo đổi định dạng của jobs cần
+// nó cho parser người dùng; lỗi và cách dùng đồng thời như CheckParser.
+func CoreFields(src []byte) ([]string, error) {
+	p, err := decl.Compile(src)
+	if err != nil {
+		return nil, err
+	}
+	return p.Core(), nil
+}
+
 // parserSet là tập parser có hiệu lực cho một lô bản ghi. Bất biến sau khi dựng, nên đổi bảng giữa chừng một lô không
 // đổi được parser của lô đó.
 type parserSet struct {

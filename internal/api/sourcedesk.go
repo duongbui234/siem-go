@@ -106,6 +106,10 @@ type SourceRecord struct {
 	Dropped, Sampled int64
 	// Addresses là dải địa chỉ đã khai cho syslog không mã hoá; rỗng là nguồn chỉ có danh tính mạnh.
 	Addresses []SourceAddress
+	// Format là trạng thái định dạng mà việc format-check của jobs ghi (LLD 11e mục 5.3), rỗng khi chưa xét; FormatBad là
+	// nó cần người xem.
+	Format    string
+	FormatBad bool
 }
 
 // SourceOptions là những giá trị một form tạo nguồn được chọn.
@@ -170,6 +174,9 @@ type SourceInfo struct {
 	WeakIdentity bool            `json:"weak_identity,omitempty"`
 
 	Silent time.Duration `json:"-"` // SilentAfter dạng số, cho trang
+	// Format, FormatBad chỉ cho trang: thêm vào JSON là đổi hợp đồng REST, việc đó chưa ai cần.
+	Format    string `json:"-"`
+	FormatBad bool   `json:"-"`
 }
 
 // SourceErrorInfo là số sự kiện hỏng và chưa có lớp trong phản hồi. NoClass luôn có mặt, kể cả khi bằng 0.
@@ -228,7 +235,7 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 		out[i] = SourceInfo{
 			ID: r.ID, Parser: r.Parser, Timezone: r.Timezone, StorageClass: r.StorageClass, CreatedAt: r.CreatedAt.UTC(),
 			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
-			Dropped: r.Dropped, Sampled: r.Sampled,
+			Dropped: r.Dropped, Sampled: r.Sampled, Format: r.Format, FormatBad: r.FormatBad,
 			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0, MaskSecrets: !r.NoMask,
 		}
 		if r.SilentAfter > 0 {

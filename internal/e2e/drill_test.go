@@ -72,6 +72,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"hang-doi-day":        (*drill).queueFilling,
 			"khong-do-duoc":       (*drill).queueUnmeasured,
 			"nguon-im":            (*drill).sourceSilent,
+			"doi-dinh-dang":       (*drill).formatChanged,
 			"doc-bu-khong-duoc":   (*drill).reconcileStuck,
 			"doi-soat-dung-moc":   (*drill).reconcileLate,
 			"mat-han":             (*drill).reconcileLost,
@@ -493,6 +494,40 @@ func (d *drill) sourceSilent() {
 	d.noneYet("source-silent:")
 	d.send(d.door(logs), 5)
 	d.waitSent(20*time.Minute, "source-silent:")
+}
+
+// formatChanged: máy gửi của web-01 "được nâng cấp" trong khi parser thì chưa: sshd viết câu khác (đọc không ra user và địa
+// chỉ) và đóng dấu giờ chậm một tiếng. Cả hai sự cố phải thành tin, rồi dòng đúng dạng trở lại thì cả hai phải đóng. Mốc bảy
+// ngày và khoá đã biết được ghi thẳng vào PostgreSQL, vì không chờ được bảy ngày thật: đây là giả trạng thái.
+func (d *drill) formatChanged() {
+	d.t.Helper()
+	logs, _ := d.run("all", nil)
+	addr := d.door(logs)
+	d.exec(`INSERT INTO siem.source_format_stats (source_id, bucket, events, unparsed, expected, classified, strange, skewed, skew_seconds, core)
+		VALUES ('web-01', date_trunc('hour', now() - interval '1 day'), 1000, 0, 1000, 1000, 0, 0, 0, '{"user.name": 1000, "src_endpoint.ip": 1000}')`)
+	// Dòng đăng nhập đúng dạng mang unmapped.ssh_version. Ở một nguồn đã chạy một tuần đó là khoá đã biết; thiếu nó thì dòng
+	// đúng gửi lại ở cuối bài bị coi là "khoá lạ" và sự cố không đóng (đã thấy ở lượt chạy đầu của kịch bản này).
+	key := strings.TrimSpace(testkit.ClickHouseExec(d.t, "SELECT reinterpretAsInt64(cityHash64('ssh_version'))"))
+	d.exec(`INSERT INTO siem.source_format_keys (source_id, key_hash, first_seen, last_seen) VALUES ('web-01', $1::text::bigint, to_timestamp(0), now())`, key)
+	d.noneYet("format-drift:", "source-clock:")
+
+	// Một lô, cùng một giờ sai: không ca nào của parser sshd nhận câu này, nên dòng mang parse_error và không có trường nào.
+	var changed bytes.Buffer
+	stamp := time.Now().UTC().Add(-time.Hour).Format(time.Stamp)
+	for i := range 300 {
+		fmt.Fprintf(&changed, "%s bastion sshd[811]: Authentication failure for root from 203.0.113.9 port %d\n", stamp, 1024+i)
+	}
+	d.batches++
+	(&running{in: d.install, http: addr}).post(d.t, fmt.Sprintf("dien-tap-%d", d.batches), changed.Bytes())
+	d.waitSent(25*time.Minute, "format-drift:", "source-clock:")
+
+	// Sửa lại: dòng đúng dạng và đúng giờ, đủ nhiều để 300 dòng hỏng còn dưới ngưỡng ra của cả hai (10% số dòng trong giờ).
+	d.send(addr, 3000)
+	d.waitFor(20*time.Minute, "đóng hai sự cố", func() bool {
+		return d.count(`SELECT count(*) FROM siem.health_issues
+			WHERE closed_at IS NULL AND (starts_with(issue_key, 'format-drift:') OR starts_with(issue_key, 'source-clock:'))`) == 0
+	})
+	d.t.Log("cả hai sự cố đã đóng sau khi log đúng dạng trở lại")
 }
 
 // reconcileStuck: kho nhận lệnh ghi nhưng việc nền đọc lại không thấy gì, do một row policy chặn tài khoản của nó. Đọc bù ghi

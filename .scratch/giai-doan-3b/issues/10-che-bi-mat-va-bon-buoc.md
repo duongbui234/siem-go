@@ -29,3 +29,5 @@
 30/12/2026 (Claude). **Xong `drop` và `sample`** (LLD 11 mục 3.7), số dòng theo nguồn ở trang nguồn và `GET /v1/sources`. Còn `mask` và `split_array`. `split_array` cần bộ đọc `json`, nên làm cùng bộ đọc đó.
 
 30/12/2026 (Claude). **Xong `mask`** (LLD 11 mục 3.8). `split_array` và `TestDecl_DottedKeyConflict` chuyển sang ticket 39, vì cần bộ đọc `json` mà đợt A không parser nào dùng. `TestDecl_NaiveTime`: giờ theo múi của nguồn đã có từ trước; báo động lệch từ 30 phút chuyển sang ticket 36 cùng các việc canh theo nguồn. Ticket này giữ mở tới khi hai việc đó xong.
+
+30/12/2026 (Claude). Báo động lệch giờ (nửa sau của `TestDecl_NaiveTime`) **xong ở ticket 36**. Còn `split_array` và `TestDecl_DottedKeyConflict` ở ticket 39.
