@@ -44,6 +44,8 @@ type Backtester struct {
 	Exceptions func(ctx context.Context, ruleID string, at time.Time) ([]Exception, error)
 	Budget     time.Duration // thời gian tối đa của một lần thử
 	Held       int           // số lần khớp tối đa giữ lại
+	// Tables đọc các bảng tra mang tên names cho luật có "lookup" (LLD 12 mục 3.10.4). nil thì luật như vậy không thử được.
+	Tables func(ctx context.Context, names []string) (query.Tables, error)
 }
 
 // NewBacktester trả bộ thử đọc sự kiện từ events và ngoại lệ từ db, với trần của LLD 09 mục 5.
@@ -72,12 +74,25 @@ type testedDay struct {
 // báo được quyết theo thời gian tăng dần trên phần đã tính, nên phần đó ra đúng như jobs chạy thật bắt đầu từ ngày cũ
 // nhất trong nó.
 //
-// Lỗi: tệp luật không đọc được, lỗi của kho hay PostgreSQL, *query.LimitError khi chạm trần mà chưa xong ngày nào, và
-// lỗi của ctx khi câu bị huỷ. Có lỗi thì không trả bảng. Chặn tới khi xong.
+// Lỗi: tệp luật không đọc được, *query.SyntaxError khi luật tra một bảng không có hay một cột bảng không có, lỗi của kho
+// hay PostgreSQL, *query.LimitError khi chạm trần mà chưa xong ngày nào, và lỗi của ctx khi câu bị huỷ. Có lỗi thì không trả bảng. Chặn tới khi xong.
 func (b Backtester) Run(ctx context.Context, job []byte, r query.TimeRange, sources query.Sources, loc *time.Location) (query.Table, error) {
 	rule, err := jobRule(job)
 	if err != nil {
 		return query.Table{}, err
+	}
+	// Gắn một lần cho cả lần thử: mọi cửa sổ xét cùng một bản của mỗi bảng.
+	if names := rule.Plan.TableNames(); len(names) > 0 {
+		if b.Tables == nil {
+			return query.Table{}, errors.New("cannot test a rule that uses lookup here: this process reads no lookup tables")
+		}
+		tables, err := b.Tables(ctx, names)
+		if err != nil {
+			return query.Table{}, fmt.Errorf("read lookup tables: %w", err)
+		}
+		if rule.Plan, err = rule.Plan.Bind(tables); err != nil {
+			return query.Table{}, err
+		}
 	}
 	exceptions, err := b.Exceptions(ctx, rule.ID, r.To)
 	if err != nil {

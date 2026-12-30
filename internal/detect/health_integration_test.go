@@ -105,7 +105,7 @@ func TestRules_OnePoisonedRule_T16(t *testing.T) {
 	// Sự cố: luật bị ngắt báo ngay; luật bị lùi báo khi mốc của nó đã đứng quá lâu, ở đây dựng bằng cách lùi mốc.
 	exec(t, admin, "INSERT INTO siem.run_spans VALUES (now() - interval '3 hours', now())")
 	exec(t, admin, "UPDATE siem.rule_state SET covered_until = now() - interval '20 minutes' WHERE rule_id = 'nem-panic'")
-	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
+	out, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler), nil).Run(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("CheckJob: %v", err)
 	}

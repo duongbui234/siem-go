@@ -1,6 +1,6 @@
 # 30: Lệnh `lookup` và `inputlookup` trong ngôn ngữ truy vấn
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** query, lookup
 **Thiết kế:** mục 3B.5; ADR-0033 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -12,10 +12,14 @@
 
 **Kiểm nhanh:** `siemctl query 'class_uid=3002 | lookup ip_xau src_endpoint.ip as xau | where xau.nguon=*'`
 
-- [ ] Dùng được trong luật tức thời
-- [ ] Câu ghi lại số bản của bảng đã dùng
-- [ ] Test cú pháp và fuzz của `query` phủ hai lệnh mới
+- [x] Dùng được trong luật tức thời
+- [x] Câu ghi lại số bản của bảng đã dùng
+- [x] Test cú pháp và fuzz của `query` phủ hai lệnh mới
 
 ## Comments
 
 30/12/2026 (Claude). Gồm cả bản chụp bảng tra tới `matcher`, `jobs`, `api`, chuyển từ ticket 29.
+
+30/12/2026 (Claude). Xong. "Câu ghi lại số bản": câu tìm trả `lookups` trong trạng thái; tín hiệu và finding của luật tức thời mang `unmapped.lookups`.
+
+Còn lại, không thuộc ticket này: panel dashboard và khoá `tests` của luật chưa dùng được `lookup` (TD-95); đẩy `lookup` xuống ClickHouse là ticket 31, nên `lookup` trước `stats` còn đi đường Go với trần 1 triệu dòng. Một câu chờ ddevtk, ghi ở [LLD 12 mục 12](../../../docs/thiet-ke/12-matcher-va-bang-tra.md): khoá của bảng loại `text` đang phân biệt hoa thường, khác phép `=`; đề nghị đổi trước ticket 31.

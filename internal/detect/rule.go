@@ -665,15 +665,20 @@ func (r *Rule) setQuery(s string) error {
 // bộ chạy theo lịch tính cửa sổ từ bộ lọc và số đếm nên chưa hiểu lệnh trên từng dòng (LLD 09), và chạy ra kết quả lạ
 // thì tệ hơn là từ chối lúc nạp.
 func checkShape(plan *query.Plan, realtime bool) error {
+	// "inputlookup" đọc dòng của một bảng tra, không phải sự kiện: không có gì để cảnh báo.
+	if plan.Input != nil {
+		return errors.New(`a rule reads events: "inputlookup" reads a lookup table instead`)
+	}
 	if realtime {
 		if !plan.PerRow() {
-			return errors.New(`a "realtime" rule runs on each event: it supports only filters, "where" and "eval"; ` +
-				`write kind: scheduled to use "stats" or another command`)
+			return errors.New(`a "realtime" rule runs on each event: it supports only filters, "where", "eval" and ` +
+				`"lookup"; write kind: scheduled to use "stats" or another command`)
 		}
 		return nil
 	}
 	if len(plan.Pre) > 0 || len(plan.Post) > 0 {
-		return errors.New(`a rule supports only filters, "where" and "stats": other commands are not available in rules yet`)
+		return errors.New(`a rule supports only filters, "where" and "stats": other commands are not available in rules yet` +
+			` (a "realtime" rule also supports "eval" and "lookup")`)
 	}
 	if plan.Stats == nil { // luật khớp từng sự kiện: thực thể lấy từ khoá entity
 		return nil

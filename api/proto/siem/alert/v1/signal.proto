@@ -18,6 +18,13 @@ message Signal {
   string rule_id = 2;
   uint32 rule_version = 3; // phiên bản đã khớp; jobs đọc đúng phiên bản đó từ rule_versions
   bytes event = 4;         // nguyên văn bản ghi events.norm (siem.event.v1.NormalizedEvent)
+  repeated LookupUse lookups = 5; // bản của từng bảng tra mà phép khớp đã dùng; rỗng khi luật không tra bảng nào
+}
+
+// LookupUse là một bản của một bảng tra (LLD 12 mục 3.10.4).
+message LookupUse {
+  string table = 1;
+  uint64 version = 2; // 0 là bảng đi kèm chưa được nạp
 }
 
 // RuleState là chuyện mà RuleHealth báo.

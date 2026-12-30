@@ -102,7 +102,8 @@ func healthState(mode Mode, h Health, firstSaved, now time.Time) HealthState {
 // lần ngắt của lúc nó chạy theo lịch, và giờ chạy cuối của nó là nhịp của một lần ngắt chứ không phải một lần chạy.
 func (h *Health) forRealtime() {
 	h.LastRun, h.LastOK, h.DisabledAt = time.Time{}, time.Time{}, time.Time{}
-	if !matcherError(h.Error) {
+	// kindQuery là luật matcher không chạy được (bảng tra thiếu, câu không đọc được); jobs xoá nó khi luật chạy lại.
+	if !matcherError(h.Error) && h.Error != kindQuery {
 		h.Error, h.ErrorSince = "", time.Time{}
 	}
 }
@@ -114,7 +115,7 @@ func gapCause(reason string) string {
 		return causePaused
 	case reasonCatchUp, reasonTooOld, contract.ReasonEventsLost, contract.ReasonAlertLost:
 		return causeLate
-	case contract.ReasonMatcherPanic, contract.ReasonMatcherCPU:
+	case contract.ReasonMatcherPanic, contract.ReasonMatcherCPU, reasonBroken:
 		return causeBroken
 	}
 	return causeCut

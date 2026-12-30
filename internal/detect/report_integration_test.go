@@ -144,7 +144,7 @@ func TestRuleCheck_Realtime_INV06(t *testing.T) {
 	app := connect(t, cfg.PostgresDSN)
 	run := func() []string {
 		t.Helper()
-		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
+		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler), nil).Run(t.Context(), nil)
 		if err != nil {
 			t.Fatalf("CheckJob: %v", err)
 		}

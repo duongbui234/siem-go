@@ -48,8 +48,10 @@ type Backtest struct {
 type params struct {
 	// Rule là mã luật được thử, để trang của luật không hiện bảng của luật khác cạnh nút bật.
 	Rule     string          `json:"rule,omitempty"`
-	Job      json.RawMessage `json:"job"`
+	Job      json.RawMessage `json:"job,omitempty"`
 	Warnings []string        `json:"warnings,omitempty"`
+	// Lookups là các bảng tra một câu tìm đã đọc; câu như vậy ghi params lúc chạy, cùng câu nhắc của bản đã gắn.
+	Lookups []query.TableUse `json:"lookups,omitempty"`
 }
 
 // CreateBacktest đặt một lần thử cho by, từ 0 giờ của ngày cách đây Days-1 ngày tới lúc này. Người gọi đã kiểm quyền

@@ -257,7 +257,7 @@ func TestSignals_RewriteWhenDoubled(t *testing.T) {
 	// clean chạy việc dọn rồi đếm dấu còn lại.
 	clean := func() (rows int) {
 		t.Helper()
-		if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler)).Run(t.Context(), nil); err != nil {
+		if _, err := detect.CheckJob(connect(t, cfg.PostgresDSN), slog.New(slog.DiscardHandler), nil).Run(t.Context(), nil); err != nil {
 			t.Fatalf("CheckJob: %v", err)
 		}
 		if err := admin.QueryRow(t.Context(), `SELECT count(*) FROM siem.rule_signals`).Scan(&rows); err != nil {

@@ -203,6 +203,34 @@ func TestE2E_KafkaStalled_INV01(t *testing.T) {
 	run.waitEvents(t, sent)
 }
 
+// request gửi một yêu cầu HTTP, đòi mã want rồi trả thân.
+func request(t *testing.T, client *http.Client, method, url, token, contentType, body string, want int) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("đọc thân %s %s: %v", method, url, err)
+	}
+	if resp.StatusCode != want {
+		t.Fatalf("%s %s = %d %s, muốn %d", method, url, resp.StatusCode, raw, want)
+	}
+	return string(raw)
+}
+
 // get hỏi một đường của cổng quản trị, trả mã và thân.
 func (r *running) get(t *testing.T, path string) (int, string) {
 	t.Helper()

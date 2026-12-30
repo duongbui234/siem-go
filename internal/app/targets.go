@@ -146,6 +146,13 @@ func newNormalizer(ctx context.Context, d Deps) (Service, error) {
 // chainEvery là quãng trang kiểm toán giữ kết quả kiểm chuỗi trước khi đọc lại cả bảng (LLD 09 mục 3.10).
 const chainEvery = time.Minute
 
+// backtester là bộ thử luật của api: đọc sự kiện từ events, ngoại lệ từ db, bảng tra qua tables.
+func backtester(events detect.EventStore, db detect.DB, tables func(context.Context, []string) (query.Tables, error)) detect.Backtester {
+	b := detect.NewBacktester(events, db)
+	b.Tables = tables
+	return b
+}
+
 // newAPI tạo target api từ cấu hình chung. api không dùng Kafka: nó dùng PostgreSQL, khoá bản cài, và đọc ClickHouse
 // cho câu tìm.
 func newAPI(ctx context.Context, d Deps) (Service, error) {
@@ -153,6 +160,10 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 	var events func(func(bool), *pgxpool.Pool) (api.EventStore, error)
 	if c.ClickHousePassword != "" {
 		events = func(report func(bool), db *pgxpool.Pool) (api.EventStore, error) {
+			tables, err := lookupTables(db)
+			if err != nil {
+				return api.EventStore{}, err
+			}
 			// Không ping: ClickHouse chết thì câu tìm failed kèm lý do, phần còn lại của api vẫn chạy.
 			client, err := chquery.OpenLazy(chquery.Config{
 				Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
@@ -181,7 +192,8 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 					return out, err
 				},
 				// Thử luật đọc như jobs đọc (cùng bằng chứng của nhóm), bằng tài khoản của câu tìm.
-				Backtest: detect.NewBacktester(kept, db).Run,
+				Backtest: backtester(kept, db, tables).Run,
+				Tables:   tables,
 			}, nil
 		}
 	}

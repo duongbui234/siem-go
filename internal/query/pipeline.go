@@ -11,8 +11,8 @@ import (
 // Tệp này là các lệnh trên từng dòng đứng sau bộ lọc (LLD 08 mục 3.7): nút của chúng, cách in lại, và những bộ duyệt
 // cây mà chỗ nào cần "câu này đọc gì" dùng chung. Cách chạy chúng ở operators.go, cách đọc ở commands.go.
 
-// Stage là một lệnh trên từng dòng: *Eval, *Where, *Project, *Rename, *Rex, *Sort, *Head, *Tail, *Dedup hay *Bin.
-// Interface đóng như Expr.
+// Stage là một lệnh trên từng dòng: *Eval, *Where, *Project, *Rename, *Rex, *Sort, *Head, *Tail, *Dedup, *Bin hay
+// *Lookup. Interface đóng như Expr.
 type Stage interface{ stage() }
 
 // Eval đặt giá trị cho các cột do câu tạo, lần lượt từ trái sang phải, nên phép sau dùng được cột của phép trước.
@@ -143,6 +143,8 @@ func reads(s Stage, mark func(Field)) {
 			mark(f)
 		}
 	case *Bin:
+		mark(s.Source)
+	case *Lookup:
 		mark(s.Source)
 	}
 }
@@ -323,6 +325,8 @@ func writeStages(b *strings.Builder, stages []Stage, n *namer) {
 			}
 		case *Bin:
 			b.WriteString("bin span=" + s.Text + " " + n.name(s.Source))
+		case *Lookup:
+			b.WriteString("lookup " + s.Table + " " + n.name(s.Source) + " as " + s.As)
 		}
 	}
 }
@@ -457,6 +461,8 @@ var commandTable = []Command{
 	{"rare", "rare [N] trường [by trường]", "N giá trị ít sự kiện nhất (mặc định 10)"},
 	{"timechart", "timechart [span=…] phép [by trường] [limit=12]", "gộp theo từng ô thời gian; mỗi giá trị của trường by một cột, ngoài 12 cột đầu gộp vào \"khác\""},
 	{"chart", "chart phép over trường [by trường]", "bảng chéo: mỗi giá trị của trường over một dòng, mỗi giá trị của trường by một cột"},
+	{"lookup", "lookup bảng trường as tên", "tra giá trị của trường trong bảng tra, thêm cột tên.<cột>; không khớp thì thiếu (cần quyền xem luật)"},
+	{"inputlookup", "inputlookup bảng", "lấy các dòng của một bảng tra làm kết quả; đứng đầu câu, viết | inputlookup bảng (cần quyền xem luật)"},
 }
 
 // Commands trả các lệnh đang chạy được, cho trang tra cứu.

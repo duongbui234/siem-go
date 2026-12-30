@@ -123,8 +123,12 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	classes := source.NewStore(pool, nil)
+	shapes, err := lookupShapes(pool)
+	if err != nil {
+		return fail(err)
+	}
 	background := []lease.Job{
-		retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger), notify.CheckJob(pool),
+		retentionCheck(classes, events, d.Logger), rec.Job(), reconcile.WatermarkJob(pool), recovery.WALJob(pool, d.Logger), detect.CheckJob(pool, d.Logger, shapes), notify.CheckJob(pool),
 		emergencyCheck(auth.NewStore(pool), d.Config.OIDC.Enabled(), time.Now),
 		apiKeyIdleCheck(auth.NewStore(pool), time.Now),
 		monitor.CertsJob(monitor.CertsConfig{DB: pool, Senders: certSenders(classes)}),
@@ -155,6 +159,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		Tell:         TellAlerts,
 		Signals:      &findingSink{install: identity.ID, norm: norm},
 		Instance:     d.Config.Instance,
+		Tables:       shapes,
 
 		WrapEvaluator: d.WrapEvaluator,
 	}, d.Logger, d.Metrics)

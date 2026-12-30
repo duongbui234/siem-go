@@ -20,7 +20,7 @@ func TestRuleCheck(t *testing.T) {
 	app := connect(t, cfg.PostgresDSN)
 	problems := func(what string, want ...string) string {
 		t.Helper()
-		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
+		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler), nil).Run(t.Context(), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -84,7 +84,7 @@ func TestRuleCheck_Resumed_INV06(t *testing.T) {
 		{"20 minutes", "chậm 20m"},
 	} {
 		exec(t, admin, "UPDATE siem.rules SET resumed_at = now() - interval '"+tt.since+"'")
-		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler)).Run(t.Context(), nil)
+		out, err := detect.CheckJob(app, slog.New(slog.DiscardHandler), nil).Run(t.Context(), nil)
 		if err != nil {
 			t.Fatalf("CheckJob: %v", err)
 		}
@@ -109,7 +109,7 @@ func TestRuleCheck_CleanupFails_INV06(t *testing.T) {
 	exec(t, admin, "INSERT INTO siem.rule_state (rule_id, rule_version, covered_until) VALUES ('a', 1, now() - interval '20 minutes')")
 	exec(t, admin, "REVOKE DELETE ON siem.rule_signals FROM siem_app")
 	var logs strings.Builder
-	out, err := detect.CheckJob(app, slog.New(slog.NewTextHandler(&logs, nil))).Run(t.Context(), nil)
+	out, err := detect.CheckJob(app, slog.New(slog.NewTextHandler(&logs, nil)), nil).Run(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("CheckJob = %v, muốn việc vẫn xong", err)
 	}

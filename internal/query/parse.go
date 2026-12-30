@@ -37,6 +37,11 @@ type parser struct {
 	inWhere  bool           // đang đọc sau "where": lời gọi hàm được phép đứng làm vế
 	warnings []string
 	vars     *variables // nil ở Compile: "$" là ký tự lạ như mọi khi
+	// lookups là các lệnh lookup theo thứ tự viết; từ openFrom trở đi, cột của chúng còn gọi thêm được vì chưa lệnh nào cắt
+	// bảng. input khác nil: câu bắt đầu bằng inputlookup.
+	lookups  []*Lookup
+	openFrom int
+	input    *TableInput
 }
 
 // at trả mẩu thứ k kể từ chỗ đang đọc mà không đọc nó. Cuối câu, hay byte không tách được, là tokEOF, nên bộ phân
@@ -98,8 +103,18 @@ func (p *parser) query() (*Plan, error) {
 	if err := p.bounds(plan); err != nil {
 		return nil, err
 	}
-	first := p.peek()
+	first, commands := p.peek(), 0
 	switch {
+	case first.kind == tokPipe && isWord(p.at(1), "inputlookup"):
+		if plan.Earliest != nil || plan.Latest != nil {
+			return nil, errorf(first.pos, "inputlookup reads a table, not events: earliest and latest do not apply")
+		}
+		p.next()
+		p.next()
+		if err := p.inputCommand(plan); err != nil {
+			return nil, err
+		}
+		commands = 1
 	case first.kind == tokEOF:
 		return nil, errorf(first.pos, "empty query").withHint("use * to match every event")
 	case first.kind == tokWord && first.text == "*":
@@ -111,7 +126,7 @@ func (p *parser) query() (*Plan, error) {
 		}
 		plan.Filter = filter
 	}
-	for commands := 0; p.peek().kind == tokPipe; {
+	for p.peek().kind == tokPipe {
 		pipe := p.next()
 		if commands++; commands > maxCommands {
 			return nil, errorf(pipe.pos, "query has more than %d commands", maxCommands)
@@ -124,6 +139,7 @@ func (p *parser) query() (*Plan, error) {
 		return nil, errorf(t.pos, "expected | or end of query")
 	}
 	plan.Extra, plan.Warnings, plan.cols = p.extra, p.warnings, p.cols
+	p.finishTables(plan)
 	if p.vars != nil {
 		if err := p.placeVariables(plan); err != nil {
 			return nil, err
@@ -167,7 +183,7 @@ func (p *parser) command(plan *Plan) error {
 func (p *parser) rowCommand(cmd token) (Stage, error) {
 	name := strings.ToLower(cmd.text)
 	// Cột đường của timechart, chart chỉ biết tên lúc chạy, nên lệnh đổi danh sách cột không biết phải làm gì với chúng.
-	if p.open && slices.Contains([]string{"eval", "table", "fields", "rename", "rex", "bin"}, name) {
+	if p.open && slices.Contains([]string{"eval", "table", "fields", "rename", "rex", "bin", "lookup"}, name) {
 		return nil, errorf(cmd.pos, "%s cannot follow %s with series columns", name, p.closedBy).
 			withHint("use where, sort, head, tail or dedup, or chart without by")
 	}
@@ -204,6 +220,11 @@ func (p *parser) rowCommand(cmd token) (Stage, error) {
 	case "bin":
 		p.next()
 		return p.binCommand()
+	case "lookup":
+		p.next()
+		return p.lookupCommand()
+	case "inputlookup":
+		return nil, errorf(cmd.pos, "inputlookup must be the first command of a query").withHint("| inputlookup table")
 	}
 	hint := otherCommands[name]
 	if hint == "" {
@@ -223,11 +244,15 @@ func (p *parser) where(plan *Plan, stages *[]Stage, cond Expr) {
 		*stages = append(*stages, &Where{Cond: cond})
 		return
 	}
-	if p.stats == nil {
+	switch {
+	case p.stats != nil:
+		plan.Having = and(plan.Having, cond)
+	case p.input != nil:
+		// Bảng tra không có bộ lọc của kho: điều kiện chạy trên từng dòng của bảng.
+		*stages = append(*stages, &Where{Cond: cond})
+	default:
 		plan.Filter = and(plan.Filter, cond)
-		return
 	}
-	plan.Having = and(plan.Having, cond)
 }
 
 // evalCommand đọc phần sau chữ "eval": "tên = biểu_thức {, tên = biểu_thức}".
@@ -679,8 +704,11 @@ func (p *parser) searchText() (Expr, error) {
 	if p.stats != nil {
 		return nil, errorf(t.pos, "search text is not available after stats").withHint("put it before the first |")
 	}
+	if p.input != nil {
+		return nil, errorf(t.pos, "a lookup table has no raw text to search").withHint(`compare a column, such as column="value"`)
+	}
 	// "where ok" với ok là cột vừa tạo gần như chắc chắn muốn hỏi cột đó, không phải tìm chữ "ok" trong log gốc.
-	if p.inWhere && t.kind == tokWord && p.madeColumn(t.text) {
+	if p.inWhere && t.kind == tokWord && (p.madeColumn(t.text) || p.isTableColumn(t.text)) {
 		return nil, errorf(t.pos, "%s is a column, not a condition", t.text).withHint(t.text + `="true"`)
 	}
 	if t.kind == tokWord {
@@ -802,6 +830,9 @@ func (p *parser) ioc(opTok token, op Op) (Expr, error) {
 	}
 	if p.stats != nil {
 		return nil, errorf(opTok.pos, "ioc is not available after stats").withHint("put it before the first |")
+	}
+	if p.input != nil {
+		return nil, errorf(opTok.pos, "ioc is not available on a lookup table").withHint("compare a column")
 	}
 	vt, err := p.operand("ioc=")
 	if err != nil {
@@ -947,19 +978,28 @@ func (p *parser) dynamic(t token) (Field, error) {
 	return FieldExtra + Field(i), nil //nolint:gosec // G115: i < maxExtra+maxColumns, FieldExtra cộng thêm vẫn dưới 256
 }
 
+// isTableColumn báo name là "<tên>.<cột>" của một lookup còn mở, dù cột đó chưa được gọi lần nào.
+func (p *parser) isTableColumn(name string) bool {
+	alias, _, dotted := strings.Cut(name, ".")
+	return dotted && slices.ContainsFunc(p.lookups[p.openFrom:], func(l *Lookup) bool { return l.As == alias })
+}
+
 // madeColumn báo name là một cột mang tên do câu đặt (eval, rex, rename, stats), không phải tên trường sự kiện.
 func (p *parser) madeColumn(name string) bool {
 	return p.columnIndex(name) >= 0 && name != "time" && !isFieldName(name)
 }
 
-// lookup tra một tên đứng trong biểu thức và làm tham số lệnh: cột của bảng, rồi (khi bảng chưa đóng) trường của sự
-// kiện và "time". Tên đã bị một lệnh bỏ là lỗi, không thành một cột rỗng.
+// lookup tra một tên đứng trong biểu thức và làm tham số lệnh: cột của bảng, cột của bảng tra chưa gọi lần nào, rồi
+// (khi bảng chưa đóng) trường của sự kiện và "time". Tên đã bị một lệnh bỏ là lỗi, không thành một cột rỗng.
 func (p *parser) lookup(t token) (Field, error) {
 	if i := p.columnIndex(t.text); i >= 0 {
 		return p.cols[i].f, nil
 	}
 	if by, gone := p.removed[t.text]; gone {
 		return 0, errorf(t.pos, "%s was removed by %s", t.text, by)
+	}
+	if f, ok, err := p.tableColumn(t); ok || err != nil {
+		return f, err
 	}
 	if p.closedBy == "" {
 		if t.text == "time" {

@@ -41,10 +41,13 @@ type Finding struct {
 	WindowStart time.Time
 	WindowEnd   time.Time
 	// At là giờ của sự kiện đã khớp, với tín hiệu của luật khớp từng sự kiện; zero là tín hiệu của cả cửa sổ.
-	At         time.Time
-	Entity     []ids.EntityField
-	Origin     []string  // các nguồn đã làm nên lần khớp
-	Exception  uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
+	At        time.Time
+	Entity    []ids.EntityField
+	Origin    []string  // các nguồn đã làm nên lần khớp
+	Exception uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
+	// Lookups là các bảng tra luật đã đọc, dạng "tên@bản" nối bằng dấu phẩy; rỗng là không tra bảng. Người gọi dựng chuỗi:
+	// normalize không import gói truy vấn.
+	Lookups    string
 	ReceivedAt time.Time
 	Policy     retention.Policy
 }
@@ -73,6 +76,9 @@ func BuildFinding(f Finding) *eventv1.NormalizedEvent {
 	}
 	if f.Exception != uuid.Nil {
 		status, extra["exception_id"] = ocsf.StatusSuppressed, f.Exception.String()
+	}
+	if f.Lookups != "" {
+		extra["lookups"] = f.Lookups
 	}
 	ev := ocsf.Event{
 		ClassUID: ocsf.ClassDetectionFinding, CategoryUID: ocsf.CategoryFindings, ActivityID: activity,

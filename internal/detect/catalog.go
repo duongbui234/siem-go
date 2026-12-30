@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Bộ luật đang chạy nằm ở siem.rules cùng siem.rule_versions (LLD 09 mục 3.1). Bảng là sự thật: siemctl migrate up gieo
@@ -399,17 +401,30 @@ func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, a
 	return Switch{Change: Change{From: current, To: next}, From: from}, after.exceeds(before)
 }
 
+// TableShapes đọc các bảng tra đang có, đủ để gắn thử một câu: tên bảng, tên cột và số bản, không cần dữ liệu. detect
+// không import gói bảng tra, nên app đưa hàm này vào.
+type TableShapes func(ctx context.Context) (query.Tables, error)
+
 // Loader đọc bộ luật đang chạy cho jobs và biên dịch mỗi phiên bản một lần. Không dùng đồng thời được.
 type Loader struct {
 	db       DB
+	tables   TableShapes     // nil: không gắn thử bảng tra
 	compiled map[string]Rule // khoá "mã@bản"
 }
 
 // NewLoader đọc qua db, đăng nhập bằng siem_app.
 func NewLoader(db DB) *Loader { return &Loader{db: db} }
 
-// Load trả mọi luật theo mã, chế độ và hai mốc lấy từ bảng. Một phiên bản không biên dịch được thì riêng nó mang
-// Broken; các luật khác vẫn chạy. Lỗi trả về chỉ là lỗi đọc database.
+// WithTables đặt nơi đọc bảng tra và trả chính l. Có nó thì luật tức thời tra một bảng không có, hay một cột bản đang
+// chạy không còn, được trả về ở dạng hỏng: matcher bỏ đúng luật đó, và đây là chỗ người vận hành được báo (LLD 12 mục
+// 3.10.4).
+func (l *Loader) WithTables(tables TableShapes) *Loader {
+	l.tables = tables
+	return l
+}
+
+// Load trả mọi luật theo mã, chế độ và hai mốc lấy từ bảng. Một phiên bản không biên dịch được, hay không gắn được với
+// bảng tra đang có, thì riêng nó mang Broken; các luật khác vẫn chạy. Lỗi trả về chỉ là lỗi đọc database.
 func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 	stored, err := List(ctx, l.db)
 	if err != nil {
@@ -418,6 +433,7 @@ func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 	out := make([]Rule, len(stored))
 	// Chỉ giữ bản đang chạy, để bộ nhớ không lớn theo số lần sửa.
 	compiled := make(map[string]Rule, len(stored))
+	var tables query.Tables // đọc khi gặp luật đầu tiên cần nó, một lần cho cả lượt
 	for i, s := range stored {
 		key := s.ID + "@" + strconv.Itoa(int(s.Version))
 		r, ok := l.compiled[key]
@@ -429,6 +445,17 @@ func (l *Loader) Load(ctx context.Context) ([]Rule, error) {
 		r.Mode, r.ModeSince, r.Realtime = Mode(s.Mode), s.ModeSince, s.Realtime
 		if s.ResumedAt != nil {
 			r.ResumedAt = *s.ResumedAt
+		}
+		// Gắn thử lại ở mỗi lượt, không nhớ kết quả: bảng đổi mà luật không đổi.
+		if l.tables != nil && r.Realtime && r.Mode.Runs() && r.Broken == nil && len(r.Plan.TableNames()) > 0 {
+			if tables == nil {
+				if tables, err = l.tables(ctx); err != nil {
+					return nil, fmt.Errorf("read lookup tables for the rules: %w", err)
+				}
+			}
+			if _, err := r.Plan.Bind(tables); err != nil {
+				r.Broken, r.Every = fmt.Errorf("lookup tables: %w", err), time.Minute
+			}
 		}
 		out[i] = r
 	}

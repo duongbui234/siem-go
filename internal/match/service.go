@@ -371,7 +371,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 func (s *Service) signal(out *outbox, rule *Rule, ev *eventv1.NormalizedEvent, raw []byte) error {
 	id := ids.InstantSignalID(s.install, rule.ID, ids.EventID(ev.GetEventId()))
 	value, err := proto.Marshal(&alertv1.Signal{
-		InstallId: s.install[:], RuleId: rule.ID, RuleVersion: rule.Version, Event: raw,
+		InstallId: s.install[:], RuleId: rule.ID, RuleVersion: rule.Version, Event: raw, Lookups: rule.lookups,
 	})
 	if err != nil {
 		// Chỉ xảy ra khi mã luật không phải UTF-8: lỗi lập trình, không phải dữ liệu.

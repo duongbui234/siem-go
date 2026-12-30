@@ -5,15 +5,16 @@ import "slices"
 // Chạy một câu trên từng dòng một, cho luật tức thời (LLD 12 mục 3.5): matcher thử mỗi sự kiện qua mọi luật bằng chính
 // hàm match và eval mà câu tìm dùng, nên "khớp lúc tới" và "khớp trong kho" không lệch được (INV-08).
 
-// PerRow báo câu chỉ có bộ lọc, "where" và "eval": kết quả của một dòng chỉ phụ thuộc dòng đó, nên chạy được trên từng
-// sự kiện lúc nó tới. stats, sort, head, dedup… cần nhiều dòng nên không phải.
+// PerRow báo câu chỉ có bộ lọc, "where", "eval" và "lookup": kết quả của một dòng chỉ phụ thuộc dòng đó (và bảng tra đã
+// gắn), nên chạy được trên từng sự kiện lúc nó tới. stats, sort, head, dedup… cần nhiều dòng nên không phải, và
+// inputlookup không đọc sự kiện nào.
 func (p *Plan) PerRow() bool {
-	if p.Stats != nil || p.Having != nil || len(p.Post) > 0 {
+	if p.Input != nil || p.Stats != nil || p.Having != nil || len(p.Post) > 0 {
 		return false
 	}
 	for _, s := range p.Pre {
 		switch s.(type) {
-		case *Eval, *Where:
+		case *Eval, *Where, *Lookup:
 		default:
 			return false
 		}
@@ -21,7 +22,8 @@ func (p *Plan) PerRow() bool {
 	return true
 }
 
-// MatchRow báo dòng r có qua bộ lọc và các lệnh trên từng dòng của p không. p phải là PerRow. r do người gọi dựng đúng
+// MatchRow báo dòng r có qua bộ lọc và các lệnh trên từng dòng của p không. p phải là PerRow, và đã Bind khi nó đọc bảng
+// tra: câu chưa gắn không khớp dòng nào. r do người gọi dựng đúng
 // như kho đưa lên (Time và Values, xem Row); gọi lần lượt cho nhiều câu trên cùng một dòng được, vì câu này chỉ ghi đè
 // các cột động của r, không sửa Values. Không dùng một r ở hai goroutine cùng lúc.
 //
@@ -29,6 +31,9 @@ func (p *Plan) PerRow() bool {
 // lần; đổi lại, đổi r.Values giữa hai lần gọi là sai: dựng dòng mới. Câu có eval hay đọc unmapped cấp một mảng cột
 // động cho mỗi lần gọi.
 func (p *Plan) MatchRow(r *Row) bool {
+	if p.unbound {
+		return false
+	}
 	r.extra = nil
 	if r.fold == nil {
 		r.fold = &foldCache{}
@@ -42,8 +47,8 @@ func (p *Plan) MatchRow(r *Row) bool {
 	return match(p.Filter, r) && keeps(p.Pre, r)
 }
 
-// keeps chạy các lệnh trên từng dòng stages lên r theo thứ tự viết: eval điền cột động, where loại dòng. false khi một
-// where loại r. Chỉ nhận stages của một câu PerRow.
+// keeps chạy các lệnh trên từng dòng stages lên r theo thứ tự viết: eval và lookup điền cột động, where loại dòng. false
+// khi một where loại r. Chỉ nhận stages của một câu PerRow.
 func keeps(stages []Stage, r *Row) bool {
 	for _, s := range stages {
 		switch s := s.(type) {
@@ -51,6 +56,8 @@ func keeps(stages []Stage, r *Row) bool {
 			for _, a := range s.Assigns {
 				r.set(a.Field, r.environment().eval(a.Value, r))
 			}
+		case *Lookup:
+			s.apply(r)
 		case *Where:
 			if !match(s.Cond, r) {
 				return false

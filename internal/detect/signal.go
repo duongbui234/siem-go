@@ -14,6 +14,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // Tín hiệu (LLD 09 mục 3.4, ADR-0036 mục 5): mỗi lần luật khớp để lại một sự kiện tìm được như log, kể cả khi không
@@ -42,6 +43,9 @@ type Signal struct {
 	// sổ, mang giờ đầu cửa sổ.
 	Event ids.EventID
 	At    time.Time
+	// Lookups là các bảng tra và số bản mà matcher đã đọc khi khớp; chỉ có ở tín hiệu của luật khớp từng sự kiện có tra
+	// bảng. Nó chỉ vào sự kiện của tín hiệu, không vào PostgreSQL.
+	Lookups []query.TableUse
 	// EmptyEntity: sự kiện không có giá trị nào ở các trường thực thể. Sức khoẻ của luật đếm chúng: một luật mà phần lớn
 	// tín hiệu không nói được "ai" thì trường thực thể của nó sai.
 	EmptyEntity bool

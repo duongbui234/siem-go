@@ -20,6 +20,9 @@ import (
 // xét theo thứ tự viết; không xét stats hay where sau stats. Lỗi khi tên trường lạ hay giá trị không đúng kiểu của trường;
 // lỗi không chép giá trị. Không I/O, gọi đồng thời được.
 func (p *Plan) MatchEvent(event map[string]string) (bool, error) {
+	if p.unbound {
+		return false, errUnbound
+	}
 	row := &Row{env: &env{}}
 	custom := map[string]string{}
 	// Xếp tên để lỗi của một sự kiện sai nhiều chỗ luôn nêu cùng một chỗ.

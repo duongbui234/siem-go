@@ -113,6 +113,8 @@ type EventStore struct {
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
 	// Backtest thử một luật trên dữ liệu cũ; nil thì POST /v1/rules/{id}/test trả 500.
 	Backtest search.BacktestFunc
+	// Tables đọc bảng tra cho câu tìm dùng "lookup" hay "inputlookup" (search.Config.Tables).
+	Tables func(ctx context.Context, names []string) (query.Tables, error)
 	// SourceErrors đếm sự kiện hỏng của từng nguồn cho trang nguồn; nil thì không hiện số đó.
 	SourceErrors SourceErrorsFunc
 	Close        func() error // đóng kết nối tới kho
@@ -283,7 +285,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	limits := search.DefaultLimits(cfg.Install.Profile)
 	s.searches, err = search.New(search.Config{
 		DB: pool, Store: events.Store, Lookup: events.Lookup, Owners: s.keys, Progress: events.Progress, Backtest: events.Backtest,
-		Limits: limits, Log: log, Metrics: reg,
+		Tables: events.Tables, Denials: s.denials, Limits: limits, Log: log, Metrics: reg,
 	})
 	if err != nil {
 		return nil, err

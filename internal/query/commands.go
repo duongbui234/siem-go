@@ -26,8 +26,6 @@ var otherCommands = map[string]string{
 	"uniq":        "use dedup",
 	"limit":       "use head N",
 	"order":       "use sort",
-	"lookup":      "lookup is not available yet (planned for phase 3B)",
-	"inputlookup": "inputlookup is not available yet (planned for phase 3B)",
 	"eventstats":  "eventstats is not available yet (planned for phase 6)",
 	"streamstats": "streamstats is not available yet (planned for phase 6)",
 	"sequence":    "sequence is not available yet (planned for phase 6)",
@@ -85,9 +83,11 @@ func (p *parser) fieldList(cmd, what string, limit int) ([]column, error) {
 	}
 }
 
-// keep đặt bảng còn đúng các cột cols: table và "fields" giữ. Sau nó mọi tên khác là không thấy được.
+// keep đặt bảng còn đúng các cột cols: table, "fields" giữ và lệnh gom. Sau nó mọi tên khác là không thấy được, kể cả
+// cột chưa gọi của các bảng tra đã đọc trước đó.
 func (p *parser) keep(cmd string, cols []column) {
 	p.cols, p.closedBy, p.removed = cols, cmd, nil
+	p.openFrom = len(p.lookups)
 }
 
 // tableCommand đọc "table f, …".
@@ -132,7 +132,8 @@ func (p *parser) fieldsCommand() (*Project, error) {
 		}
 		s.Names = append(s.Names, t.text)
 		p.remove(t.text, "fields")
-		if len(p.cols) == 0 {
+		// Ở inputlookup chưa cắt bảng, các cột chưa gọi vẫn còn đó: Bind thêm chúng.
+		if len(p.cols) == 0 && (p.input == nil || p.closedBy != "") {
 			return nil, errorf(pos, "fields would leave no column")
 		}
 		if !p.more() {
@@ -209,6 +210,9 @@ func (p *parser) rexCommand() (*Rex, error) {
 			return nil, err
 		}
 		s.Source = f
+	}
+	if p.input != nil && s.Source == FieldRawData {
+		return nil, errorf(p.peek().pos, "a lookup table has no raw text").withHint(`name a column: rex field=column "…"`)
 	}
 	vt := p.next()
 	switch {

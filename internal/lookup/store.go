@@ -214,16 +214,27 @@ func (s *Store) List(ctx context.Context) ([]Info, error) {
 
 // Load đọc bản đang chạy của bảng name và kiểm lại băm của nó. Lỗi ErrUnknown khi chưa có bảng hay chưa có bản.
 func (s *Store) Load(ctx context.Context, name string) (*Table, error) {
+	v, err := s.current(ctx, name)
+	return v.Table, err
+}
+
+// current như Load, kèm số bản của đúng thân đã đọc: hai thứ lấy trong một câu.
+func (s *Store) current(ctx context.Context, name string) (Versioned, error) {
 	var kind Kind
+	var number int64
 	var sum, body []byte
-	err := s.db.QueryRow(ctx, `SELECT l.kind, v.sha256, v.body FROM siem.lookups AS l
+	err := s.db.QueryRow(ctx, `SELECT l.kind, v.version, v.sha256, v.body FROM siem.lookups AS l
 		JOIN siem.lookup_versions AS v ON v.name = l.name AND v.version = l.version WHERE l.name = $1`,
-		name).Scan(&kind, &sum, &body)
+		name).Scan(&kind, &number, &sum, &body)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("%w %q, or it has no data yet", ErrUnknown, name)
+		return Versioned{}, fmt.Errorf("%w %q, or it has no data yet", ErrUnknown, name)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read lookup %q: %w", name, err)
+		return Versioned{}, fmt.Errorf("read lookup %q: %w", name, err)
 	}
-	return Decode(name, kind, body, sum)
+	t, err := Decode(name, kind, body, sum)
+	if err != nil {
+		return Versioned{}, err
+	}
+	return Versioned{Table: t, Number: number}, nil
 }

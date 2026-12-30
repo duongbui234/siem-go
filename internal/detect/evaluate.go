@@ -70,6 +70,9 @@ const (
 	// thực thể chỉ có ở đó, nên cũng là "không phủ hết".
 	reasonTooManyEvents = "too_many_events"
 	reasonPaused        = "paused" // luật tạm dừng hay về nháp; bật lại không chạy bù
+	// reasonBroken: luật tức thời không chạy được, vì bảng tra nó đọc thiếu hay phần mềm không đọc được câu, nên sự kiện
+	// trong quãng đó không được xét.
+	reasonBroken = "rule_broken"
 )
 
 // ErrClockSkew là lỗi khi đồng hồ kho sự kiện lệch quá xa đồng hồ PostgreSQL. Người vận hành phải

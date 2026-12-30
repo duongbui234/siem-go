@@ -144,6 +144,8 @@ func searchProblem(err error) *apiError {
 			status: http.StatusBadRequest, kind: contract.ProblemInvalidQuery, title: "Invalid query",
 			detail: syntax.Msg, position: &pos, hint: syntax.Hint,
 		}
+	case errors.Is(err, search.ErrLookupAccess):
+		return notAllowed(err.Error())
 	case errors.As(err, &badTime) || errors.Is(err, search.ErrBadRange) || errors.Is(err, search.ErrSavedName) || errors.Is(err, search.ErrBadDays):
 		return badParameter(err.Error())
 	case errors.Is(err, search.ErrNameTaken) || errors.Is(err, search.ErrSavedFull):
@@ -186,6 +188,7 @@ type searchJSON struct {
 	Path       string           `json:"path,omitempty"`
 	Partial    []string         `json:"partial"`
 	Warnings   []string         `json:"warnings"`
+	Lookups    []query.TableUse `json:"lookups,omitempty"` // bảng tra câu đã đọc, kèm số bản
 	Error      *searchErrorJSON `json:"error,omitempty"`
 }
 
@@ -227,6 +230,7 @@ func (h *Handler) getSearch(r *http.Request, by Caller) ([]byte, *apiError) {
 	out := searchJSON{
 		SearchID: s.ID, State: s.State, Query: s.Query, Earliest: s.Earliest.UTC(), Latest: s.Latest.UTC(), CreatedAt: s.CreatedAt.UTC(),
 		RowsRead: s.RowsRead, RowsTotal: s.RowsTotal, Path: s.Path, Partial: append([]string{}, s.Partial...), Warnings: append([]string{}, s.Warnings...),
+		Lookups: s.Lookups,
 	}
 	if s.Kind == search.KindBacktest {
 		out.Kind = s.Kind

@@ -39,6 +39,7 @@ type fakeAPI struct {
 	failure string // thân của trường error khi trạng thái là failed
 	results string
 	warns   string            // thân của trường warnings, rỗng khi không có
+	lookups string            // thân của trường lookups, rỗng khi không có
 	sent    map[string]string // thân POST gần nhất
 	asked   []string          // "METHOD đường" của mọi yêu cầu có đúng khoá
 }
@@ -74,6 +75,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.warns != "" {
 			body += `,"warnings":` + f.warns
+		}
+		if f.lookups != "" {
+			body += `,"lookups":` + f.lookups
 		}
 		_, _ = io.WriteString(w, body+"}")
 	}
@@ -354,5 +358,15 @@ func TestSiemctlQuery_TLS_T25(t *testing.T) {
 		case tt.usage != (siemctl.ExitCode(err) == 2):
 			t.Errorf("%s: mã %d, %v", tt.name, siemctl.ExitCode(err), err)
 		}
+	}
+}
+
+// TestQuery_Lookups: câu đọc bảng tra thì siemctl nói đã đọc bản nào; tên bảng đi qua phép thoát như mọi chữ của máy chủ.
+func TestQuery_Lookups(t *testing.T) {
+	t.Parallel()
+	api := &fakeAPI{results: page(t, []string{"ip"}, [][]string{{"203.0.113.5"}}, nil), lookups: `[{"table":"ip_xau","version":8}]`}
+	_, stderr, err := queryAt(t, serve(t, api), "| inputlookup ip_xau")
+	if err != nil || !strings.Contains(stderr, "bảng tra: ip_xau bản 8\n") {
+		t.Errorf("err = %v, stderr = %q", err, stderr)
 	}
 }

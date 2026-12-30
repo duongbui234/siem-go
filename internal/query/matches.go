@@ -16,6 +16,9 @@ func Matches(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, 
 	if !p.PerRow() {
 		return false, errors.New("query: Matches needs a plan of filters, eval and where only")
 	}
+	if p.unbound {
+		return false, errUnbound
+	}
 	base := append([]Field{FieldEventID, FieldSourceID}, want...)
 	plan := ScanPlan{Filter: p.Filter, Range: r.millis(), Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Max: maxRows + 1}
 	source := &feed{ctx: ctx, s: s, plan: plan, e: &env{}, max: maxRows, unique: true}

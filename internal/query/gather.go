@@ -138,6 +138,9 @@ func (p *parser) gatherCommand(plan *Plan, cmd token) error {
 		return errorf(cmd.pos, "only one of stats, top, rare, timechart and chart per query")
 	}
 	p.next()
+	if p.input != nil && strings.EqualFold(cmd.text, "timechart") {
+		return errorf(cmd.pos, "timechart needs event time, and a lookup table has none")
+	}
 	var s *Stats
 	var err error
 	switch strings.ToLower(cmd.text) {

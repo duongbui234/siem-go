@@ -13,6 +13,9 @@
 {{- end}}
 <p><a href="/search">← Trang tìm kiếm</a></p>
 <p class="summary"><strong id="state">{{.State}}</strong> · {{.Window}}</p>
+{{- with .Lookups}}
+<p class="summary">Bảng tra đã dùng: {{range $i, $u := .}}{{if $i}}, {{end}}{{$u.Table}} {{if $u.Version}}bản {{$u.Version}}{{else}}(chưa có dữ liệu){{end}}{{end}}</p>
+{{- end}}
 {{- range .Warnings}}
 <p class="notice">Nhắc: {{.}}</p>
 {{- end}}

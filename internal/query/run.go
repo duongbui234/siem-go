@@ -285,7 +285,15 @@ func Run(ctx context.Context, s Store, p *Plan, r TimeRange, src Sources, l Limi
 	if l.ScanRows < 1 || l.Groups < 1 || l.ListRows < 1 || l.ListBytes < 1 {
 		return Table{}, errors.New("query: limits are not set; start from DefaultLimits")
 	}
+	if p.unbound {
+		return Table{}, errUnbound
+	}
 	r = r.millis()
+	if p.Input != nil {
+		// Bảng tra không nằm trong kho: đọc nó thay cho kho, không gom ở kho, và không lọc theo nguồn vì dòng của bảng
+		// không thuộc nguồn nào.
+		s, src = Store{Scanner: tableScanner{in: p.Input, at: r.From}}, AllSources()
+	}
 	e := &env{now: p.clock.now, zone: p.clock.zone}
 	var t Table
 	var err error
@@ -478,7 +486,8 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, ke
 			return read, false, ctx.Err()
 		}
 		row.env = e
-		if len(plan.Extra) > 0 {
+		// Dòng của inputlookup đã mang sẵn cột của bảng; dòng của kho thì chưa có ô nào.
+		if len(plan.Extra) > 0 && row.extra == nil {
 			row.extra = unmappedValues(row.Values[FieldUnmapped], plan.Extra)
 		}
 		// Điều kiện nguồn xét riêng: mọi plan đều đọc trường source_id (listFields và aggregate).
@@ -525,7 +534,7 @@ func planRead(p *Plan, s Scanner, listRows int) listRead {
 				return listRead{perEvent: !deduped}
 			}
 			return listRead{need: min(stage.N, headAfter(p.Pre[i+1:], stage.N)), order: stage.Keys, perEvent: true}
-		case *Eval, *Where, *Rex, *Bin, *Project, *Rename:
+		case *Eval, *Where, *Rex, *Bin, *Project, *Rename, *Lookup:
 		}
 	}
 	return listRead{need: listRows + 1}

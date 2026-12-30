@@ -3,6 +3,8 @@ package detect
 import (
 	"testing"
 	"time"
+
+	"github.com/duongbui234/siem-go/internal/contract"
 )
 
 // Seam: hàm xét trạng thái sức khoẻ, không cần database. Thứ tự xét là của LLD 09 mục 3.8.
@@ -60,10 +62,33 @@ func TestGapCause(t *testing.T) {
 	for reason, want := range map[string]string{
 		reasonPaused: causePaused, reasonCatchUp: causeLate, reasonTooOld: causeLate, reasonLimit: causeCut,
 		reasonTooManyGroups: causeCut, reasonTooManyResults: causeCut, reasonTooManyEntities: causeCut,
-		reasonTooManyEvents: causeCut, "ly_do_moi": causeCut,
+		reasonTooManyEvents: causeCut, reasonBroken: causeBroken, "ly_do_moi": causeCut,
 	} {
 		if got := gapCause(reason); got != want {
 			t.Errorf("gapCause(%q) = %q, muốn %q", reason, got, want)
+		}
+	}
+}
+
+// TestHealth_ForRealtime: luật tức thời chỉ giữ lỗi mà đường của nó sinh ra: matcher ngắt, và không chạy được (bảng tra
+// thiếu). Lỗi và lần ngắt còn lại từ lúc nó chạy theo lịch thì bỏ.
+func TestHealth_ForRealtime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		lastError string
+		kept      bool
+	}{
+		{kindQuery, true},
+		{contract.ReasonMatcherPanic, true},
+		{contract.ReasonMatcherCPU, true},
+		{kindPanic, false},
+		{"limit-rows", false},
+	} {
+		h := Health{Realtime: true, Error: tc.lastError, ErrorSince: at, DisabledAt: at, LastRun: at}
+		h.forRealtime()
+		if kept := h.Error == tc.lastError && h.ErrorSince.Equal(at); kept != tc.kept || !h.DisabledAt.IsZero() || !h.LastRun.IsZero() {
+			t.Errorf("lỗi %q: giữ = %v (muốn %v), sức khoẻ = %+v", tc.lastError, kept, tc.kept, h)
 		}
 	}
 }

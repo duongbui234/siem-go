@@ -30,8 +30,10 @@ const (
 )
 
 // Luật tức thời không qua bộ lập lịch, nên việc này làm thay phần giữ trạng thái (LLD 12 mục 3.8). Với luật tức thời,
-// covered_until nghĩa là "lần gần nhất thấy luật đang bật": lần sau thấy resumed_at mới hơn mốc đó thì quãng giữa là
-// lúc luật tạm dừng hay về nháp, không được xét và không chạy bù (INV-06). Hai phần chung một câu để đọc cùng một mốc cũ.
+// covered_until nghĩa là "lần gần nhất thấy luật chạy được": lần sau thấy resumed_at mới hơn mốc đó thì quãng giữa là
+// lúc luật tạm dừng hay về nháp, không được xét và không chạy bù (INV-06). Luật đã ghi kindQuery mà nay chạy được thì
+// quãng từ mốc tới giờ là lúc nó hỏng: ghi thành khoảng hở rồi xoá lỗi, vì luật tức thời không có lần chạy nào xoá hộ.
+// Mọi phần chung một câu để đọc cùng một mốc cũ.
 const (
 	keepState = `WITH wanted AS (
     SELECT * FROM unnest($1::text[], $2::int[], $3::timestamptz[]) AS w(rule_id, version, resumed_at)
@@ -40,10 +42,16 @@ const (
     SELECT s.rule_id, 'event_window', s.covered_until, w.resumed_at, 'paused'
     FROM siem.rule_state AS s JOIN wanted AS w USING (rule_id) WHERE w.resumed_at > s.covered_until
     ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
+), broken AS (
+    INSERT INTO siem.rule_gaps AS g (rule_id, kind, from_time, to_time, reason)
+    SELECT s.rule_id, 'event_window', s.covered_until, now(), $5
+    FROM siem.rule_state AS s JOIN wanted AS w USING (rule_id) WHERE s.last_error = $4 AND now() > s.covered_until
+    ON CONFLICT (rule_id, kind, from_time, reason) DO UPDATE SET to_time = greatest(g.to_time, excluded.to_time)
 )
-INSERT INTO siem.rule_state (rule_id, rule_version, config_version, covered_until)
+INSERT INTO siem.rule_state AS t (rule_id, rule_version, config_version, covered_until)
 SELECT rule_id, 1, version, now() FROM wanted
-ON CONFLICT (rule_id) DO UPDATE SET covered_until = now()`
+ON CONFLICT (rule_id) DO UPDATE SET covered_until = now(),
+    last_error = nullif(t.last_error, $4), error_since = CASE WHEN t.last_error = $4 THEN NULL ELSE t.error_since END`
 	// Bản matcher giữ một lần ngắt chết thì không ai gửi "bật lại": lỗi không còn nhịp 5 phút thì xoá, vì bản đọc tiếp
 	// partition của nó đang thử luật bình thường, và ngắt lại nếu vẫn hỏng.
 	forgetSilent = `UPDATE siem.rule_state SET last_error = NULL, error_since = NULL
@@ -69,7 +77,7 @@ func keepRealtime(ctx context.Context, db lease.DB, active map[string]Rule) erro
 	if len(ids) == 0 {
 		return nil
 	}
-	if _, err := db.Exec(ctx, keepState, ids, versions, resumed); err != nil {
+	if _, err := db.Exec(ctx, keepState, ids, versions, resumed, kindQuery, reasonBroken); err != nil {
 		return fmt.Errorf("keep state of realtime rules: %w", err)
 	}
 	if _, err := db.Exec(ctx, forgetSilent, ids, matcherErrors); err != nil {
@@ -82,9 +90,11 @@ func keepRealtime(ctx context.Context, db lease.DB, active map[string]Rule) erro
 const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), string_agg(DISTINCT reason, ', ' ORDER BY reason)
 FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
 
-// CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần. db đăng nhập bằng siem_app.
-func CheckJob(db DB, log *slog.Logger) lease.Job {
-	loader := NewLoader(db) // chỉ việc này dùng, và lease không chạy chồng hai lượt của một việc
+// CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần. db đăng nhập bằng siem_app; tables đọc
+// bảng tra để gắn thử các luật tức thời cần nó, nil là không gắn thử.
+func CheckJob(db DB, log *slog.Logger, tables TableShapes) lease.Job {
+	// chỉ việc này dùng, và lease không chạy chồng hai lượt của một việc
+	loader := NewLoader(db).WithTables(tables)
 	return lease.Job{Name: CheckJobName, Period: checkEvery, Retry: checkEvery, Run: func(ctx context.Context, _ *lease.Held) (lease.Outcome, error) {
 		rules, err := loader.Load(ctx)
 		if err != nil {

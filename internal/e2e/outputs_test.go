@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -230,34 +229,6 @@ func deadLetterErrors(t *testing.T, topic string, n int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// request gửi một yêu cầu HTTP, đòi mã want rồi trả thân.
-func request(t *testing.T, client *http.Client, method, url, token, contentType, body string, want int) string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("đọc thân %s %s: %v", method, url, err)
-	}
-	if resp.StatusCode != want {
-		t.Fatalf("%s %s = %d %s, muốn %d", method, url, resp.StatusCode, raw, want)
-	}
-	return string(raw)
 }
 
 // waitAnswers chờ api trả 200 cho GET url bằng khoá token, sau khi nối lại đường tới PostgreSQL. Request đầu tiên sau đó

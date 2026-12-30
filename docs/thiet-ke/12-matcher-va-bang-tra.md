@@ -187,7 +187,8 @@ Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`)
 
 Việc nền `rule-check` (mỗi phút, có lease):
 
-- tạo dòng `rule_state` cho luật tức thời đang bật, và đặt `covered_until = now()`; với luật tức thời, mốc này nghĩa là "lần gần nhất thấy luật đang bật";
+- tạo dòng `rule_state` cho luật tức thời đang bật, và đặt `covered_until = now()`; với luật tức thời, mốc này nghĩa là "lần gần nhất thấy luật chạy được";
+- luật tra một bảng hay một cột không còn (mục 3.10.4) được bộ đọc luật trả ở dạng hỏng, như luật không biên dịch được: bộ lập lịch ghi `query-error`, mốc đứng yên, quá 6 phút thì sự cố trễ. Chạy được trở lại thì quãng từ mốc tới lúc đó thành khoảng hở `rule_broken` và lỗi được xoá (INV-06);
 - luật vừa bật lại sau tạm dừng hay nháp (`resumed_at` mới hơn mốc) thì ghi khoảng hở `paused` từ mốc cũ tới `resumed_at` (INV-06);
 - không xét "chạy trễ" (không có chu kỳ); thay vào đó luật đang có `last_error` (bị ngắt) là sự cố gấp `rule-matcher:<mã>`;
 - `last_error` của luật tức thời không còn nhịp 5 phút thì xoá: bản `matcher` giữ nó đã chết;
@@ -195,7 +196,7 @@ Việc nền `rule-check` (mỗi phút, có lease):
 
 Việc nền `matcher-check` (mỗi phút, có lease): một partition mà offset đã commit của group `matcher` đứng 5 phút trong khi còn bản ghi chưa đọc thì mở sự cố gấp `matcher-stuck`; cùng phép kiểm cho group `alerts` trên topic `alert` mở `alerts-stuck`. Đây là chỗ bắt được "mọi `matcher` đã chết", thứ mà không việc nào khác thấy vì `event-sink` vẫn chạy, và "`jobs` kẹt ở một lô". Chậm mà vẫn tiến thì chỉ thấy ở số đo lag. Partition nhóm chưa commit lần nào thì không canh. Trí nhớ ở trong tiến trình, và bỏ khi việc không chạy quá 2 phút: một nhóm rảnh cả quãng đó, vừa có việc, trông y như kẹt.
 
-Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào", không hiện lỗi hay lần ngắt của bộ lập lịch còn sót từ lúc nó chạy theo lịch, và không có khoảng "đang hỏng" tính từ mốc (khoảng đó đã nằm trong `rule_gaps`).
+Trang sức khoẻ: luật tức thời không có trạng thái "chưa chạy lần nào", không hiện lỗi hay lần ngắt của bộ lập lịch còn sót từ lúc nó chạy theo lịch (trừ `query-error`, lỗi của chính đường tức thời), và không có khoảng "đang hỏng" tính từ mốc (khoảng đó đã nằm trong `rule_gaps`).
 
 ### 3.9 Phần chưa đọc bị xoá
 
@@ -246,8 +247,47 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 - Mỗi bản một dictionary `siem.lk_<tên>_v<bản>` (G3B-7): IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Câu dịch ra `dictGetOrDefault(..., tuple(cột), '')`, có chặn `cột != toIPv6('::')`; khoá chữ được chuẩn hoá trong SQL giống lúc nạp. Câu SQL không bao giờ chứa dữ liệu của bảng.
 - **Phát hành một bản:** ghi `loading` → chép vào `lookup_rows` → tạo dictionary → `dictGet` một lần rồi đếm `element_count` bằng số dòng → `ready` và tăng `config_versions('lookups')`. Hỏng ở đâu thì bản ở `loading`/`rejected` và bản cũ dùng tiếp. Giữ bản trước ít nhất một giờ và tới khi dò lùi xong, rồi `DROP DICTIONARY` và xoá dòng.
-- Bản chụp bảng tra tới `matcher`, `jobs`, `api` (ticket 30, nơi lệnh `lookup` dùng nó); câu truy vấn ghi số bản; tín hiệu ghi bản đã dùng.
 - **Tài khoản (cần ADR):** `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`, mật khẩu nằm trong DDL); `siem_lookup_writer` cho `jobs` (quyền ở mục 2); `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `siemctl migrate up` đổi mật khẩu nguồn thì tạo lại dictionary của mọi bản `ready`.
+
+#### 3.10.4 Lệnh `lookup`, `inputlookup` và đường bảng tới nơi dùng (ticket 30)
+
+**Cú pháp** (ADR-0033 đã kê hai lệnh cho 3B):
+
+- `| lookup <bảng> <trường> as <tên>`: lệnh trên từng dòng. `<trường>` là trường hay cột còn thấy được, trừ `time`. `<tên>` là chữ thường, không dấu chấm, không trùng từ khoá, tên trường, đầu của tên trường (`user`, `src_endpoint`, `unmapped`) hay cột đang có. Nhiều nhất 4 lệnh `lookup` một câu.
+- Cột thêm vào là `<tên>.<cột>`, kể cả cột khoá (bảng IP cho biết dải nào khớp). Lệnh sau gọi tên chúng như mọi cột. Câu không cắt bảng bằng `table`, `fields` giữ hay `stats` thì **mọi** cột của bảng tra được in.
+- `| inputlookup <bảng>` chỉ đứng đầu câu: mỗi dòng của bảng là một dòng, tên cột dùng thẳng (`| inputlookup dia_chi_mien | where dia_chi="10.0.0.0/8"`). Không có `earliest=`, `latest=`, `timechart`; không dùng trong luật; không lọc theo nguồn vì bảng không thuộc nguồn nào.
+
+**Biên dịch rồi mới gắn.** `query.Compile` không cần biết bảng: nó chỉ kiểm dạng tên bảng, và ghi lại những cột câu gọi tên. Trước khi chạy, `Plan.Bind(tables)` trả một bản sao đã gắn: bảng không có, hay cột câu gọi không có trong bản đang chạy, là lỗi; cột để in được thêm vào; số bản được ghi. `Run`, `Matches` và `MatchRow` trên một câu chưa gắn không khớp gì và báo lỗi (hàm không trả lỗi thì dòng không khớp). Tách hai bước vì `Compile` chạy ở nhiều nơi không có PostgreSQL (`rule validate`, trang web), và một câu đã biên dịch được gắn lại vào bản mới mà không biên dịch lại.
+
+**Nghĩa** (ticket 31 phải giữ đúng như vậy, INV-08):
+
+- Giá trị được chuẩn hoá theo loại bảng như mục 3.10.2. Cột nhiều giá trị (mảng trong `unmapped`) lấy phần tử **đầu tiên khớp**, như phép so của câu là "một phần tử bất kỳ".
+- Không khớp, hay ô rỗng, là **thiếu trường**: `xau.nguon=""` đúng, `xau.nguon=*` sai.
+- Một lệnh `lookup` đứng trước `stats` buộc đếm bằng Go, trần một triệu dòng đọc; ticket 31 gỡ.
+
+**Nơi dùng và bản đến tay chúng:**
+
+| Nơi | Lấy bảng thế nào | Gắn không được thì |
+|---|---|---|
+| `matcher` | bản chụp `lookups` (mọi bảng, lưu đĩa như bản chụp luật, ADR-0023). Chờ có cả hai bản chụp mới đọc Kafka | luật đó không được khớp, một dòng log; `jobs` báo sự cố |
+| `jobs` | chỉ đọc tên cột để kiểm: bộ đọc luật gắn thử luật tức thời | luật thành "hỏng" như luật không biên dịch được: `query-error`, sự cố trễ. Gắn được trở lại thì quãng hỏng thành khoảng hở `rule_broken` và lỗi được xoá (mục 3.8) |
+| `api` (câu tìm, thử luật) | đọc khi cần, giữ theo (bảng, số bản) trong bộ nhớ | câu tìm lỗi, nêu bảng và cột |
+| `siemctl query` | đi qua `api` | như trên |
+| Luật theo lịch | không dùng được: chúng chỉ nhận bộ lọc, `where`, `stats` (mục 3.2) | từ chối lúc nạp |
+| Ô dashboard, mẫu `tests` của luật | chưa dùng được (TD-95) | từ chối, câu nói rõ |
+
+- Bản chụp `lookups` mang thân nén của từng bảng cùng loại, số bản và băm; phiên bản cấu hình là `config_versions('lookups')`. Bảng đi kèm chưa nạp nằm trong đó ở bản 0, không dòng nào. Lần đọc trọn chỉ tải thân của bản chưa có. Trần cỡ của `snapshot`: số bảng (50).
+- `matcher` dựng tập luật mới khi đổi luật **hoặc** đổi số bản của một bảng, ở ranh giới lô, nên một lô khớp bằng đúng một bản.
+- Lần khởi động đầu sau khi nâng cấp chưa có tệp bản chụp `lookups` trên đĩa: nếu PostgreSQL đang chết thì `matcher` chờ, không commit, nên không mất sự kiện.
+
+**Số bản đã dùng:**
+
+- Kết quả câu tìm có `lookups: [{table, version}]`; trang web và `siemctl query` in ra.
+- Tín hiệu: `siem.alert.v1.Signal` thêm trường `lookups` (số mới, F-08); sự kiện phát hiện ghi `unmapped.lookups = "ip_xau@8"`.
+
+**Quyền.** Câu tìm và lần thử luật có `lookup` hay `inputlookup` cần thêm `rules.read`. Ai gắn được một giá trị tự đặt bằng `eval` rồi tra thì đọc được cả bảng, kể cả bảng địa chỉ được miễn (biết nó là biết cách né luật). `viewer` không có `rules.read`, nên **viewer không dùng được hai lệnh**; luật dùng bảng tra không đổi gì với họ (T-82). Quyền xét cả lúc đặt câu lẫn lúc chạy.
+
+**Đã loại:** `query` import `lookup` (đảo chiều phụ thuộc, và `query` phải thuần); `Compile` nhận bảng (mọi nơi biên dịch phải có PostgreSQL, và đổi bảng là biên dịch lại cả bộ luật); một quyền mới riêng cho bảng tra (thêm một dòng ma trận quyền mà chưa ai cần cấp riêng); ghi giá trị tra được vào sự kiện lúc nhận (ADR-0032 chọn tra lúc khớp).
 
 ### 3.11 Danh sách tải (ticket 32)
 
@@ -279,6 +319,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | T-77 | Bản ghi giả hay của bản cài khác trong `alert` | Kiểm mã bản cài, luật và phiên bản, phép kiểm sự kiện; `signal_id` tự tính | Như `events.norm`: biên là Kafka |
 | T-78 | `matcher` chết hết, luật tức thời im mà không ai biết | Sự cố `matcher-stuck` | Nhóm chưa từng commit thì chưa canh |
 | T-79 | Đọc đĩa ClickHouse lấy mật khẩu trong DDL của dictionary (ticket 31) | Tài khoản `HOST LOCAL` chỉ đọc `lookup_rows` | Người đọc được đĩa đã đọc được cả bảng |
+| T-82 | Đọc nội dung bảng tra bằng câu tìm để tìm đường né luật | Hai lệnh đòi `rules.read`, xét lúc đặt và lúc chạy, lần từ chối vào kiểm toán (mục 3.10.4) | `analyst` đọc được mọi bảng, như mọi luật |
 
 ## 6. Trần
 
@@ -292,6 +333,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Bản ghi `alert` | 1 MiB (Kafka) | Không xảy ra: sự kiện đã chặn 900 KB |
 | Một bản bảng tra (INV-10) | 1.000.000 dòng, 64 MB chưa nén, 20 cột, ô 1 KB | Từ chối nạp; bản cũ dùng tiếp |
 | Số bảng tra (INV-10) | 50, kể cả bảng đi kèm | Không tạo thêm được; bảng đã có vẫn nạp được |
+| Lệnh `lookup` một câu (INV-10) | 4 | Từ chối câu |
+| Cột của một câu sau khi gắn bảng (INV-10) | 192 cột ngoài trường sự kiện | Cột bảng không còn chỗ thì không in, câu nhắc |
 
 ## 7. Hỏng thì sao
 
@@ -307,6 +350,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Bản chụp luật bị từ chối | Giữ bản cũ, báo động (ADR-0023) |
 | Tệp bảng tra hỏng, trùng khoá, quá trần, hay rỗng mà không nói `-allow-empty` | Không gì đổi; lệnh nêu số dòng trong tệp |
 | Lệnh nạp chết giữa giao dịch | Không gì đổi (một giao dịch) |
+| Bảng nạp lại mất cột mà một luật tức thời đang dùng | `matcher` bỏ riêng luật đó; `jobs` báo sự cố sau 6 phút; nạp lại đủ cột thì luật chạy, quãng hỏng thành khoảng hở |
+| Bảng mất cột giữa lúc đặt câu tìm và lúc chạy | Câu `failed`, nêu bảng và cột |
 
 ## 8. Đo và log
 
@@ -326,7 +371,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | 3.10 | `TestFind_IP`, `TestFind_Text`, `TestFind_AgainstBruteForce` (dải lồng nhau ngẫu nhiên so với thử mọi dải), `TestReadCSV_Rejects`, `TestReadCSV_Limits_INV10`, `TestWriteCSV_ReadsBack`, `TestDecode`, `FuzzReadCSV`, `BenchmarkFind_IP`; `TestStore_Publish`, `TestStore_Ceiling_INV10`, `TestStore_ServiceRolesReadOnly_T13`; `TestSiemctl_EveryMutationAudited` |
 | INV-05 | `TestMatch_KillBeforeCommit_INV05`; `TestAlerts_KilledBeforeCommit_INV05` và `TestRealtime_DiesAfterSignals_INV05` (`jobs` chết giữa ghi tín hiệu và commit: một cảnh báo); `TestRealtime_ReplayCountsOnce_INV05`, `TestRealtime_TwoInstances_INV05` |
 | T-77 | `TestAlerts_BadRecords`: bản ghi lạ, hỏng, của bản cài khác |
-| INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow` |
+| INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow`; `TestMatcher_LookupRule_INV08` (bảng nạp lại lúc đang chạy) |
+| 3.10.4 | `TestRun_Lookup`, `TestRun_InputLookup`, `TestCompile_LookupErrors`, `TestPlan_Bind`, `TestPlan_Unbound`, `TestMatchRow_Lookup`, `FuzzBindRun_Lookup`; `TestStore_Current`; `TestBindRules`, `TestLookupUses`, `TestTableName_MatchesLookup`; `TestRuleFile_Lookup`, `TestBacktest_Lookup`; `TestRuleCheck_LookupTable_INV06`, `TestHealth_ForRealtime`; `TestSearch_Lookup_T82`; cả đường trên bản cài thật: `TestE2E_Lookup` |
 | INV-10 | `TestMatch_FlushLimit_INV10`, `TestBreaker_SignalCap_INV10`, `TestRealtime_Truncated_INV10`; trần số luật: `TestRules_RealtimeLimit_INV10`, `TestPlanSync_RealtimeLimit_INV10` |
 | T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả), `TestBreaker_*`, `TestRealtime_Report_T16`: luật khác vẫn khớp. Giá trị panic không vào log: `TestBreaker_PanicLogHasNoValue_T17`. "`event-sink` không chậm" **chưa đo**: nó là nhóm đọc và đường ghi riêng, nhưng vẫn chung CPU với `matcher` (và chung tiến trình ở `-target=all`) |
 | NFR-04 | `TestE2E_RealtimeAlert_NFR04`: 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây (đo 30/12/2026: 100/100, trung vị 0,5 giây, chậm nhất 2,6 giây, một máy, gần như không tải) |
@@ -349,7 +395,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 Chờ ddevtk (chặn ticket 31 trở đi, **không** chặn 26 tới 30):
 
 1. **ADR cho hai tài khoản ClickHouse mới** (mục 3.10): thêm bí mật và đổi biên tin cậy. Mật khẩu tài khoản nguồn nằm rõ trong tệp metadata của ClickHouse (chỉ đọc được `lookup_rows`, chỉ từ máy đó). Đổi mật khẩu phải tạo lại dictionary. Kế hoạch mục 8 đã lường việc này và đề nghị đúng tài khoản riêng đó.
-2. **Khoá loại `text` phân biệt hoa thường** (mục 3.10.1), trong khi `=` của ngôn ngữ truy vấn thì không. Tên tài khoản Windows không phân biệt hoa thường, nên `tai_khoan_quan_tri` ghi `Administrator` không khớp `administrator` trong log. Đề nghị đổi `text` sang không phân biệt (gập ASCII như `=`) trước ticket 30; hôm nay chưa lệnh truy vấn nào dùng bảng tra nên đổi không phá gì.
+2. **Khoá loại `text` phân biệt hoa thường** (mục 3.10.1), trong khi `=` của ngôn ngữ truy vấn thì không. Tên tài khoản Windows không phân biệt hoa thường, nên `tai_khoan_quan_tri` ghi `Administrator` không khớp `administrator` trong log. Đề nghị đổi `text` sang không phân biệt (gập ASCII như `=`) trước ticket 31. Lệnh `lookup` đã có từ ticket 30 nên đổi bây giờ đổi kết quả của câu dùng nó, nhưng chưa bản nào mang lệnh này được phát hành.
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 

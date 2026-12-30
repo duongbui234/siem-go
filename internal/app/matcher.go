@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -27,8 +29,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/snapshot"
 )
 
-// Target matcher và bản chụp luật tức thời của nó (LLD 12 mục 3.3). app là gói duy nhất biết cả detect, snapshot
-// lẫn match, nên phần đổi luật của bảng thành luật để khớp nằm ở đây.
+// Target matcher và hai bản chụp của nó: luật tức thời (LLD 12 mục 3.3) và bảng tra mà các luật đó đọc (mục 3.10.4).
+// app là gói duy nhất biết cả detect, lookup, snapshot lẫn match, nên phần đổi luật của bảng thành luật để khớp nằm ở
+// đây.
 
 // ruleProbe là tên phần của /readyz nói về bản chụp luật.
 const ruleProbe = "rules"
@@ -59,13 +62,14 @@ func ruleSizes(t detect.RealtimeTable) []snapshot.Size {
 	return []snapshot.Size{{Name: "rules", N: t.Total, Max: detect.MaxRuleRows, MayBeEmpty: true}}
 }
 
-// ruleSnapshot là bản chụp luật tức thời của một tiến trình cùng pool nó đọc qua.
+// ruleSnapshot là hai bản chụp của matcher, luật tức thời và bảng tra, cùng pool chúng đọc qua.
 type ruleSnapshot struct {
-	holder *snapshot.Holder[detect.RealtimeTable]
-	pool   *pgxpool.Pool
+	holder  *snapshot.Holder[detect.RealtimeTable]
+	lookups *snapshot.Holder[lookup.Image]
+	pool    *pgxpool.Pool
 }
 
-// openRuleSnapshot dựng bản chụp luật và đọc ngay tệp trên đĩa nếu có. Không kết nối PostgreSQL, nên PostgreSQL chết
+// openRuleSnapshot dựng hai bản chụp và đọc ngay tệp trên đĩa nếu có. Không kết nối PostgreSQL, nên PostgreSQL chết
 // không chặn matcher khởi động. Thiếu state_dir hay postgres.dsn, hay DSN hỏng, là *UsageError. Kết nối chỉ chạy
 // giao dịch đọc (ADR-0022): matcher đọc log do người ngoài viết, nên không được cầm đường ghi vào PostgreSQL. Người
 // gọi gọi close khi xong.
@@ -87,22 +91,39 @@ func openRuleSnapshot(ctx context.Context, cfg config.Config, dial func(ctx cont
 		s.close()
 		return nil, err
 	}
+	shipped, err := shippedLookups()
+	if err != nil {
+		s.close()
+		return nil, err
+	}
+	s.lookups, err = snapshot.New(snapshot.Config[lookup.Image]{
+		Name: "lookups", Dir: cfg.StateDir, Install: cfg.Install.UUID(),
+		Loader: &lookupLoader{store: lookup.NewStore(pool, shipped)}, Sizes: lookupSizes,
+	}, log, reg)
+	if err != nil {
+		s.close()
+		return nil, err
+	}
 	return s, nil
 }
 
-// watch trả hàm chạy vòng làm mới và đưa Ready của bản chụp lên probe, tới khi ctx huỷ. Lỗi trả về khi PostgreSQL
-// thuộc bản cài khác: khi đó cả tiến trình tắt.
+// watch trả hàm chạy hai vòng làm mới và đưa Ready của cả hai lên probe, tới khi ctx huỷ. Lỗi trả về khi PostgreSQL
+// thuộc bản cài khác: khi đó cả tiến trình tắt. Một vòng trả lỗi thì vòng kia bị huỷ, và hàm chờ cả hai trước khi về.
 func (s *ruleSnapshot) watch(probe *health.Probe) func(context.Context) error {
 	return func(ctx context.Context) error {
-		done := make(chan error, 1)
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		done := make(chan error, 2)
 		go func() { done <- s.holder.Run(ctx) }()
+		go func() { done <- s.lookups.Run(ctx) }()
 		ticker := time.NewTicker(readyPoll)
 		defer ticker.Stop()
 		for {
-			probe.SetReady(s.holder.Ready())
+			probe.SetReady(s.holder.Ready() && s.lookups.Ready())
 			select {
 			case err := <-done:
-				return err
+				stop()
+				return errors.Join(err, <-done)
 			case <-ticker.C:
 			}
 		}
@@ -122,43 +143,95 @@ func (s *ruleSnapshot) close() {
 	}
 }
 
-// ruleSet dựng match.Set từ bản chụp đang giữ và nhớ luật đã biên dịch. Cài match.Rules. Chỉ goroutine khớp của
-// matcher gọi Current, nên không có khoá.
+// ruleSet dựng match.Set từ hai bản chụp đang giữ, nhớ luật đã biên dịch và bảng đã dựng. Cài match.Rules. Chỉ goroutine
+// khớp của matcher gọi Current, nên không có khoá.
 type ruleSet struct {
-	holder *snapshot.Holder[detect.RealtimeTable]
-	log    *slog.Logger
+	holder  *snapshot.Holder[detect.RealtimeTable]
+	lookups *snapshot.Holder[lookup.Image]
+	log     *slog.Logger
 
-	from     *detect.RealtimeTable // bản chụp đã dựng set
+	from     *detect.RealtimeTable // hai bản chụp đã dựng set
+	image    *lookup.Image
 	set      *match.Set
-	compiled map[string]*match.Rule // khoá "mã@bản"; nil là bản không biên dịch được
-	identity string                 // các "mã@bản" của set, để bản chụp đọc lại mà không đổi gì thì giữ set cũ
+	compiled map[string]*match.Rule // khoá "mã@bản"; nil là bản không biên dịch được. Câu chưa gắn bảng
+	tables   boundTables            // bảng đã dựng cho các luật đang chạy
+	identity string                 // các "mã@bản" và bản bảng của set, để bản chụp đọc lại mà không đổi gì thì giữ set cũ
 }
 
-// newRuleSet dựng ruleSet đọc bản chụp của holder.
-func newRuleSet(holder *snapshot.Holder[detect.RealtimeTable], log *slog.Logger) *ruleSet {
-	return &ruleSet{holder: holder, log: log}
+// newRuleSet dựng ruleSet đọc bản chụp của s.
+func newRuleSet(s *ruleSnapshot, log *slog.Logger) *ruleSet {
+	return &ruleSet{holder: s.holder, lookups: s.lookups, log: log}
 }
 
-// Loaded thực hiện match.Rules.
-func (s *ruleSet) Loaded() <-chan struct{} { return s.holder.Loaded() }
+// Loaded thực hiện match.Rules: đóng khi có cả luật lẫn bảng tra. Khớp khi mới có luật thì luật dùng bảng bị bỏ, và
+// những sự kiện đó đi qua mà không quay lại.
+func (s *ruleSet) Loaded() <-chan struct{} {
+	ready := make(chan struct{})
+	go func() {
+		<-s.holder.Loaded()
+		<-s.lookups.Loaded()
+		close(ready)
+	}()
+	return ready
+}
 
-// Current thực hiện match.Rules. Bản chụp được đọc lại mỗi phút dù không đổi, nên chỉ biên dịch luật chưa gặp và
-// chỉ dựng Set mới khi danh sách "mã@bản" đổi: hai nghìn luật biên dịch mỗi phút là phí.
+// Current thực hiện match.Rules. Bản chụp được đọc lại mỗi phút dù không đổi, nên chỉ biên dịch luật chưa gặp, chỉ dựng
+// bảng đã đổi, và chỉ dựng Set mới khi danh sách "mã@bản" cùng bản của các bảng đổi: hai nghìn luật biên dịch mỗi phút
+// là phí. Nạp một bảng làm set đổi ở ranh giới lô, nên một lô khớp bằng đúng một bản của mỗi bảng.
 func (s *ruleSet) Current() *match.Set {
 	table, _, ok := s.holder.Get()
-	if !ok {
+	image, _, loaded := s.lookups.Get()
+	if !ok || !loaded {
 		return nil
 	}
-	if table == s.from {
+	if table == s.from && image == s.image {
 		return s.set
 	}
-	s.from = table
+	s.from, s.image = table, image
 	rules, compiled, identity := compileRealtime(table.Rules, s.compiled, s.log)
 	s.compiled = compiled
+	rules, s.tables, identity = bindRules(rules, image, s.tables, identity, s.log)
 	if s.set == nil || identity != s.identity {
 		s.set, s.identity = match.NewSet(rules), identity
 	}
 	return s.set
+}
+
+// bindRules gắn các luật tra bảng vào bản chụp image. Trả các luật khớp được, các bảng đã dựng cho chúng, và identity
+// đã thêm bản của từng bảng. Luật không gắn được (bảng không có, hay bản đang chạy mất một cột) bị bỏ riêng nó, với một
+// dòng log mang mã luật; jobs gắn thử cùng phép đó và ghi lỗi của luật vào sức khoẻ (mục 3.10.4).
+func bindRules(rules []match.Rule, image *lookup.Image, have boundTables, identity string, log *slog.Logger) (
+	[]match.Rule, boundTables, string,
+) {
+	var names []string
+	for _, r := range rules {
+		names = append(names, r.Plan.TableNames()...)
+	}
+	if len(names) == 0 {
+		return rules, nil, identity
+	}
+	tables := decodeTables(image, names, have, log)
+	out := rules[:0]
+	for _, r := range rules {
+		plan, err := r.Plan.Bind(tables)
+		if err != nil {
+			// Không kèm lỗi: nó trích tên cột lấy từ tệp luật.
+			log.Warn("realtime rule cannot use its lookup tables, not matched", logging.KeyRule, r.ID, logging.KeyVersion, r.Version)
+			continue
+		}
+		r.Plan = plan
+		out = append(out, r)
+	}
+	var id strings.Builder
+	id.WriteString(identity)
+	for _, r := range out {
+		for _, u := range r.Plan.TableUses() {
+			// Số bản có thể lặp sau khi khôi phục PostgreSQL, nên nhận diện bằng cả băm.
+			sum := tables[u.Table].Sum()
+			id.WriteString(r.ID + " " + u.Table + "@" + strconv.FormatInt(u.Version, 10) + " " + hex.EncodeToString(sum[:8]) + "\n")
+		}
+	}
+	return out, tables, id.String()
 }
 
 // compileRealtime đổi các luật của bản chụp thành luật để khớp, dùng lại bản đã biên dịch ở cache. Trả luật khớp
@@ -231,7 +304,7 @@ func newMatcher(_ context.Context, d Deps) (Service, error) {
 		Group:      d.Group(match.Group),
 		InputTopic: d.Topics.EventsNorm,
 		AlertTopic: d.Topics.Alert,
-		Rules:      newRuleSet(d.rules.holder, d.Logger),
+		Rules:      newRuleSet(d.rules, d.Logger),
 		Decode:     eventDecoder(d.Gate("matcher")),
 	}, d.Logger, d.Metrics)
 }

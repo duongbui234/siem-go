@@ -393,7 +393,7 @@ func TestCompile_CommandHints(t *testing.T) {
 		"* | uniq":               "dedup",
 		"* | limit 5":            "head",
 		"* | eventstats count()": "phase 6",
-		"* | lookup x":           "phase 3B",
+		"* | streamstats count":  "phase 6",
 		"* | frobnicate":         "the commands are",
 	} {
 		_, err := query.Compile(src)

@@ -317,5 +317,22 @@ func (r *alertReader) decodeSignal(rec *kafkax.Record) (detect.Match, error) {
 	}
 	row := &query.Row{}
 	match.EventRow(row, ev)
-	return detect.Match{RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row}, nil
+	return detect.Match{
+		RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row,
+		Lookups: decodeLookups(msg.GetLookups()),
+	}, nil
+}
+
+// decodeLookups đổi các bảng tra ghi trong một tín hiệu. Mục sai dạng bị bỏ, không làm hỏng tín hiệu: đây chỉ là ghi chú
+// đi kèm, mất một cảnh báo vì nó là mất âm thầm (INV-06). Luật tra nhiều nhất bốn bảng nên đọc tối đa bốn mục.
+func decodeLookups(uses []*alertv1.LookupUse) []query.TableUse {
+	var out []query.TableUse
+	for _, u := range uses[:min(len(uses), query.MaxLookups)] {
+		v := u.GetVersion()
+		if !query.ValidTableName(u.GetTable()) || v > math.MaxInt64 {
+			continue
+		}
+		out = append(out, query.TableUse{Table: u.GetTable(), Version: int64(v)})
+	}
+	return out
 }

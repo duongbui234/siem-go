@@ -48,6 +48,11 @@ func chain(in iter.Seq[*Row], stages []Stage, b *buffer) iter.Seq[*Row] {
 			})
 		case *Where:
 			in = each(in, func(r *Row) bool { return match(s.Cond, r) })
+		case *Lookup:
+			in = each(in, func(r *Row) bool {
+				s.apply(r)
+				return true
+			})
 		case *Rex:
 			in = each(in, func(r *Row) bool {
 				s.extract(r)

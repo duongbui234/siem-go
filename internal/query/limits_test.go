@@ -70,6 +70,7 @@ func FuzzCompile(f *testing.F) {
 		`* | bin span=5m time | stats count(eval(status_id=2)) as f, p95(src_endpoint.port), values(user.name) by time, unmapped.a | sort -f`,
 		`* | timechart span=1d count by user.name limit=3`, `* | chart dc(unmapped.x) over user.name by source_id`, `* | top 3 a by b | rare`,
 		"* | timechart span= count(", "* | bin span=1.5 unmapped.a | stats count(", "* | top",
+		"* | lookup t user.name as x | where x.a=1 x.b.c", "| inputlookup t | where a=1 | stats count by b", "| inputlookup", "* | lookup t x as",
 	} {
 		f.Add(seed)
 	}
@@ -111,6 +112,9 @@ func FuzzRoundTrip(f *testing.F) {
 		`* | timechart span=1h count by user.name limit=3 | where time!="x" | sort -time | head 2 | dedup time`,
 		`* | timechart avg(src_endpoint.port) as p | where p>1`, `* | chart count over user.name by source_id | where user.name=root`,
 		`* | chart p95(original_size) over unmapped.a | sort -p95_original_size | rename unmapped.a as k`,
+		`* | lookup ip_xau src_endpoint.ip as xau | where xau.nguon=* | stats count by xau.nguon | lookup t xau.nguon as y`,
+		`* | lookup t user.name as x | rename x.a as b | eval c=b | fields - x.d | rex field=b "(?P<e>.)" | table b, c, e`,
+		`| inputlookup t | where a=1 | where b=* | eval c=a+1 | fields - d | rename b as z | sort -z | stats count by z | where count>1`,
 	} {
 		f.Add(seed)
 	}
@@ -126,7 +130,8 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 		// Phần không xuất là bản đã dựng sẵn từ các trường xuất (biểu thức đã biên dịch, tập giá trị): so phần xuất là đủ.
 		ignore := cmp.Options{
-			cmpopts.IgnoreUnexported(query.Plan{}, query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}, query.Rex{}),
+			cmpopts.IgnoreUnexported(query.Plan{}, query.In{}, query.Like{}, query.Regex{}, query.Substr{}, query.Text{}, query.IOC{}, query.Rex{},
+				query.TableRef{}, query.Lookup{}, query.TableInput{}),
 			cmpopts.EquateComparable(netip.Prefix{}),
 			// Phần không xuất của một lời gọi là hàm đã tra và hằng đã dựng: tên và tham số nói đủ.
 			cmp.Transformer("call", func(c *query.Call) []any { return []any{c.Name(), c.Args} }),

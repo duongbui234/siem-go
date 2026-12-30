@@ -72,6 +72,8 @@ var (
 	ErrResultLost = errors.New("the results are gone; run the search again")
 	// ErrBadRange là khoảng thời gian rỗng hay ngược.
 	ErrBadRange = errors.New("earliest must be before latest")
+	// ErrLookupAccess là câu đọc bảng tra của người không có quyền xem luật (T-82).
+	ErrLookupAccess = errors.New(`"lookup" and "inputlookup" need the permission to read rules`)
 )
 
 // NotDoneError là đọc kết quả của một câu chưa có kết quả.
@@ -143,9 +145,19 @@ type Config struct {
 	Progress func(ctx context.Context, fn func(rows, total uint64)) context.Context
 	// Backtest chạy một lần thử luật; nil thì tiến trình này không nhận lần thử nào.
 	Backtest BacktestFunc
-	Limits   Limits
-	Log      *slog.Logger
-	Metrics  prometheus.Registerer
+	// Tables đọc các bảng tra mang tên names cho câu dùng "lookup" hay "inputlookup" (LLD 12 mục 3.10.4). nil thì tiến
+	// trình này từ chối câu như vậy.
+	Tables func(ctx context.Context, names []string) (query.Tables, error)
+	// Denials ghi lần từ chối câu đọc bảng tra vào kiểm toán; nil thì không ghi. Ghi ở đây để trang web và REST như nhau.
+	Denials Denials
+	Limits  Limits
+	Log     *slog.Logger
+	Metrics prometheus.Registerer
+}
+
+// Denials ghi một việc bị từ chối, gộp các dòng giống nhau (audit.Folder).
+type Denials interface {
+	Denied(ctx context.Context, typed string, e audit.Entry)
 }
 
 // Service là phần câu tìm của một bản api. An toàn khi dùng đồng thời; Run chạy đúng một lần.
@@ -195,9 +207,11 @@ func (s *Service) Check(ctx context.Context) error {
 
 // Search là một câu tìm như người đặt nó thấy.
 type Search struct {
-	ID                   uuid.UUID
-	State                State
-	Kind                 string // KindQuery hay KindBacktest
+	ID    uuid.UUID
+	State State
+	Kind  string // KindQuery hay KindBacktest
+	// Lookups là các bảng tra câu đã đọc, kèm số bản; rỗng khi câu không đọc bảng hay chưa chạy.
+	Lookups              []query.TableUse
 	Query                string // lần thử luật: câu của luật đang thử
 	Rule                 string // lần thử luật: mã luật; rỗng ở câu thường
 	Earliest, Latest     time.Time
@@ -252,6 +266,31 @@ func checkQuery(q string) (*query.Plan, error) {
 	return query.Compile(q)
 }
 
+// checkLookups kiểm câu plan đọc bảng tra trước khi cất nó: by phải có quyền xem luật (T-82), và mọi bảng, mọi cột câu
+// nêu phải có. Lỗi là ErrLookupAccess (đã ghi kiểm toán), *query.SyntaxError, hay lỗi đọc bảng. Câu không đọc bảng thì
+// qua luôn.
+func (s *Service) checkLookups(ctx context.Context, by auth.Principal, plan *query.Plan, from Origin) error {
+	names := plan.TableNames()
+	if len(names) == 0 {
+		return nil
+	}
+	if !by.Allows(auth.RulesRead) {
+		if s.cfg.Denials != nil {
+			s.cfg.Denials.Denied(ctx, by.Actor, audit.Entry{Actor: by.Actor, Action: Action, ClientIP: from.ClientIP, RequestID: from.RequestID})
+		}
+		return ErrLookupAccess
+	}
+	if s.cfg.Tables == nil {
+		return errors.New("search: this process reads no lookup tables")
+	}
+	tables, err := s.cfg.Tables(ctx, names)
+	if err != nil {
+		return fmt.Errorf("read lookup tables: %w", err)
+	}
+	_, err = plan.Bind(tables)
+	return err
+}
+
 // insertSearch thêm một câu ở trạng thái chờ.
 const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest, kind, params)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`
@@ -262,10 +301,13 @@ const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM
 // Create đặt một câu tìm cho by. Câu được biên dịch ngay, nên câu sai bị từ chối trước khi ghi gì (lỗi là
 // *query.SyntaxError). "now" và mốc tương đối được tính MỘT lần ở đây: mọi trang của kết quả nói về cùng một khoảng.
 //
-// Lỗi khác là *TimeError, ErrBadRange, ErrQueueFull, hay lỗi của PostgreSQL.
+// Lỗi khác là *TimeError, ErrBadRange, ErrQueueFull, ErrLookupAccess, hay lỗi của PostgreSQL.
 func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
 	plan, err := checkQuery(req.Query)
 	if err != nil {
+		return Search{}, err
+	}
+	if err := s.checkLookups(ctx, by, plan, from); err != nil {
 		return Search{}, err
 	}
 	now := s.now().Truncate(time.Millisecond)
@@ -355,16 +397,32 @@ func (s *Service) Get(ctx context.Context, by auth.Principal, id uuid.UUID) (Sea
 		return Search{}, ErrNotFound
 	}
 	// Câu nhắc tính lại từ câu đã cất thay vì cất thêm một cột; câu dài tối đa 8 KiB. Bản api cũ không đọc được câu
-	// (lỗi biên dịch) thì không có câu nhắc, còn kết cục của câu đã do attempt ghi. Lần thử luật cất câu nhắc trong params.
-	if out.Kind == KindBacktest {
-		var p params
-		if json.Unmarshal(raw, &p) == nil {
-			out.Rule, out.Warnings = p.Rule, p.Warnings
+	// (lỗi biên dịch) thì không có câu nhắc, còn kết cục của câu đã do attempt ghi. Lần thử luật, và câu đọc bảng tra, cất
+	// câu nhắc trong params.
+	var p params
+	if json.Unmarshal(raw, &p) != nil {
+		p = params{}
+	}
+	if !readsTablesAllowed(by, p) {
+		return Search{}, ErrNotFound
+	}
+	switch {
+	case out.Kind == KindBacktest:
+		out.Rule, out.Warnings = p.Rule, p.Warnings
+	case len(p.Lookups) > 0:
+		out.Lookups, out.Warnings = p.Lookups, p.Warnings
+	default:
+		if plan, err := query.Compile(out.Query); err == nil {
+			out.Warnings = plan.Warnings
 		}
-	} else if plan, err := query.Compile(out.Query); err == nil {
-		out.Warnings = plan.Warnings
 	}
 	return out, nil
+}
+
+// readsTablesAllowed báo by còn được xem một câu có params p: kết quả của câu đã đọc bảng tra mang ô của bảng, nên người
+// đã mất quyền xem luật không đọc lại được (T-82). Câu không đọc bảng thì luôn đúng.
+func readsTablesAllowed(by auth.Principal, p params) bool {
+	return len(p.Lookups) == 0 || by.Allows(auth.RulesRead)
 }
 
 // visible cho biết by có được xem kết quả đọc từ sources (nil là mọi nguồn) không. Một câu không đọc nguồn nào (tập
@@ -382,7 +440,7 @@ func visible(by auth.Principal, sources []string, readsAudit bool) bool {
 }
 
 // recentSearches đọc các câu mới nhất của một người; chỉ mục searches_user_idx phục vụ đúng thứ tự này.
-const recentSearches = `SELECT search_id, state, query, earliest, latest, created_at, source_ids, reads_audit
+const recentSearches = `SELECT search_id, state, query, earliest, latest, created_at, source_ids, reads_audit, params
 FROM siem.searches WHERE user_id = $1 AND kind = 'query' ORDER BY created_at DESC LIMIT $2`
 
 // Recent trả tối đa n câu tìm mới nhất của by, mới trước, cho trang tìm kiếm; lần thử luật không nằm ở đây. Mỗi câu chỉ có ID, State, Query, Earliest,
@@ -397,10 +455,15 @@ func (s *Service) Recent(ctx context.Context, by auth.Principal, n int) ([]Searc
 	var out []Search
 	for rows.Next() {
 		var x Search
-		if err := rows.Scan(&x.ID, &x.State, &x.Query, &x.Earliest, &x.Latest, &x.CreatedAt, &x.sources, &x.readsAudit); err != nil {
+		var raw []byte
+		if err := rows.Scan(&x.ID, &x.State, &x.Query, &x.Earliest, &x.Latest, &x.CreatedAt, &x.sources, &x.readsAudit, &raw); err != nil {
 			return nil, fmt.Errorf("list recent searches: %w", err)
 		}
-		if x.State != Done || visible(by, x.sources, x.readsAudit) {
+		var p params
+		if json.Unmarshal(raw, &p) != nil {
+			p = params{}
+		}
+		if x.State != Done || visible(by, x.sources, x.readsAudit) && readsTablesAllowed(by, p) {
 			out = append(out, x)
 		}
 	}

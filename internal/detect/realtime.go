@@ -49,6 +49,9 @@ type Match struct {
 	Event   ids.EventID
 	// Row là sự kiện đúng dạng mà thực thể và ngoại lệ đọc (match.EventRow). Không được nil; Apply không sửa nó.
 	Row *query.Row
+	// Lookups là các bảng tra mà luật đã đọc khi khớp, mỗi bảng với số bản của nó (LLD 12 mục 3.10.4). Rỗng là luật
+	// không tra bảng.
+	Lookups []query.TableUse
 }
 
 // Applied đếm những lần khớp Apply bỏ qua vì luật, cho số đo của người gọi. Tín hiệu và cảnh báo đã có số đo riêng của
@@ -263,7 +266,7 @@ func instantSignals(r Rule, matches []Match) []Signal {
 			RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, Entity: entity,
 			WindowStart: start, WindowEnd: start.Add(r.Window), At: m.Row.Time, Count: 1,
 			Origin: []string{m.Row.Values[query.FieldSourceID]}, Exception: r.blockedBy(m.Row, entity),
-			Event: m.Event, EmptyEntity: empty,
+			Event: m.Event, EmptyEntity: empty, Lookups: m.Lookups,
 		}
 	}
 	return out

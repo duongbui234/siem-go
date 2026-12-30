@@ -18,7 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
 
-// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Instance, PostgresDial, WrapEvaluator và WrapLoad.
+// Config là cấu hình của target jobs. Mọi trường bắt buộc, trừ Tables, Instance, PostgresDial, WrapEvaluator và WrapLoad.
 // Signals cũng bắt buộc: thiếu nó thì mỗi lần khớp mất dấu mà không ai hay.
 type Config struct {
 	Install     install.Identity // so với bảng siem.install trước khi ghi gì
@@ -26,6 +26,8 @@ type Config struct {
 	Events      EventStore       // kho sự kiện; app đưa hiện thực đọc bằng tài khoản chỉ đọc
 	Tell        Tell             // báo về cảnh báo mới
 	Signals     SignalSink       // ghi tín hiệu của luật ra kho sự kiện
+	// Tables đọc bảng tra để gắn thử luật tức thời cần nó (Loader.WithTables); nil là không gắn thử.
+	Tables TableShapes
 	// Instance là tên cố định của tiến trình (khoá instance). Đặt thì nó là tên giữ quyền, và quyền
 	// của lần chạy trước được nhận lại ngay lúc khởi động. Rỗng: tên ngẫu nhiên.
 	Instance string
@@ -68,6 +70,7 @@ type Service struct {
 	events   EventStore
 	tell     Tell
 	signals  SignalSink
+	tables   TableShapes // Config.Tables
 	metrics  *Metrics
 	wrap     func(Evaluator) Evaluator                                                         // Config.WrapEvaluator
 	wrapLoad func(func(context.Context) ([]Rule, error)) func(context.Context) ([]Rule, error) // Config.WrapLoad
@@ -89,7 +92,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	return &Service{
 		log: log, pool: pool, install: cfg.Install, events: cfg.Events, tell: cfg.Tell, signals: cfg.Signals, metrics: metrics,
-		instance: cfg.Instance, wrap: cfg.WrapEvaluator, wrapLoad: cfg.WrapLoad,
+		instance: cfg.Instance, wrap: cfg.WrapEvaluator, wrapLoad: cfg.WrapLoad, tables: cfg.Tables,
 	}, nil
 }
 
@@ -103,7 +106,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	if s.wrap != nil {
 		evaluator = s.wrap(evaluator)
 	}
-	load := NewLoader(s.pool).Load
+	load := NewLoader(s.pool).WithTables(s.tables).Load
 	if s.wrapLoad != nil {
 		load = s.wrapLoad(load)
 	}

@@ -91,6 +91,7 @@ type Signal struct {
 	RuleId        string                 `protobuf:"bytes,2,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
 	RuleVersion   uint32                 `protobuf:"varint,3,opt,name=rule_version,json=ruleVersion,proto3" json:"rule_version,omitempty"` // phiên bản đã khớp; jobs đọc đúng phiên bản đó từ rule_versions
 	Event         []byte                 `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`                                 // nguyên văn bản ghi events.norm (siem.event.v1.NormalizedEvent)
+	Lookups       []*LookupUse           `protobuf:"bytes,5,rep,name=lookups,proto3" json:"lookups,omitempty"`                             // bản của từng bảng tra mà phép khớp đã dùng; rỗng khi luật không tra bảng nào
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -153,6 +154,66 @@ func (x *Signal) GetEvent() []byte {
 	return nil
 }
 
+func (x *Signal) GetLookups() []*LookupUse {
+	if x != nil {
+		return x.Lookups
+	}
+	return nil
+}
+
+// LookupUse là một bản của một bảng tra (LLD 12 mục 3.10.4).
+type LookupUse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Table         string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
+	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"` // 0 là bảng đi kèm chưa được nạp
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LookupUse) Reset() {
+	*x = LookupUse{}
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LookupUse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LookupUse) ProtoMessage() {}
+
+func (x *LookupUse) ProtoReflect() protoreflect.Message {
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LookupUse.ProtoReflect.Descriptor instead.
+func (*LookupUse) Descriptor() ([]byte, []int) {
+	return file_siem_alert_v1_signal_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *LookupUse) GetTable() string {
+	if x != nil {
+		return x.Table
+	}
+	return ""
+}
+
+func (x *LookupUse) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
 // RuleHealth là một chuyện về sức khoẻ của một luật tức thời mà matcher báo cho jobs (LLD 12 mục 3.6 và 3.9). jobs đổi nó
 // thành khoảng hở và lỗi của luật; nhận lại cùng bản tin không đổi gì.
 type RuleHealth struct {
@@ -173,7 +234,7 @@ type RuleHealth struct {
 
 func (x *RuleHealth) Reset() {
 	*x = RuleHealth{}
-	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -185,7 +246,7 @@ func (x *RuleHealth) String() string {
 func (*RuleHealth) ProtoMessage() {}
 
 func (x *RuleHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_siem_alert_v1_signal_proto_msgTypes[1]
+	mi := &file_siem_alert_v1_signal_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -198,7 +259,7 @@ func (x *RuleHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleHealth.ProtoReflect.Descriptor instead.
 func (*RuleHealth) Descriptor() ([]byte, []int) {
-	return file_siem_alert_v1_signal_proto_rawDescGZIP(), []int{1}
+	return file_siem_alert_v1_signal_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *RuleHealth) GetInstallId() []byte {
@@ -268,13 +329,17 @@ var File_siem_alert_v1_signal_proto protoreflect.FileDescriptor
 
 const file_siem_alert_v1_signal_proto_rawDesc = "" +
 	"\n" +
-	"\x1asiem/alert/v1/signal.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"y\n" +
+	"\x1asiem/alert/v1/signal.proto\x12\rsiem.alert.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xad\x01\n" +
 	"\x06Signal\x12\x1d\n" +
 	"\n" +
 	"install_id\x18\x01 \x01(\fR\tinstallId\x12\x17\n" +
 	"\arule_id\x18\x02 \x01(\tR\x06ruleId\x12!\n" +
 	"\frule_version\x18\x03 \x01(\rR\vruleVersion\x12\x14\n" +
-	"\x05event\x18\x04 \x01(\fR\x05event\"\xdc\x02\n" +
+	"\x05event\x18\x04 \x01(\fR\x05event\x122\n" +
+	"\alookups\x18\x05 \x03(\v2\x18.siem.alert.v1.LookupUseR\alookups\";\n" +
+	"\tLookupUse\x12\x14\n" +
+	"\x05table\x18\x01 \x01(\tR\x05table\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x04R\aversion\"\xdc\x02\n" +
 	"\n" +
 	"RuleHealth\x12\x1d\n" +
 	"\n" +
@@ -307,23 +372,25 @@ func file_siem_alert_v1_signal_proto_rawDescGZIP() []byte {
 }
 
 var file_siem_alert_v1_signal_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_siem_alert_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_siem_alert_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_siem_alert_v1_signal_proto_goTypes = []any{
 	(RuleState)(0),                // 0: siem.alert.v1.RuleState
 	(*Signal)(nil),                // 1: siem.alert.v1.Signal
-	(*RuleHealth)(nil),            // 2: siem.alert.v1.RuleHealth
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(*LookupUse)(nil),             // 2: siem.alert.v1.LookupUse
+	(*RuleHealth)(nil),            // 3: siem.alert.v1.RuleHealth
+	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
 }
 var file_siem_alert_v1_signal_proto_depIdxs = []int32{
-	0, // 0: siem.alert.v1.RuleHealth.state:type_name -> siem.alert.v1.RuleState
-	3, // 1: siem.alert.v1.RuleHealth.from:type_name -> google.protobuf.Timestamp
-	3, // 2: siem.alert.v1.RuleHealth.to:type_name -> google.protobuf.Timestamp
-	3, // 3: siem.alert.v1.RuleHealth.retry_at:type_name -> google.protobuf.Timestamp
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	2, // 0: siem.alert.v1.Signal.lookups:type_name -> siem.alert.v1.LookupUse
+	0, // 1: siem.alert.v1.RuleHealth.state:type_name -> siem.alert.v1.RuleState
+	4, // 2: siem.alert.v1.RuleHealth.from:type_name -> google.protobuf.Timestamp
+	4, // 3: siem.alert.v1.RuleHealth.to:type_name -> google.protobuf.Timestamp
+	4, // 4: siem.alert.v1.RuleHealth.retry_at:type_name -> google.protobuf.Timestamp
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_siem_alert_v1_signal_proto_init() }
@@ -337,7 +404,7 @@ func file_siem_alert_v1_signal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_siem_alert_v1_signal_proto_rawDesc), len(file_siem_alert_v1_signal_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

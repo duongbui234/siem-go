@@ -277,6 +277,9 @@ func (s *Site) searchCreate(w http.ResponseWriter, r *http.Request, who auth.Pri
 	switch {
 	case err == nil:
 		http.Redirect(w, r, "/search/"+job.ID.String(), http.StatusSeeOther)
+	case errors.Is(err, search.ErrLookupAccess):
+		s.refusedSearch(w, r, who, in, http.StatusForbidden,
+			searchData{Notice: "Cần quyền xem luật để dùng lookup hay inputlookup."})
 	case errors.As(err, &syntax):
 		e := markError(in.query, syntax)
 		s.refusedSearch(w, r, who, in, http.StatusBadRequest, searchData{Error: &e})
@@ -315,8 +318,9 @@ type resultData struct {
 	ID, State, Window string
 	Notice            string // vì sao việc vừa làm không được
 	Warnings          []string
-	Saved             bool   // vừa lưu câu này
-	Name              string // tên vừa gõ cho câu lưu, là slot của typed
+	Lookups           []query.TableUse // bảng tra câu đã đọc, kèm số bản
+	Saved             bool             // vừa lưu câu này
+	Name              string           // tên vừa gõ cho câu lưu, là slot của typed
 
 	Pending     bool // đang chờ hay đang chạy
 	Canceling   bool // đã bấm huỷ, chờ câu dừng
@@ -398,6 +402,7 @@ func (s *Site) showResult(w http.ResponseWriter, r *http.Request, who auth.Princ
 	}
 	zone := localtime.Zone(who.TimeZone)
 	data.ID, data.State, data.Warnings = job.ID.String(), stateNames[job.State], job.Warnings
+	data.Lookups = job.Lookups
 	data.Window = localtime.Format(job.Earliest, zone) + " – " + localtime.Format(job.Latest, zone)
 	// Form chạy lại mang đúng khoảng của câu. Ô giờ chỉ tới giây, nên mốc cuối làm tròn lên để không mất dòng nào.
 	data.Form = newSearchForm(job.Query, "custom", job.Earliest.In(zone).Format(localInput),

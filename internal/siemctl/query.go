@@ -84,7 +84,8 @@ func parseQueryCommand(args, env []string, now time.Time) (queryCommand, error) 
 		return queryCommand{}, pointAt(cmd.text, err)
 	}
 	cmd.stats = plan.Stats != nil
-	if *from == "" && plan.Earliest == nil {
+	// Câu "inputlookup" đọc một bảng tra, không có giờ sự kiện, nên không đòi khoảng.
+	if *from == "" && plan.Earliest == nil && plan.Input == nil {
 		return queryCommand{}, fmt.Errorf("query needs -from, for example -from -15m, or earliest= in the query; %s", usage)
 	}
 	var start time.Time
@@ -329,8 +330,9 @@ func (c apiClient) do(ctx context.Context, method, path string, query url.Values
 
 // searchStatus là phần của GET /v1/searches/{id} mà CLI dùng.
 type searchStatus struct {
-	State    string   `json:"state"`
-	Warnings []string `json:"warnings"`
+	State    string           `json:"state"`
+	Warnings []string         `json:"warnings"`
+	Lookups  []query.TableUse `json:"lookups"`
 	Error    *struct {
 		Code   string `json:"code"`
 		Detail string `json:"detail"`
@@ -344,8 +346,9 @@ type resultPage struct {
 	Next    string     `json:"next_cursor"`
 	Partial []string   `json:"partial"`
 	Path    string     `json:"path"`
-	// warnings lấy từ trạng thái của câu, không nằm trong thân trang.
+	// warnings và lookups lấy từ trạng thái của câu, không nằm trong thân trang.
 	warnings []string
+	lookups  []query.TableUse
 }
 
 // search đặt câu, chờ nó rời queued và running rồi trả trang đầu. Câu không thành done là lỗi. ctx huỷ thì trả ngay.
@@ -372,7 +375,7 @@ func (c apiClient) search(ctx context.Context, cmd queryCommand) (resultPage, er
 		case "done":
 			var page resultPage
 			err := c.do(ctx, http.MethodGet, path+"/results", nil, nil, http.StatusOK, &page)
-			page.warnings = status.Warnings
+			page.warnings, page.lookups = status.Warnings, status.Lookups
 			return page, err
 		case "queued", "running":
 		default:
@@ -449,6 +452,9 @@ func printTable(out, errOut io.Writer, page resultPage, stats bool) error {
 		_, _ = fmt.Fprintf(errOut, "nhắc: %s\n", visible(warning))
 	}
 	_, _ = fmt.Fprintf(errOut, "đường tính: %s\n", visible(page.Path))
+	for _, u := range page.lookups {
+		_, _ = fmt.Fprintf(errOut, "bảng tra: %s bản %d\n", visible(u.Table), u.Version)
+	}
 	for _, flag := range page.Partial {
 		note, ok := flagNotes[flag]
 		if !ok {

@@ -266,6 +266,10 @@ func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
 	if err != nil {
 		return PanelSpec{}, fmt.Errorf("query: %w", err)
 	}
+	// Trang dùng chung một kết quả cho người cùng phạm vi nguồn, không xét quyền xem luật, và chưa đọc bảng tra (TD-95).
+	if len(plan.TableNames()) > 0 {
+		return PanelSpec{}, errors.New(`query: a dashboard panel cannot use "lookup" or "inputlookup" yet`)
+	}
 	if f.Of != "" {
 		if err := checkRatio(viz, plan, f.Of); err != nil {
 			return PanelSpec{}, fmt.Errorf("of: %w", err)

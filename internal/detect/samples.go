@@ -113,7 +113,8 @@ func Check(run RunRaw) func(file string, data []byte) (Rule, error) {
 		if len(errs) > 0 {
 			return Rule{}, errors.Join(errs...)
 		}
-		if r.Mode == ModeDraft {
+		// Luật tra bảng không viết được mẫu (samplesOf), nên không đòi.
+		if r.Mode == ModeDraft || len(r.Plan.TableNames()) > 0 {
 			return r, nil
 		}
 		var missing []string
@@ -168,6 +169,11 @@ func (r Rule) ParserFields() []string {
 // thì chỉ kiểm dạng. run nil là đọc tệp mà không có parser (Parse): mẫu dòng thô cũng chỉ kiểm dạng. Trả lỗi khi node
 // không phải danh sách dùng được.
 func samplesOf(node *yaml.Node, r Rule, run RunRaw) ([]Sample, error) {
+	// Mẫu là một sự kiện đứng một mình, chưa có chỗ khai nội dung bảng tra đi kèm (khoá "lookup" của mẫu, ticket 31), nên
+	// luật tra bảng chưa kiểm được bằng mẫu (TD-95).
+	if r.Plan != nil && len(r.Plan.TableNames()) > 0 {
+		return nil, errors.New(`sample events cannot check a rule that uses "lookup" yet: remove the "tests" key`)
+	}
 	if node.Kind != yaml.SequenceNode || len(node.Content) > maxSamples {
 		return nil, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples)
 	}

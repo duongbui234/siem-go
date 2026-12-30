@@ -78,6 +78,7 @@ const (
 	KeyPanel       = "panel"     // số thứ tự ô trong trang, đếm từ 1; không bao giờ câu của ô
 	KeyPath        = "path"      // đường dẫn một tệp trên máy, do người vận hành đặt
 	KeyGeoIP       = "geoip_db"  // loại tệp GeoIP: city hay asn
+	KeyLookup      = "lookup"    // tên bảng tra; không bao giờ khoá hay ô của nó
 )
 
 const redacted = "[redacted]"

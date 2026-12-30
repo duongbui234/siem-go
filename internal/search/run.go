@@ -255,6 +255,12 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 		// Đã biên dịch được lúc đặt; chỉ xảy ra khi bản api này cũ hơn bản đã nhận câu.
 		return outcome{code: CodeInternal, detail: "This version of siem-go cannot read the query"}
 	}
+	if names := plan.TableNames(); len(names) > 0 {
+		var failed *outcome
+		if plan, failed = s.bindTables(ctx, r, owner, plan, names); failed != nil {
+			return *failed
+		}
+	}
 	plan = plan.At(r.created, localtime.Zone(owner.TimeZone))
 	qctx, cancel := context.WithTimeout(ctx, s.cfg.Limits.Timeout)
 	defer cancel()
@@ -263,6 +269,41 @@ func (s *Service) attempt(ctx context.Context, r running, read, total *atomic.Ui
 	}
 	table, err := Reader{Store: s.cfg.Store, Limits: s.cfg.Limits}.run(qctx, plan, query.TimeRange{From: r.earliest, To: r.latest}, sources)
 	return s.outcomeOf(ctx, qctx, r, table, err)
+}
+
+// bindTables gắn câu plan với các bảng tra names của lúc chạy và ghi số bản của chúng vào dòng của câu, trước khi đọc:
+// quyền xem luật được tra lại như mọi quyền khác (T-82). Trả outcome khác nil khi câu dừng ở đây; lỗi đọc bảng hay ghi
+// PostgreSQL thì câu quay lại hàng chờ.
+func (s *Service) bindTables(ctx context.Context, r running, owner auth.Principal, plan *query.Plan, names []string) (*query.Plan, *outcome) {
+	if !owner.Allows(auth.RulesRead) {
+		return nil, &outcome{code: CodeAccessLost, detail: "The owner of this search may no longer read lookup tables"}
+	}
+	if s.cfg.Tables == nil {
+		return nil, &outcome{code: CodeInternal, detail: "This version of siem-go cannot read lookup tables"}
+	}
+	tables, err := s.cfg.Tables(ctx, names)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.cfg.Log.WarnContext(ctx, "reading the lookup tables of a search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+		}
+		return nil, &outcome{retry: true}
+	}
+	bound, err := plan.Bind(tables)
+	if err != nil {
+		// Đã gắn được lúc đặt: từ đó tới giờ bảng được nạp lại và mất một cột.
+		return nil, &outcome{code: CodeInternal, detail: err.Error()}
+	}
+	raw, err := json.Marshal(params{Lookups: bound.TableUses(), Warnings: bound.Warnings})
+	if err == nil {
+		_, err = s.cfg.DB.Exec(ctx, "UPDATE siem.searches SET params = $3 WHERE search_id = $1 AND lease = $2", r.id, r.lease, raw)
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.cfg.Log.WarnContext(ctx, "recording the lookup tables of a search failed", logging.KeySearchID, r.id, logging.KeyError, err)
+		}
+		return nil, &outcome{retry: true}
+	}
+	return bound, nil
 }
 
 // outcomeOf đổi kết quả của một lần chạy trên kho thành outcome. qctx là context có hạn của lần chạy đó, để hết hạn

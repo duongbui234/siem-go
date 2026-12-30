@@ -9,6 +9,7 @@ package match
 import (
 	"slices"
 
+	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
 	"github.com/duongbui234/siem-go/internal/query"
 )
 
@@ -18,7 +19,7 @@ type Rule struct {
 	// ID và Version đi vào tín hiệu và vào khoá của nó.
 	ID      string
 	Version uint32
-	// Plan là câu đã biên dịch; phải là PerRow (chỉ bộ lọc, where, eval).
+	// Plan là câu đã biên dịch; phải là PerRow (chỉ bộ lọc, where, eval, lookup), và đã Bind khi nó tra bảng.
 	Plan *query.Plan
 	// Audit: câu gọi tên nguồn audit (source_id=audit). Chỉ luật như vậy mới được thấy bản sao nhật ký kiểm toán,
 	// cùng quy tắc với luật theo lịch.
@@ -28,6 +29,9 @@ type Rule struct {
 	Entity []query.Field
 
 	index int // chỗ của luật trong Set, để bộ ngắt tra trạng thái không qua map
+	// lookups là bản của các bảng tra mà Plan đã gắn, ở dạng đi vào tín hiệu. NewSet dựng một lần; mọi tín hiệu của luật
+	// dùng chung, không ai sửa.
+	lookups []*alertv1.LookupUse
 }
 
 // Set là tập luật matcher khớp trong một lô, xếp sẵn theo lớp OCSF để một sự kiện không phải thử luật của lớp
@@ -44,7 +48,10 @@ func NewSet(rules []Rule) *Set {
 	s := &Set{byClass: map[uint32][]*Rule{}, rules: make([]*Rule, 0, len(rules))}
 	for _, r := range rules {
 		rule := &r
-		rule.index = len(s.rules)
+		rule.index, rule.lookups = len(s.rules), nil
+		for _, u := range rule.Plan.TableUses() {
+			rule.lookups = append(rule.lookups, &alertv1.LookupUse{Table: u.Table, Version: uint64(u.Version)}) //nolint:gosec // G115: số bản không âm
+		}
 		s.rules = append(s.rules, rule)
 		classes, limited := rule.Plan.Classes()
 		if !limited {

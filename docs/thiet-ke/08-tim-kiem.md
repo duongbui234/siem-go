@@ -243,7 +243,7 @@ DELETE FROM siem.searches WHERE created_at < now() - interval '7 days' AND state
 | Yêu cầu | Trả |
 |---|---|
 | `POST /v1/searches` `{"query","earliest","latest"}` | 202 `{"search_id","state"}` và `Location`. `earliest` mặc định `-24h`, `latest` mặc định `now`; nhận đúng những dạng mốc giờ của mục 3.5. Mốc viết trong câu đè lên mốc của yêu cầu |
-| `GET /v1/searches/{id}` | `state`, `query`, `earliest`, `latest`, `created_at`, `finished_at`, `rows_read`, `rows_total`, `path`, `partial`, `warnings`, `error{code,detail}` |
+| `GET /v1/searches/{id}` | `state`, `query`, `earliest`, `latest`, `created_at`, `finished_at`, `rows_read`, `rows_total`, `path`, `partial`, `warnings`, `lookups[{table,version}]` (chỉ câu đọc bảng tra), `error{code,detail}` |
 | `GET /v1/searches/{id}/results?cursor=` | `columns`, `rows` (mảng chuỗi), `next_cursor`, `partial`, `path`; 500 dòng một trang |
 | `DELETE /v1/searches/{id}` | 204. Câu đã xong thì không làm gì |
 | `GET /v1/searches/{id}/events` | SSE (mục 3.3) |
@@ -394,6 +394,9 @@ Tối đa 25 lệnh; nhiều nhất **một** lệnh gom (`stats`, `top`, `rare`
 | `sort [N] [+\|-]f, …` | `N` mặc định 10.000; thứ tự dưới đây |
 | `head [N]`, `tail [N]` | `N` mặc định 10, trên thứ tự đang có |
 | `dedup f[, g]` | Giữ dòng đầu theo thứ tự đang có; thiếu là một giá trị như mọi giá trị |
+| `lookup bảng f as tên` | Thêm cột `tên.<cột>` từ bảng tra; không khớp thì thiếu. Luật tức thời cũng dùng được |
+
+`inputlookup bảng` đứng đầu câu thay cho bộ lọc (`| inputlookup bảng`): dòng của bảng tra là dòng của câu. Cú pháp, nghĩa, quyền và số bản của hai lệnh bảng tra: [LLD 12](12-matcher-va-bang-tra.md) mục 3.10.4.
 
 Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là lỗi biên dịch. Thứ tự mặc định của sự kiện: `time` giảm, rồi `event_id` giảm. Cột mặc định: `time, event_id, source_id, class_uid, user.name, src_endpoint.ip, raw_data`; danh sách tối đa 10.000 dòng.
 

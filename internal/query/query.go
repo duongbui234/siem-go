@@ -40,9 +40,13 @@ type Plan struct {
 	// Earliest, Latest là mốc viết trong câu; nil là câu không nêu, dùng khoảng của người gọi (Range).
 	Earliest, Latest *Bound
 	Warnings         []string // câu chạy được nhưng người viết nên biết, tiếng Anh
+	// Input khác nil: dòng của câu là dòng của một bảng tra chứ không phải sự kiện, Filter luôn nil.
+	Input *TableInput
 	// cols là các cột do câu tạo (không có stats), hay mọi cột của bảng (có stats).
 	cols  []column
 	clock clock
+	// unbound: câu đọc bảng tra mà chưa Bind, nên không chạy được.
+	unbound bool
 }
 
 // clock là giờ và múi giờ mà now(), hour(), weekday() và strftime() dùng. Zero: now() thiếu, múi giờ UTC.
@@ -62,7 +66,7 @@ func (p *Plan) At(now time.Time, zone *time.Location) *Plan {
 // ListsEvents báo mỗi dòng của kết quả là một sự kiện và cột "time", nếu còn, là giờ thật của nó: câu không gom và
 // không bin giờ. Trang web chỉ gắn liên kết tới sự kiện khi vậy, vì liên kết đọc kho theo đúng giờ đó.
 func (p *Plan) ListsEvents() bool {
-	return p.Stats == nil && !slices.ContainsFunc(p.Pre, func(s Stage) bool {
+	return p.Input == nil && p.Stats == nil && !slices.ContainsFunc(p.Pre, func(s Stage) bool {
 		b, ok := s.(*Bin)
 		return ok && b.Source == FieldTime
 	})
@@ -150,6 +154,8 @@ func (p *Plan) String() string {
 		}
 	})
 	switch {
+	case p.Input != nil:
+		b.WriteString("| inputlookup " + p.Input.Table)
 	case p.Filter == nil:
 		b.WriteByte('*')
 	case hasTest:

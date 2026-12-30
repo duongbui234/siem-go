@@ -140,7 +140,7 @@ func RowCondition(p *Plan, conds []Condition) (string, error) {
 // lệnh đổi giá trị (eval, rex, rename); value rỗng (nhóm của sự kiện thiếu trường); hay câu in ra đọc lại khác đi.
 // Giá trị do người gửi log đặt, nên câu được dựng bằng cây rồi biên dịch lại như Narrow.
 func Drill(p *Plan, column, value string, from, to time.Time) (string, bool) {
-	if p == nil || p.Stats == nil || value == "" || len(p.Pre) > 0 {
+	if p == nil || p.Input != nil || p.Stats == nil || value == "" || len(p.Pre) > 0 {
 		return "", false
 	}
 	switch p.Stats.Cmd {
