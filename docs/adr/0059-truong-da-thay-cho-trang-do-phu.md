@@ -1,6 +1,6 @@
 # ADR-0059. `jobs` ghi những trường đã thấy, cho trang độ phủ ATT&CK
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0032

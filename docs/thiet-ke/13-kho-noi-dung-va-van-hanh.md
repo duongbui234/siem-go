@@ -1,6 +1,6 @@
 # LLD 13: parser thiết bị, bộ dịch Sigma, độ phủ, hồ sơ, nâng cấp và `doctor`
 
-**Trạng thái:** Đã duyệt theo uỷ quyền (ddevtk, 27/12/2026), **trừ** các phần dựa trên [ADR-0057](../adr/0057-hop-dong-parser-dot-c.md), [ADR-0058](../adr/0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md) và [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md), còn **Đề xuất**, và các điểm ở mục 12.
+**Trạng thái:** Đã duyệt theo uỷ quyền (ddevtk, 27/12/2026), **trừ** các phần dựa trên [ADR-0057](../adr/0057-hop-dong-parser-dot-c.md), [ADR-0058](../adr/0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md) và [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md); ba ADR đó được chấp nhận ngày 30/12/2026 (ddevtk). Các chỗ yếu hơn ở mục 12 chưa được duyệt riêng.
 
 **Thuộc giai đoạn:** 3B, đợt C ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.1, 3B.2, 3B.7, 3B.8, 3B.10).
 
@@ -230,7 +230,7 @@ AND NOT (unmapped.ParentImage ENDSWITH "\\ccmexec.exe"
 
 **Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch dùng nó cho auditd (luật đòi trường của hai loại bản ghi không bao giờ kêu: `never_one_record`), trang độ phủ dùng nó ở mục 3.6.
 
-Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-0057), để mọi thay đổi của `internal/query` trong đợt nằm ở một ticket. ADR chưa chấp nhận thì bỏ dòng `dns` khỏi bảng.
+Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-0057), để mọi thay đổi của `internal/query` trong đợt nằm ở một ticket. ADR-0057 đã chấp nhận (30/12/2026), nên dòng `dns` ở bảng trên được giữ.
 
 ### 3.4 Ghim SigmaHQ, báo cáo, mẫu trong CI (ticket 44)
 
@@ -354,7 +354,7 @@ Trang `/todo` và `GET /v1/todo` tính từ trạng thái sẵn có, không bả
 
 Ticket 39, 43, 48 làm được cùng lúc, mỗi ticket một người, không sửa chung tệp mã.
 
-**Chờ ADR:** 39 và phần `query.hostname` của 43 chờ ADR-0057; 44 (khoá `reference`) và 45 chờ ADR-0058; 46 chờ ADR-0059. Phần còn lại của 43 và cả 48 làm được ngay.
+**ADR:** 39 và phần `query.hostname` của 43 dựa trên ADR-0057; 44 (khoá `reference`) và 45 trên ADR-0058; 46 trên ADR-0059. Cả ba đã chấp nhận ngày 30/12/2026.
 
 | Ticket | Được sửa | Không đụng |
 |---|---|---|
@@ -536,7 +536,7 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 
 ## 12. Cần ddevtk xem
 
-Ba ADR Đề xuất:
+Ba ADR (chấp nhận ngày 30/12/2026, ddevtk):
 
 1. **ADR-0057:** hợp đồng parser (bộ đọc nối, `when` danh sách, `split_array`, `keeps`) và trường `query.hostname`. Có một ngoại lệ của ADR-0040: sự kiện con chỉ giữ byte của phần tử.
 2. **ADR-0058:** kho luật nằm trong binary; khoá `reference`; tác giả trên cảnh báo, REST, webhook; điều kiện rời nháp.

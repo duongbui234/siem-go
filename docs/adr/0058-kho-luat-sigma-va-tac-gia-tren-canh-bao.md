@@ -1,6 +1,6 @@
 # ADR-0058. Kho luật Sigma nằm trong binary, và tác giả luật đi theo cảnh báo
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0032, ADR-0034

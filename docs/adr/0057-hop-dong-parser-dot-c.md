@@ -1,6 +1,6 @@
 # ADR-0057. Hợp đồng parser của đợt C: bộ đọc nối nhau, `split_array`, trường `query.hostname`
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0032, ADR-0036 mục 1; thêm **một ngoại lệ** cho ADR-0040
