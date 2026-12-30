@@ -13,10 +13,13 @@ import (
 )
 
 // allowedLicenses là giấy phép mà một tệp đi kèm bản phát hành được mang (F-22). Tất cả cho phép phát hành lại cùng mã
-// MIT. DRL-1.1 có mặt vì luật Sigma công khai mang nó. Thêm một giấy phép vào đây là quyết định, không phải sửa cho bài
-// xanh: giấy phép lây sang cả bản phát hành như AGPL không được có mặt.
+// MIT. DRL-1.1 có mặt vì luật Sigma công khai mang nó. LicenseRef-MITRE-ATTACK là giấy phép riêng của bảng ATT&CK: cho
+// chép và dùng thương mại, miễn bản sao mang cả giấy phép và dòng bản quyền (ADR-0032; TestAttack_Notice kiểm). Thêm một
+// giấy phép vào đây là quyết định, không phải sửa cho bài xanh: giấy phép lây sang cả bản phát hành như AGPL không được
+// có mặt.
 var allowedLicenses = map[string]bool{
 	"MIT": true, "Apache-2.0": true, "BSD-2-Clause": true, "BSD-3-Clause": true, "CC0-1.0": true, "CC-BY-4.0": true, "DRL-1.1": true,
+	"LicenseRef-MITRE-ATTACK": true,
 }
 
 // checkLicense kiểm một tệp của thư mục content, đường dẫn name tính từ gốc fsys. Tệp YAML phải khai khoá license trong

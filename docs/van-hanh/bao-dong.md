@@ -49,6 +49,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `alerts-stuck` | Gấp | `jobs` đứng ở topic `alert` 5 phút: tín hiệu của luật tức thời chưa thành cảnh báo | Log của `jobs` (dòng `apply the alert batch, retrying`); PostgreSQL | Khoá dòng `rule_state` của một luật tức thời bằng một giao dịch quản trị để ngỏ, rồi gửi log khớp luật đó |
 | `rule-gap:` | Nhẹ, tự đóng sau 24 giờ | Có quãng mà luật không xét, và sẽ không xét nữa | `siemctl rule status` nói quãng nào và vì sao; cần thì tự truy vấn quãng đó | Tắt máy hơn 72 giờ, hay gửi log có giờ cũ hơn 96 giờ |
 | `rule-uncovered:` | Gấp, tự đóng sau 24 giờ | Một luật khớp nhiều hơn một lượt chạy đọc được (hơn 2.000 máy hay người, hay hơn 1 triệu sự kiện trong một cửa sổ), hay một luật tức thời chạm trần tín hiệu mỗi phút, nên có cái khớp mà không thành cảnh báo | Thu hẹp bộ lọc của luật, hay thêm ngoại lệ cho phần vô hại; quãng bị cắt xem ở `siemctl rule status` | Một luật chỉ có bộ lọc rất rộng, rồi gửi log từ hơn 2.000 địa chỉ trong 5 phút |
+| `field-seen-full` | Nhẹ | Bảng trường đã thấy của trang độ phủ ATT&CK đã tới 200.000 dòng, nên trường mới không được ghi và trang đó có thể báo thiếu. Nhận log, luật và cảnh báo không bị ảnh hưởng | Nguồn nào vừa đổi định dạng, gửi tên khoá đổi liên tục? Sửa ở nguồn; dòng không thấy lại sau 7 ngày tự bị xoá | Ghi đủ 200.000 dòng vào `siem.field_seen`, rồi gửi log |
 
 ## Bản lưu và sao lưu
 
@@ -149,6 +150,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `feed-rejected:` và `feed-failed:` thêm ngày 30/12/2026 (ticket 32 của 3B). Kịch bản `danh-sach-tai` **chưa được chạy lần nào** và chưa có thư thật; đường từ danh sách hỏng tới sự cố chỉ mới thử ở `internal/app`.
 
+`field-seen-full` thêm ngày 30/12/2026 (ticket 46 của 3B) và **chưa có thư thật**: chỉ kịch bản `bang-truong-day` chạy với máy nhận giả, tin đi sau 5 phút 35 giây kể từ lúc bài bắt đầu chờ (chờ lượt thứ hai của việc `field-seen`).
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -158,6 +161,7 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `queue-filling:` | Trần của `ingest.raw` bị hạ còn 4 MB và `normalizer` không chạy |
 | `audit-copy-late` | Kafka không nhận vì trần cỡ bản ghi của một topic bị hạ, không phải vì broker chết |
 | `audit-rewritten`, `audit-chain-broken` | Dòng bị xoá hay sửa bằng tài khoản quản trị của lab; chưa thử một lần khôi phục PostgreSQL thật |
+| `field-seen-full` | Đủ 200.000 dòng được ghi thẳng vào PostgreSQL, không phải do một nguồn gửi tên khoá đổi liên tục |
 | `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
 | `format-drift:`, `source-clock:` | Mốc bảy ngày và khoá đã biết được ghi thẳng vào PostgreSQL, vì không chờ được bảy ngày; dòng "đổi dạng" là do bài viết ra, chưa phải một thiết bị thật được nâng cấp |
 | `raw-dlq` | Bản ghi vào topic lỗi là byte rác ghi thẳng vào `ingest.raw`, không phải một parser panic |

@@ -1,0 +1,62 @@
+{{- /* Lưới độ phủ ATT&CK, dùng ở trang /coverage và ở ô "viz: attack" của trang dashboard. Dữ liệu là coverageData.
+Dòng bản quyền của MITRE nằm trong mẫu này nên nơi nào vẽ lưới cũng có nó. */ -}}
+{{define "attackgrid" -}}
+<p class="asof">{{if .Measured}}Tính trên log vào kho tới {{.MeasuredAt}}, trong 24 giờ qua. {{end}}ATT&amp;CK {{.Version}}; {{.Rules}} luật đang chạy.</p>
+{{- if not .Measured}}
+<p class="notice">Chưa đo: {{if .MeasuredAt}}số đo dừng ở {{.MeasuredAt}}, quá một giờ trước{{else}}việc nền field-seen chưa chạy xong lần nào{{end}}. Trang không tô màu; xem việc field-seen ở trang Sức khoẻ.</p>
+{{- end}}
+<p>{{if .Measured}}<strong>{{.Covered}}</strong> kỹ thuật có phủ · <strong>{{.NoData}}</strong> có luật, không có dữ liệu · {{else}}<strong>{{.NoData}}</strong> kỹ thuật có luật · {{end}}<strong>{{.None}}</strong> chưa có luật, trên {{.Parents}} kỹ thuật (kỹ thuật con tính vào kỹ thuật cha).</p>
+<ul class="legend">
+<li><span class="tech covered">có phủ</span> ít nhất một luật đang chạy, và các trường nó cần đã tới</li>
+<li><span class="tech no_data">có luật, không có dữ liệu</span> luật đang chạy nhưng không nguồn nào gửi đủ trường</li>
+<li><span class="tech none">chưa có luật</span></li>
+</ul>
+{{- if .Channels}}
+<h2>Kênh Windows mà luật đang chạy đọc</h2>
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Kênh</th><th>Số luật</th><th>Thấy lần cuối (24 giờ)</th></tr></thead>
+<tbody>
+{{- range .Channels}}
+<tr>
+<td><code>{{.Name}}</code></td>
+<td>{{.Rules}}</td>
+<td>{{if not $.Measured}}chưa đo{{else if .LastSeen}}{{.LastSeen}}{{else}}<strong>không thấy</strong>: collector chưa thu kênh này, hay máy Windows không gửi{{end}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- end}}
+<h2>Lưới kỹ thuật</h2>
+<div class="attack">
+{{- range .Tactics}}
+<section>
+<h3>{{.Name}}</h3>
+{{- range .Cells}}
+<div class="tech {{.State}}">
+<span class="id">{{.ID}}</span> {{.Name}}
+{{- if .Label}}
+<details>
+<summary>{{.Label}} ({{.Count}} luật)</summary>
+<ul>
+{{- range .Rules}}
+<li><a href="/rules/{{.ID}}">{{.Name}}</a>{{if .NoData}} (thiếu dữ liệu){{end}}</li>
+{{- end}}
+</ul>
+</details>
+{{- end}}
+{{- range .Subs}}
+<div class="tech sub {{.State}}"><span class="id">{{.ID}}</span> {{.Name}} <span class="label">{{.Label}} ({{.Count}} luật)</span></div>
+{{- end}}
+</div>
+{{- end}}
+</section>
+{{- end}}
+</div>
+{{- if .Unknown}}
+<p>Kỹ thuật mà luật đang chạy nêu nhưng ATT&amp;CK {{.Version}} không có: {{range $i, $id := .Unknown}}{{if $i}}, {{end}}<code>{{$id}}</code>{{end}}.</p>
+{{- end}}
+<p class="asof">{{.Copyright}}</p>
+<details><summary>Giấy phép ATT&amp;CK</summary><pre class="copy">{{.License}}</pre></details>
+{{- end}}

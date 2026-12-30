@@ -109,6 +109,8 @@ type HandlerConfig struct {
 	Searches Searches
 	// Dashboards mở trang dashboard; nil thì cổng không có đường /v1/dashboards.
 	Dashboards Dashboards
+	// Coverage đọc độ phủ ATT&CK, chung với trang; nil thì cổng không có đường /v1/coverage.
+	Coverage Coverage
 	// Rules đọc và sửa bộ luật; nil thì cổng không có đường /v1/rules.
 	Rules Rules
 	// ShippedRules là mã các luật đi kèm: PUT của chúng bị từ chối (xem ShippedRules). Trống là không có luật đi kèm.
@@ -158,6 +160,7 @@ type Handler struct {
 	searches Searches
 	// dashboards mở trang dashboard; nil thì không có đường /v1/dashboards.
 	dashboards Dashboards
+	coverage   Coverage // nil thì không có đường /v1/coverage
 	rules      Rules
 	desk       *RuleDesk // việc trên rules, chung với trang luật
 	// exceptionDesk làm việc trên ngoại lệ, chung với trang; nil thì không có đường /v1/exceptions.
@@ -222,6 +225,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		alerts:     cfg.Alerts,
 		searches:   cfg.Searches,
 		dashboards: cfg.Dashboards,
+		coverage:   cfg.Coverage,
 		rules:      cfg.Rules,
 		desk: NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules), SampleRunner(cfg.Samples),
 			SigmaLibrary(cfg.Library)),
@@ -311,6 +315,9 @@ func (h *Handler) table() []Route {
 	}
 	if h.dashboards != nil {
 		routes = append(routes, h.dashboardRoutes()...)
+	}
+	if h.coverage != nil {
+		routes = append(routes, h.coverageRoutes()...)
 	}
 	if h.rules != nil {
 		routes = append(routes, h.ruleRoutes()...)

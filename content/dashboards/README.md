@@ -12,7 +12,7 @@ vars:
   - {name: may, label: máy, field: device.hostname}
 panels:
   - title: Lần đăng nhập hỏng
-    viz: number                    # number | line | bar | table | map
+    viz: number                    # number | line | bar | table | map | attack
     query: class_uid=3002 status_id=2 device.hostname=$may | stats count()
     size: {w: 3, h: 2}             # lưới 12 cột
 ```
@@ -21,7 +21,7 @@ panels:
 
 `$tên` chỉ được đứng một mình ở vế phải của `=`, là một điều kiện AND của bộ lọc. Biến để trống thì điều kiện đó bỏ.
 
-## Năm kiểu vẽ
+## Sáu kiểu vẽ
 
 | `viz` | Câu cần trả | Ví dụ |
 |---|---|---|
@@ -30,7 +30,8 @@ panels:
 | `line` | `timechart`, nhiều nhất 8 đường: có `by` thì thêm `limit=7` | `... \| timechart span=1h count() by device.hostname limit=7` |
 | `bar` | cột nhãn rồi cột số, 20 dòng đầu | `... \| stats count() by src_endpoint.ip \| sort -count` |
 | `table` | bất kỳ, 50 dòng đầu; cột `percent` của `top`, `rare` không hiện | `... \| top 10 src_endpoint.ip` |
-| `map` | mã nước ISO 3166 hai chữ rồi cột số | chờ trường quốc gia (ticket 15) |
+| `map` | mã nước ISO 3166 hai chữ rồi cột số | `... \| stats count() by src_endpoint.location.country` |
+| `attack` | **không có** `query` hay `of`; ô là lưới độ phủ ATT&CK của trang `/coverage`, theo quyền người xem. REST trả ô không kèm bảng, máy đọc thì gọi `/v1/coverage` | chưa trang đi kèm nào dùng |
 
 Tỉ lệ nào cũng phải kèm cỡ mẫu: dùng `of`, đừng chia sẵn trong `eval`.
 

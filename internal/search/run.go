@@ -385,6 +385,13 @@ func scopeOf(p auth.Principal) (sources query.Sources, ids []string, readsAudit 
 	return query.OnlySources(ids), ids, readsAudit && slices.Contains(ids, query.AuditSource)
 }
 
+// SourcesOf trả tập nguồn p được đọc, đúng như một câu tìm của p. Trang khác nói về dữ liệu (độ phủ, hồ sơ) lọc bằng nó,
+// để không trang nào rộng hơn ô tìm.
+func SourcesOf(p auth.Principal) query.Sources {
+	sources, _, _ := scopeOf(p)
+	return sources
+}
+
 // classify đổi lỗi của một lần chạy thành mã lỗi và câu nói với người đặt. Câu nói không mang dữ liệu nào của kho.
 func classify(ctx context.Context, err error) (code, detail string) {
 	if le, ok := errors.AsType[*query.LimitError](err); ok {

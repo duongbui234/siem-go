@@ -160,8 +160,8 @@ func newAdmin(t *testing.T, who auth.Principal, people *fakePeople, history *fak
 	log := slog.New(slog.DiscardHandler)
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: people, Channels: noChannels(), Feeds: noFeeds(), Chain: chain, History: history,
+		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+		Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: people, Channels: noChannels(), Feeds: noFeeds(), Chain: chain, History: history,
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, Searches: &fakeSearches{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,

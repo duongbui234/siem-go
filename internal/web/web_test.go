@@ -137,8 +137,8 @@ func newHandlerOn(t *testing.T, f *fakeAuth, reg prometheus.Registerer) *api.Han
 		f.sessions = map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}
 	}
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+		Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install, Metrics: reg,
@@ -553,8 +553,8 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 		t.Errorf("cookie của bản cài khác được nhận: %d", w.Code)
 	}
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+		Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
@@ -578,7 +578,7 @@ func TestWeb_CookiePerInstall(t *testing.T) {
 func TestNew_RequiresDependencies(t *testing.T) {
 	t.Parallel()
 	full := web.Config{
-		Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+		Sources: noSources(), Health: noHealth(), Coverage: noCoverage(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		Rules:      api.NewRuleDesk(&fakeRules{}, nil, noDenials{}),
 		Exceptions: noExceptions(),
 		Auth:       &fakeAuth{}, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, InstallID: install,
@@ -623,8 +623,8 @@ func TestWeb_CookieOverTLS_T49(t *testing.T) {
 			t.Parallel()
 			f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": principal("truc-1", auth.RoleAnalyst)}}
 			site, err := web.New(web.Config{
-				Dashboards: &fakeDashboards{},
-				Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+				Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+				Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 				Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 				Auth: f, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 				InstallID: install, Secure: tt.secure, Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

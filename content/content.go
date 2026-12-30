@@ -26,3 +26,9 @@ var Lookups embed.FS
 //
 //go:embed feeds/*.yaml
 var Feeds embed.FS
+
+// Attack là bảng kỹ thuật MITRE ATT&CK rút gọn cho trang độ phủ, attack/enterprise.yaml, sinh bằng scripts/attack-trim.sh.
+// Tệp mang giấy phép và dòng bản quyền của MITRE (ADR-0032).
+//
+//go:embed attack/enterprise.yaml
+var Attack embed.FS

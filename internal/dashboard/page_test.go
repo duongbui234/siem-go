@@ -49,7 +49,9 @@ func TestParse(t *testing.T) {
 		{"biến không khai", withVar("{name: m, field: user.name}", "user.name=$x"), "unknown variable"},
 		{"biến dưới OR", withVar("{name: m, field: user.name}", "a OR user.name=$m"), "its own condition"},
 		{"câu sai", replace("'* | stats count()'", "'class_uid='"), "panel 1: query"},
-		{"kiểu vẽ lạ", replace("viz: number", "viz: attack"), "viz"},
+		{"kiểu vẽ lạ", replace("viz: number", "viz: pie"), "viz"},
+		{"lưới attack kèm câu", replace("viz: number", "viz: attack"), `takes no "query"`},
+		{"lưới attack kèm of", "id: a\nname: A\npanels:\n  - {title: P, viz: attack, of: b, size: {w: 3, h: 2}}\n", `takes no "query"`},
 		{"thiếu cỡ", replace(", size: {w: 3, h: 2}", ""), "size"},
 		{"rộng quá lưới", replace("w: 3", "w: 13"), "size"},
 		{"thiếu tên ô", replace("title: P, ", ""), "title"},
@@ -69,6 +71,10 @@ func TestParse(t *testing.T) {
 	}
 	if p, err := dashboard.Parse([]byte(ratio("number", "class_uid=3002 | stats count(eval(status_id=2)) as hong, count() as tong", "tong"))); err != nil || p.Panels[0].Of != "tong" {
 		t.Errorf("ô tỉ lệ đúng: %v, %+v", err, p.Panels)
+	}
+	grid, err := dashboard.Parse([]byte("id: a\nname: A\npanels:\n  - {title: Độ phủ, viz: attack, size: {w: 12, h: 4}}\n"))
+	if err != nil || grid.Panels[0].Viz != dashboard.VizAttack || grid.Panels[0].Query != "" {
+		t.Errorf("ô lưới ATT&CK đúng: %v, %+v", err, grid.Panels)
 	}
 	p, err := dashboard.Parse([]byte(withVar("{name: m, field: user.name}", "user.name=$m") + "refresh: 5m\n"))
 	if err != nil {

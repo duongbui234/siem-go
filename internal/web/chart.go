@@ -171,6 +171,8 @@ func drawPanel(p api.DashboardPanel, zone *time.Location) chart {
 		return drawTable(p, zone)
 	case api.DashboardMap:
 		return drawMap(p, zone)
+	case api.DashboardAttack:
+		// Ô này không có bảng số: attackPanels điền lưới độ phủ, nơi gọi không đưa nó tới đây.
 	}
 	return chart{Problem: "Kiểu vẽ này chưa vẽ được."}
 }

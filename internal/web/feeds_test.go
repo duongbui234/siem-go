@@ -75,7 +75,7 @@ func newFeeds(t *testing.T, who auth.Principal, feeds *fakeFeeds) (*api.Handler,
 	log := slog.New(slog.DiscardHandler)
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{}, Feeds: feeds,
+		Dashboards: &fakeDashboards{}, Coverage: noCoverage(), Feeds: feeds,
 		Sources: noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{}, History: &fakeHistory{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(),
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, Searches: &fakeSearches{},

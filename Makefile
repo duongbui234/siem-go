@@ -135,6 +135,10 @@ sigma-verify-update: ## Như sigma-verify nhưng viết lại content/sigma/veri
 sigma-pin: ## Dựng lại content/sigma/rules.zip từ bản SigmaHQ ghim trong pin.yaml (cần mạng)
 	scripts/sigma-pin.sh
 
+.PHONY: attack-trim
+attack-trim: ## Dựng lại bảng ATT&CK rút gọn từ bản ghim trong scripts/attack-trim.sh (cần mạng)
+	scripts/attack-trim.sh
+
 .PHONY: toolchain-check
 toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
 	scripts/toolchain-check.sh

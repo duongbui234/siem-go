@@ -247,7 +247,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log), signIn...), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,
 				Chain: audit.NewChecker(deps.DB, chainEvery), People: auth.NewDirectory(deps.DB, deps.Denials),
-				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Parsers: deps.Parsers, Health: deps.Health, Dashboards: deps.Dashboards,
+				Rules: deps.Rules, Exceptions: deps.Exceptions, Sources: deps.Sources, Parsers: deps.Parsers, Health: deps.Health, Dashboards: deps.Dashboards, Coverage: deps.Coverage,
 				InstallID: d.Config.Install.UUID(), Metrics: deps.Metrics, Log: deps.Log,
 				Secure: deps.TLS,
 			})

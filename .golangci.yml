@@ -431,6 +431,20 @@ linters:
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform
+        # coverage không biết kho sự kiện: nó khai interface Warehouse, app đưa storage vào (như detect).
+        coverage:
+          files: ["**/internal/coverage/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "coverage chỉ biết ngôn ngữ truy vấn, lease và platform; app đưa hiện thực của kho vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/coverage
+            - github.com/duongbui234/siem-go/internal/lease
+            - github.com/duongbui234/siem-go/internal/query
+            - github.com/duongbui234/siem-go/internal/ids
+            - github.com/duongbui234/siem-go/internal/contract
+            - github.com/duongbui234/siem-go/internal/platform
         api:
           files: ["**/internal/api/**"]
           list-mode: lax
@@ -450,6 +464,8 @@ linters:
             - github.com/duongbui234/siem-go/internal/query
             # dashboard giữ kết quả dùng chung của các trang; api dựng nó trên đường đọc của search (kien-truc 3.3).
             - github.com/duongbui234/siem-go/internal/dashboard
+            # coverage là gói miền của trang độ phủ: jobs ghi số đo, api đọc (LLD 13 mục 3.6).
+            - github.com/duongbui234/siem-go/internal/coverage
             - github.com/duongbui234/siem-go/internal/ids
             - github.com/duongbui234/siem-go/internal/contract
             - github.com/duongbui234/siem-go/internal/platform

@@ -45,6 +45,9 @@
 {{- with .Chart}}
 {{template "chart" .}}
 {{- end}}
+{{- with .Attack}}
+{{template "attackgrid" .}}
+{{- end}}
 {{- range .Partial}}
 <p class="notice">Chưa đủ ({{.Name}}): {{.Why}}.</p>
 {{- end}}

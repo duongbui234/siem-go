@@ -22,6 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/coverage"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/match"
@@ -36,6 +37,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 	"github.com/duongbui234/siem-go/internal/platform/s3x"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/reconcile"
 	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/retention"
@@ -229,7 +231,11 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, export, publish, feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
+	seen, err := coverage.Job(coverage.JobConfig{DB: pool, Warehouse: seenWarehouse{events}, Metrics: d.Metrics})
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates, export, publish, seen, feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -246,7 +252,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
-		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName},
+		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName, coverage.JobName},
 		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.
@@ -314,6 +320,23 @@ func (s *jobsService) earlyWarnings(d Deps, events *storage.Events, pool *pgxpoo
 		}),
 		monitor.DiskJob(monitor.DiskConfig{DB: pool, Store: events.Disk, Days: longestRetention(classes), KafkaFree: func() int64 { return queues[0].Status().Usable }}),
 	}, nil
+}
+
+// seenWarehouse cài coverage.Warehouse trên kho sự kiện: coverage không import storage, nên app đổi kiểu ở đây.
+type seenWarehouse struct{ *storage.Events }
+
+// FieldsSeen trả các nhóm của storage dưới kiểu của coverage; hai kiểu cùng trường, nên phép đổi kiểu không chép gì và
+// trình biên dịch bắt chỗ hai bên lệch nhau.
+func (w seenWarehouse) FieldsSeen(ctx context.Context, ingest query.TimeRange) ([]coverage.Group, error) {
+	groups, err := w.Events.FieldsSeen(ctx, ingest)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coverage.Group, len(groups))
+	for i, g := range groups {
+		out[i] = coverage.Group(g)
+	}
+	return out, nil
 }
 
 // receivedAt đọc lúc cửa nhận nhận log, từ một bản ghi của events.norm. Bản ghi hỏng thì lấy giờ Kafka: nó không vào kho được, và event-sink sẽ đẩy nó ra topic lỗi.

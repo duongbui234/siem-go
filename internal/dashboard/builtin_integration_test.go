@@ -2,15 +2,18 @@
 
 package dashboard_test
 
-// Bài thử của nội dung đi kèm (ticket 23): bốn trang trong content/dashboards chạy trên dữ liệu của loggen, đã qua parser
+// Bài thử của nội dung đi kèm (ticket 23, 46): sáu trang trong content/dashboards chạy trên dữ liệu của loggen, đã qua parser
 // đi kèm và nằm trong ClickHouse thật, qua đúng đường đọc mà api dùng. Một câu gõ sai trường, một phép gom kho không
 // làm được, hay một parser đổi tên trường đều lộ ở đây chứ không phải lúc người trực mở trang.
 
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -42,8 +45,7 @@ type noAudit struct{}
 // Record không làm gì.
 func (noAudit) Record(context.Context, audit.Entry) error { return nil }
 
-// feed là một loại nguồn của loggen và cách một người cài khai nó: mỗi loại log một nguồn, với parser hợp nó. Tường lửa
-// (CEF) đi qua parser header như một nguồn chưa có parser riêng: chưa parser đi kèm nào đọc CEF.
+// feed là một loại nguồn của loggen và cách một người cài khai nó: mỗi loại log một nguồn, với parser hợp nó.
 type feed struct {
 	source loggen.Source
 	name   string
@@ -55,15 +57,18 @@ var feeds = []feed{
 	{loggen.SSHD{}, "bastion", "sshd"},
 	{loggen.Nginx{}, "web", "nginx"},
 	{loggen.Sysmon{}, "may-tram", "windows"},
-	{loggen.Firewall{}, "tuong-lua", "syslog5424"},
+	{loggen.Firewall{}, "tuong-lua", "cef"},
 }
 
 // loggenRows sinh dữ liệu như loggen đã chạy 23 giờ qua: nhiễu nền của bốn nguồn cộng ba đợt của mỗi kịch bản tấn công,
 // cùng một hạt giống nên lần nào cũng như nhau (chỉ giờ là tính từ now). Dòng đi qua parser đi kèm như normalizer chạy,
 // rồi thành dòng của kho.
 //
-// Trả thêm tên một máy bastion và một máy web có trong dữ liệu, cho phép thử biến của trang.
-func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web string) {
+// loggen không sinh đăng nhập Windows (mã 4624, 4625), nên bài này thêm các dòng đó từ tệp mẫu của parser, đổi giờ về
+// một giờ trước; thiếu chúng thì các ô đăng nhập của trang Windows không được thử.
+//
+// Trả thêm tên một máy bastion, một máy web và một máy Windows có trong dữ liệu, cho phép thử biến của trang.
+func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web, win string) {
 	t.Helper()
 	rng := rand.New(rand.NewPCG(23, 1)) //nolint:gosec // G404: dữ liệu thử, cần lặp lại được
 	var records []loggen.Record
@@ -87,6 +92,8 @@ func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web strin
 			bastion = r.Host
 		case r.Kind == loggen.KindNginx && web == "":
 			web = r.Host
+		case r.Kind == loggen.KindSysmon && win == "":
+			win = r.Host
 		}
 	}
 	// Vài dòng sshd không ca nào nhận, để hai ô "dòng đọc không được" có số mà vẫn bắt được câu gõ sai. Phải tự chèn:
@@ -98,6 +105,7 @@ func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web strin
 	// Kịch bản còn sinh hai loại không có nhiễu nền. Sự kiện Security đi cùng nguồn với Sysmon, như một máy Windows thật
 	// gửi cả hai kênh qua một kết nối; dòng sudo là một nguồn linux-auth riêng.
 	lines[loggen.KindSysmon] = append(lines[loggen.KindSysmon], lines[loggen.KindWindows]...)
+	lines[loggen.KindSysmon] = append(lines[loggen.KindSysmon], windowsLogons(t, &encoder, now.Add(-time.Hour))...)
 	sends := []struct {
 		kind         loggen.Kind
 		name, parser string
@@ -136,7 +144,40 @@ func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web strin
 			rows = append(rows, r)
 		}
 	}
-	return rows, bastion, web
+	return rows, bastion, web, win
+}
+
+// sampleTime là giờ sự kiện trong XML của một dòng mẫu Windows.
+var sampleTime = regexp.MustCompile(`SystemTime='[^']*'`)
+
+// windowsLogons trả các dòng đăng nhập được và hỏng (mã 4624, 4625) của tệp mẫu kênh Security, giờ sự kiện đổi thành at,
+// mỗi dòng gói trong syslog như mọi dòng khác của bài. Không tìm được dòng nào thì làm hỏng bài: khi đó tệp mẫu đã đổi và
+// các ô đăng nhập sẽ rỗng mà không rõ vì sao.
+func windowsLogons(t *testing.T, encoder *loggen.RFC5424, at time.Time) [][]byte {
+	t.Helper()
+	raw, err := fs.ReadFile(content.Parsers, "parsers/samples/windows-security.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out [][]byte
+	for text := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		var sample struct{ Line string }
+		if err := json.Unmarshal([]byte(text), &sample); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(sample.Line, "<EventID>4624</EventID>") && !strings.Contains(sample.Line, "<EventID>4625</EventID>") {
+			continue
+		}
+		message := sampleTime.ReplaceAllString(sample.Line, "SystemTime='"+at.UTC().Format(time.RFC3339)+"'")
+		out = append(out, encoder.Encode(nil, loggen.Record{
+			Time: at, Host: "WIN-01", App: "windows", Facility: loggen.FacilityLocal7, Severity: loggen.SeverityInfo,
+			Kind: loggen.KindSysmon, Message: message,
+		}))
+	}
+	if len(out) == 0 {
+		t.Fatal("tệp mẫu windows-security không còn dòng đăng nhập nào")
+	}
+	return out
 }
 
 // hasNumbers báo ô có số để vẽ. Đếm dòng chưa đủ: ô số trên kho rỗng vẫn trả một dòng "0", và timechart không khớp gì
@@ -152,6 +193,9 @@ func hasNumbers(p dashboard.Panel) bool {
 		})
 	case dashboard.VizBar, dashboard.VizTable, dashboard.VizMap:
 		return len(p.Rows) > 0
+	case dashboard.VizAttack:
+		// Ô không có câu truy vấn: lưới do trang web dựng từ bàn đọc độ phủ, bài của web kiểm.
+		return true
 	}
 	return false
 }
@@ -162,14 +206,15 @@ var mayBeEmpty = map[string]string{
 	"tong-quan/Theo quốc gia của địa chỉ nguồn": "bài không nạp tệp GeoIP, nên không sự kiện nào có nước",
 	"dang-nhap/Lần hỏng theo quốc gia":          "như trên",
 	"may-chu-web/Yêu cầu theo quốc gia":         "như trên",
+	"mang/Đích theo quốc gia":                   "như trên",
 }
 
-// TestBuiltinDashboards: mỗi ô của bốn trang đi kèm chạy xong trên dữ liệu loggen, không lỗi, và có số trừ những ô nêu
+// TestBuiltinDashboards: mỗi ô của sáu trang đi kèm chạy xong trên dữ liệu loggen, không lỗi, và có số trừ những ô nêu
 // trong mayBeEmpty; điền biến thì trang vẫn chạy.
 func TestBuiltinDashboards(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
-	rows, bastion, web := loggenRows(t, now)
+	rows, bastion, web, win := loggenRows(t, now)
 
 	db := chtest.Database(t)
 	ins, err := chquery.OpenInserter(chtest.Config(db, "siem_writer"))
@@ -196,7 +241,7 @@ func TestBuiltinDashboards(t *testing.T) {
 	for _, p := range pages {
 		ids = append(ids, p.ID)
 	}
-	if want := []string{"dang-nhap", "may-chu-web", "nguon-log", "tong-quan"}; !slices.Equal(ids, want) {
+	if want := []string{"dang-nhap", "mang", "may-chu-web", "nguon-log", "tong-quan", "windows"}; !slices.Equal(ids, want) {
 		t.Fatalf("trang đi kèm = %v, muốn %v", ids, want)
 	}
 	svc, err := dashboard.New(dashboard.Config{
@@ -256,6 +301,8 @@ func TestBuiltinDashboards(t *testing.T) {
 	for page, vars := range map[string]map[string]string{
 		"dang-nhap":   {"may": bastion, "ai": "root"},
 		"may-chu-web": {"may": web},
+		"mang":        {"ip": "10.0.1.5"},
+		"windows":     {"may": win, "ai": "linh"},
 	} {
 		for _, panel := range open(t, page, vars).Panels {
 			if panel.State != dashboard.StateDone {

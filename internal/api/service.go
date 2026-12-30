@@ -23,6 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/coverage"
 	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
@@ -141,6 +142,8 @@ type WebDeps struct {
 	Dashboards Dashboards
 	// Health là bàn đọc sức khoẻ.
 	Health *HealthDesk
+	// Coverage là bàn đọc độ phủ ATT&CK, cùng một cái với REST.
+	Coverage Coverage
 	// TLS là true khi cổng chạy TLS, để phần trang đặt cookie Secure.
 	TLS bool
 }
@@ -275,6 +278,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	// Kho luật SigmaHQ: một bản chung cho REST và trang, dịch khi có người mở lần đầu.
 	library := builtinLibrary(log)
+	// Bảng ATT&CK đọc từ binary cùng lý do: thiếu nó là bản build hỏng.
+	attack, err := coverage.LoadAttack(content.Attack)
+	if err != nil {
+		return nil, err
+	}
 	events, err := cfg.Events(s.reportEvents, pool)
 	if err != nil {
 		return nil, fmt.Errorf("api event store: %w", err)
@@ -293,6 +301,9 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
+	coverageDesk := NewCoverageDesk(NewRules(pool), func(ctx context.Context) (CoverageSnapshot, error) {
+		return coverage.Read(ctx, pool)
+	}, attack, log)
 	s.dashboards, err = dashboard.New(dashboard.Config{
 		Pages: pages, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
 		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
@@ -320,6 +331,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Parsers:    parsers,
 			Dashboards: s.dashboards,
 			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
+			Coverage:   coverageDesk,
 			TLS:        tlsConfig != nil,
 		}
 		if web, err = cfg.Web(deps); err != nil {
@@ -329,7 +341,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Samples: cfg.Samples, Library: library, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Sources: sources, Dashboards: s.dashboards, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
+		Sources: sources, Dashboards: s.dashboards, Coverage: coverageDesk, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err

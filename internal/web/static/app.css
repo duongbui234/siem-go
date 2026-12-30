@@ -172,3 +172,19 @@ dl.facts dd { margin: 0; }
 .panel .results { font-variant-numeric: tabular-nums; }
 .panel .results td { min-width: 4rem; }
 .panel details { margin-top: .4rem; font-size: .85rem; }
+
+/* Trang độ phủ ATT&CK: mỗi chiến thuật một cột, cuộn ngang trong khung của nó. Màu chỉ để thêm: ô có luật ghi trạng
+   thái bằng chữ, "không có dữ liệu" gạch chéo. */
+.attack { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(10rem, 1fr); gap: .4rem; overflow-x: auto; align-items: start; }
+.attack h3 { font-size: .85rem; margin: 0 0 .3rem; }
+.tech { border: 1px solid var(--line); border-radius: .3rem; padding: .2rem .4rem; margin-bottom: .25rem; font-size: .8rem; overflow-wrap: anywhere; }
+.tech .id { color: var(--muted); }
+.tech .label { display: block; }
+.tech.sub { margin: .2rem 0 0; }
+.tech.covered { background: color-mix(in srgb, #2a2 28%, Canvas); }
+.tech.no_data { background: repeating-linear-gradient(45deg, transparent 0 6px, color-mix(in srgb, CanvasText 16%, Canvas) 6px 8px); }
+.tech.none { color: var(--muted); }
+.tech.unmeasured { border-style: dashed; }
+.tech details ul { margin: .2rem 0 0; padding-left: 1rem; }
+.legend { list-style: none; padding: 0; }
+.legend .tech { display: inline-block; margin-right: .4rem; }

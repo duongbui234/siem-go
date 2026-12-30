@@ -16,6 +16,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/localtime"
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
 // pendingRecheck là giây tới lần hỏi lại khi còn ô đang tính.
@@ -65,6 +66,7 @@ type panelView struct {
 	Error         string
 	Partial       []flagRow
 	Chart         *chart
+	Attack        *coverageData // chỉ ô "viz: attack"; do attackPanels điền
 }
 
 // dashboardList là GET /dashboards: mọi trang đi kèm.
@@ -84,6 +86,7 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 	}
 	zone := localtime.Zone(who.TimeZone)
 	data := dashboardData{ID: res.Page.ID, Panels: panelsOf(res, zone)}
+	s.attackPanels(r.Context(), who, res, &data.Panels)
 	// Kế hoạch của ô là câu đã thế biến, nên biến lọc theo nước chỉ tính khi người xem điền nó. Ô không có kế hoạch là ô
 	// hỏng vì giá trị biến, không hiện số nào.
 	data.Geo = slices.ContainsFunc(res.Panels, func(p api.DashboardPanel) bool { return p.Plan != nil && p.Plan.ReadsGeo() })
@@ -123,7 +126,38 @@ func (s *Site) dashboardPanels(w http.ResponseWriter, r *http.Request, who auth.
 	if !ok {
 		return
 	}
-	s.execute(w, r, http.StatusOK, s.pages.dashboard, "panels", panelsOf(res, localtime.Zone(who.TimeZone)))
+	panels := panelsOf(res, localtime.Zone(who.TimeZone))
+	s.attackPanels(r.Context(), who, res, &panels)
+	s.execute(w, r, http.StatusOK, s.pages.dashboard, "panels", panels)
+}
+
+// attackPanels điền lưới ATT&CK vào những ô "viz: attack". dashboard.Service không chạy câu cho ô đó, nên số lấy ở đây,
+// từ cùng bàn đọc với /coverage và theo quyền của người xem. Đọc độ phủ một lần cho cả trang, và chỉ khi trang có ô
+// attack. Đọc hỏng thì riêng ô đó mang câu lỗi, các ô khác vẫn vẽ (kế hoạch 3B mục 3B.8, "Khi hỏng").
+func (s *Site) attackPanels(ctx context.Context, who auth.Principal, res api.DashboardResult, out *panelsData) {
+	var (
+		data *coverageData
+		read bool
+		fail string
+	)
+	for i, p := range res.Panels {
+		if p.Spec.Viz != api.DashboardAttack {
+			continue
+		}
+		if !read {
+			read = true
+			got, err := s.coverageDesk.Coverage(ctx, who)
+			if err != nil {
+				s.log.ErrorContext(ctx, "dashboard coverage panel failed", logging.KeyError, err)
+				fail = "Không đọc được độ phủ ATT&CK. Tải lại sau giây lát."
+			} else {
+				d := coveragePage(got, localtime.Zone(who.TimeZone))
+				d.CanRules = who.Allows(auth.RulesRead)
+				data = &d
+			}
+		}
+		out.Panels[i].Attack, out.Panels[i].Error = data, fail
+	}
 }
 
 // viewDashboard đọc tham số, hỏi số, và trả lời lỗi. ok = false là đã trả lời xong.
@@ -180,8 +214,11 @@ func panelsOf(res api.DashboardResult, zone *time.Location) panelsData {
 		v := panelView{Title: p.Spec.Title, Width: p.Spec.Width, Height: p.Spec.Height, Note: panelNote(p, zone)}
 		switch p.State {
 		case api.DashboardDone, api.DashboardStale:
-			c := drawPanel(p, zone)
-			v.Chart = &c
+			// Ô attack không có bảng để vẽ hình; lưới của nó do attackPanels điền.
+			if p.Spec.Viz != api.DashboardAttack {
+				c := drawPanel(p, zone)
+				v.Chart = &c
+			}
 		case api.DashboardPending:
 			v.Pending = true
 			out.Next = pendingRecheck

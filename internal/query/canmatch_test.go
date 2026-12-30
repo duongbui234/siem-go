@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 	"unicode/utf8"
@@ -154,6 +155,74 @@ func TestPlan_CanMatch_ExcludedValues(t *testing.T) {
 			}
 			if got := p.CanMatch(group); got != tt.want {
 				t.Errorf("CanMatch(%q) = %v, want %v", tt.src, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlan_CanMatch_Channel kiểm trường cả nhóm mang cùng một giá trị: phép so trên nó ra đúng hay sai, không còn là "chưa
+// biết". Trang độ phủ dựa vào đây để luật của một kênh Windows không tính là có dữ liệu nhờ sự kiện của kênh khác.
+func TestPlan_CanMatch_Channel(t *testing.T) {
+	t.Parallel()
+	known := map[string]string{"unmapped.Channel": "Application", "source_id": "may-1"}
+	group := query.Group{Class: 0, Parser: "windows", Has: func(name string) bool {
+		return name == "unmapped.Channel" || name == "unmapped.EventID"
+	}, Value: func(name string) (string, bool) {
+		v, ok := known[name]
+		return v, ok
+	}}
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{`unmapped.Channel=application`, true}, // phép "=" gập A–Z, như câu chạy thật
+		{`unmapped.Channel=Security`, false},
+		{`unmapped.Channel IN (Security, System)`, false},
+		{`unmapped.Channel IN (Security, Application)`, true},
+		{`unmapped.Channel!=Security`, true},
+		{`NOT unmapped.Channel=Application`, false},
+		{`unmapped.Channel=Security OR unmapped.EventID=1102`, true},
+		{`unmapped.Channel CONTAINS plic`, true},
+		{`source_id=may-1`, true},
+		{`source_id=may-2`, false},
+		{`unmapped.EventID=1`, true}, // trường có mặt mà chưa biết giá trị: vẫn là "chưa biết"
+	}
+	for _, tt := range tests {
+		t.Run(tt.src, func(t *testing.T) {
+			t.Parallel()
+			p, err := query.Compile(tt.src)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v", tt.src, err)
+			}
+			if got := p.CanMatch(group); got != tt.want {
+				t.Errorf("CanMatch(%q) = %v, want %v", tt.src, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlan_Equals kiểm danh sách hằng mà bộ lọc đòi một trường bằng: gom cả OR và IN, bỏ nhánh bị phủ định, "!=" và ký tự
+// đại diện.
+func TestPlan_Equals(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		src  string
+		want []string
+	}{
+		{`*`, nil},
+		{`unmapped.Channel=Security unmapped.EventID=1`, []string{"Security"}},
+		{`(unmapped.Channel="Windows PowerShell" OR unmapped.Channel IN (System, Security))`, []string{"Windows PowerShell", "System", "Security"}},
+		{`NOT unmapped.Channel=Security unmapped.Channel!=System unmapped.Channel=*`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.src, func(t *testing.T) {
+			t.Parallel()
+			p, err := query.Compile(tt.src)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v", tt.src, err)
+			}
+			if got := p.Equals("unmapped.Channel"); !slices.Equal(got, tt.want) {
+				t.Errorf("Equals(%q) = %q, want %q", tt.src, got, tt.want)
 			}
 		})
 	}

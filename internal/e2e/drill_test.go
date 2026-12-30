@@ -42,6 +42,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/archive"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/coverage"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/enrich/mmdb/mmdbtest"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -102,6 +103,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"matcher-dung":        (*drill).matcherStuck,
 			"alerts-dung":         (*drill).alertsStuck,
 			"danh-sach-tai":       (*drill).feedsBroken,
+			"bang-truong-day":     (*drill).fieldSeenFull,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -717,6 +719,21 @@ func (d *drill) feedsBroken() {
 	d.exec("INSERT INTO siem.feeds (name, enabled, checked_at, failures) VALUES ('spamhaus_dropv6', true, now(), 3)")
 	d.run("jobs", nil)
 	d.waitSent(5*time.Minute, "feed-rejected:", "feed-failed:")
+}
+
+// fieldSeenFull: bảng trường đã thấy của trang độ phủ tới trần (ADR-0059, T-86). Bài ghi thẳng đủ số dòng vào
+// PostgreSQL, vì gửi hai trăm nghìn tên khoá khác nhau qua đường thật mất hàng giờ mà không chứng minh thêm gì; đây là giả
+// trạng thái. Phần còn lại đi đường thật: log vào kho, việc field-seen của jobs đọc ra trường mới, không còn chỗ, mở sự
+// cố rồi gửi tin. Lượt đầu của việc dừng trước giờ kho một phút nên tin có thể phải chờ tới lượt năm phút sau.
+func (d *drill) fieldSeenFull() {
+	d.t.Helper()
+	d.exec(`INSERT INTO siem.field_seen (source_id, parser, class_uid, field, last_seen)
+		SELECT 'dien-tap', '', 0, 'unmapped.k' || i, now() FROM generate_series(1, $1::int) AS i`, coverage.MaxRows)
+	d.send(d.pipeline(), 10)
+	d.stored(10)
+	d.noneYet("field-seen-full")
+	d.run("jobs", nil)
+	d.waitSent(10*time.Minute, "field-seen-full")
 }
 
 // liveRuleID là luật tức thời mà các kịch bản của matcher thêm vào bảng.

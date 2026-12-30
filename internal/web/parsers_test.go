@@ -107,9 +107,9 @@ func newParsers(t *testing.T, who auth.Principal, store *fakeParsers) (*api.Hand
 	denials := &fakeDenials{}
 	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{},
-		Auth:       &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}},
-		Alerts:     &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
+		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+		Auth:   &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}},
+		Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(),
 		Parsers: api.NewParserDesk(store, denials), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,

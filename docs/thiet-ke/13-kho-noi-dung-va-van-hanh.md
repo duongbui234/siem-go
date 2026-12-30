@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (đề xuất).
+
 **Thay đổi 30/12/2026 (ticket 48):** mục 3.8, 4.3 và 9 khớp với mã.
 
 **Thay đổi 30/12/2026:** bản đầu.
@@ -281,7 +283,7 @@ Hai chỗ "qua thẳng" sai nếu làm thẳng, mỗi chỗ một bảng trong `
 
 **Ghi công không bao giờ bị cắt.** `author` quá 200 ký tự (trần của tệp luật) thì không dịch; bản ghim dài nhất 189. `falsepositives` thành `ignore_when` và được cắt ở 500 (một luật).
 
-**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không"; ticket 41 thêm giá trị mà cả nhóm cùng mang (`Value`) và những giá trị cả nhóm không mang (`Excluded`), để nói được "loại bản ghi". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch dùng nó cho auditd (`never_one_record`, trên), trang độ phủ dùng nó ở mục 3.6. Lá `CanMatch` hỏi là `source_id`, `raw_data`, `event_id` và các cột số mà 0 là có giá trị thì coi là luôn có.
+**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không"; ticket 41 thêm giá trị mà cả nhóm cùng mang (`Value`) và những giá trị cả nhóm không mang (`Excluded`), để nói được "loại bản ghi". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch dùng nó cho auditd (`never_one_record`, trên), trang độ phủ dùng nó ở mục 3.6. Lá `CanMatch` hỏi là `source_id`, `raw_data`, `event_id` và các cột số mà 0 là có giá trị thì coi là luôn có. Trang độ phủ (mục 3.6, ticket 46) đưa `source_id` và `unmapped.Channel` qua `Value`.
 
 Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-0057), để mọi thay đổi của `internal/query` trong đợt nằm ở một ticket. ADR-0057 đã chấp nhận (30/12/2026), nên dòng `dns` ở bảng trên được giữ.
 
@@ -357,21 +359,47 @@ lookups/<bảng>.csv   hay <bảng>.<ip|domain|hash|text>.csv   (cần loại kh
 
 ### 3.6 Trang có sẵn và độ phủ ATT&CK (ticket 46)
 
-Hai trang YAML mới: `mang` (tường lửa, DNS) và `windows`.
+**Hai trang YAML mới.** `mang` (kết nối, việc bị chặn, DNS) và `windows` (đăng nhập, tiến trình, tài khoản, nhật ký bị xoá). Hành động của tường lửa chưa có trường chung, nên trang `mang` đọc cả `unmapped.action` (FortiGate, LEEF, pfSense) và `unmapped.act` (CEF); điều kiện trên `unmapped` không đẩy xuống kho, nên kho lớn thì ô đó báo "chưa đủ". Trang `windows` lọc theo `parser`; `device.hostname=$may` khớp cả đăng nhập của kênh Security, vì cột máy lấy `dst_endpoint.hostname` khi sự kiện không có `device`.
 
-`content/attack/enterprise.yaml` giữ `id`, `name`, `tactics` của từng kỹ thuật, cắt từ `attack-stix-data` bằng `scripts/attack-trim.sh`, bản ghim; trang hiện dòng bản quyền chép nguyên từ tệp giấy phép của MITRE. Tệp khai `license: LicenseRef-MITRE-ATTACK`, và mã này được thêm vào danh sách cho phép của F-22 theo ADR-0032 (đã chốt bảng này được đi kèm).
+**Bảng ATT&CK.** `content/attack/enterprise.yaml` giữ `id`, `name`, `tactics` của từng kỹ thuật (bản 20.2: 706 kỹ thuật, 15 chiến thuật), cắt từ `attack-stix-data` bằng `scripts/attack-trim.sh` (`make attack-trim`; ghim phiên bản và SHA-256 của dữ liệu lẫn tệp giấy phép). Trang hiện dòng bản quyền chép nguyên. Tệp khai `license: LicenseRef-MITRE-ATTACK`, và mã này được thêm vào danh sách cho phép của F-22 theo ADR-0032.
 
-**Trường đã thấy.** Đọc `unmapped_json` của 24 giờ lúc mở trang quá chậm (đo: 22 giây cho 10 triệu sự kiện). Theo [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md), việc nền `field-seen` của `jobs` chạy 5 phút một lần, đọc lát theo **giờ nhận vào kho** (đo: 0,14 giây cho 35.000 sự kiện), ghi vào `siem.field_seen` cặp (nguồn, parser, lớp, trường) và lần thấy cuối. Lát đọc là `[mốc, giờ kho − 1 phút)`; mốc nằm trong báo cáo của lượt tốt cuối (`job_state.detail`, lượt lỗi không đụng nó); tụt quá 1 giờ thì mỗi lượt đọc tối đa 1 giờ.
+**Trường đã thấy.** Đọc `unmapped_json` của 24 giờ lúc mở trang quá chậm (đo: 22 giây cho 10 triệu sự kiện). Theo [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md), việc nền `field-seen` của `jobs` chạy 5 phút một lần, đọc lát theo **giờ nhận vào kho** (đo: 0,14 giây cho 35.000 sự kiện), ghi vào `siem.field_seen` nhóm (nguồn, parser, lớp, kênh Windows) cùng từng trường và lần thấy cuối. Cột kênh và giá trị của nó là phần [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md) **đề xuất** (TD-110).
 
 ```text
-field_seen (nguồn máy kế toán)      windows | 1007 | process.cmd_line, unmapped.NewProcessName, unmapped.EventID
-luật L1: class_uid=1007 unmapped.OriginalFileName="certutil.exe"   → không nhóm nào thoả: OriginalFileName chưa từng có
-luật L2: class_uid=1007 process.cmd_line CONTAINS "urlcache"       → thoả
+jobs, mỗi 5 phút
+  mốc = job_state.detail.until của lượt tốt cuối; chưa có hay cũ hơn 24 giờ → giờ kho − 24 giờ
+  đọc [mốc, min(mốc + 1 giờ, giờ kho − 1 phút))       ClickHouse, siem_reader
+  giao dịch canh quyền (siem_app):
+      xoá dòng cũ hơn 7 ngày
+      đẩy last_seen của dòng đã có
+      chèn dòng mới, tới trần 200.000 của cả bảng      phần thừa → sự cố field-seen-full
+  báo cáo {until, rows, skipped}; còn tụt → Again, chạy tiếp ở nhịp sau (5 giây)
 ```
 
-Một kỹ thuật: **có phủ** khi ít nhất một luật đang chạy (`record` hay `alert`) mang nó thoả được trên ít nhất một nhóm thấy trong 24 giờ; **có luật, không có dữ liệu** (gạch chéo) khi có luật chạy mà không luật nào thoả; **trống** khi không có luật. Kỹ thuật con tính vào cả kỹ thuật cha. Trường sinh từ `lookup` và từ khoá trần là "chưa biết". Chỉ tính nguồn người xem được phép; `audit` cần `audit.read`.
+Lượt lỗi không đụng báo cáo, nên lượt sau đọc lại đúng quãng đó; đọc lại chỉ đẩy `last_seen`. Mới cài hay nâng cấp thì việc đọc bù 24 giờ, khoảng hai phút, và trang ghi "chưa đo" trong lúc đó. Tên có byte NUL, UTF-8 hỏng hay dài quá trần cột bị bỏ trước khi ghi: PostgreSQL từ chối cả câu vì một dòng như vậy, và người gửi log đặt được tên khoá.
 
-Đường: `GET /v1/coverage`, trang `/coverage`; quyền `events.search`. `viz: attack` của tệp trang vẽ lưới này. Đọc `field_seen` hỏng thì trang ghi "chưa đo", không tô và không ghi 0.
+```text
+field_seen      win | windows | 1007 | …Sysmon/Operational | process.cmd_line, unmapped.EventID, unmapped.Channel
+luật L1: class_uid=1007 unmapped.OriginalFileName="certutil.exe"   → không nhóm nào thoả: OriginalFileName chưa từng có
+luật L2: class_uid=1007 process.cmd_line CONTAINS "urlcache"       → thoả
+luật L3: unmapped.Channel="…PowerShell/Operational" …              → không: nhóm này ở kênh khác
+```
+
+**Phép tính** (`internal/coverage`, hàm thuần). Luật đang chạy là `record` hay `alert` và còn biên dịch được. Một luật **có dữ liệu** khi có ít nhất một nhóm mang mọi trường luật khai cần (trừ trường sự kiện nào cũng mang) và `query.Plan.CanMatch` không loại nhóm đó; `CanMatch` biết thêm giá trị cả nhóm cùng mang (`source_id`, `unmapped.Channel`). Một kỹ thuật: **có phủ** khi ít nhất một luật của nó có dữ liệu; **có luật, không có dữ liệu** (gạch chéo) khi có luật chạy mà không luật nào có; **trống** khi không có luật. Kỹ thuật con tính vào cả kỹ thuật cha. Trường sinh từ `lookup` và từ khoá trần là "chưa biết". Chỉ tính nhóm của nguồn người xem được phép (`search.SourcesOf`; `audit` cần `audit.read`).
+
+**Chưa đo.** Chưa có báo cáo, báo cáo cũ hơn một giờ, hay đọc PostgreSQL hỏng: kỹ thuật có luật mang trạng thái chưa đo (REST `state: null`), không tô màu "thiếu dữ liệu" và không ghi 0. Không đọc được luật thì cả trang lỗi 503.
+
+**Đường.** `GET /v1/coverage` và trang `/coverage`, quyền `events.search`; tên và liên kết luật chỉ cho người có `rules.read`, số luật thì ai cũng thấy. Trang có thêm bảng **kênh Windows mà luật đang chạy đọc** (tên lấy từ luật) kèm lần cuối thấy. REST:
+
+```json
+{"measured_at":"2026-12-30T08:00:00Z","attack":{"version":"20.2","copyright":"© 2026 The MITRE Corporation. …"},
+ "rules":42,
+ "techniques":[{"id":"T1110","name":"Brute Force","tactics":["credential-access"],"state":"covered","rules":2,"rule_ids":["…"]}],
+ "channels":[{"name":"Security","rules":3,"last_seen":"2026-12-30T07:58:00Z"}],
+ "unknown_techniques":[]}
+```
+
+**Ô `viz: attack`** của tệp trang không có `query` hay `of`; `dashboard.Service` trả ô `done` không có bảng, và web vẽ cùng lưới theo quyền người xem (một lần đọc độ phủ cho cả trang, đọc hỏng thì chỉ ô đó báo lỗi). REST của dashboard không kèm lưới. Chưa trang đi kèm nào dùng, và trang tự tạo không được dùng (LLD 14).
 
 ### 3.7 Hồ sơ máy, người, IP (ticket 47)
 
@@ -474,36 +502,38 @@ ALTER TABLE siem.alerts
     ADD COLUMN IF NOT EXISTS rule_author    text NOT NULL DEFAULT '' CHECK (char_length(rule_author) <= 200),
     ADD COLUMN IF NOT EXISTS rule_reference text NOT NULL DEFAULT '' CHECK (char_length(rule_reference) <= 500);
 
--- ticket 46
+-- ticket 46 (cột channel: ADR-0067, đề xuất)
 CREATE TABLE IF NOT EXISTS siem.field_seen (
     source_id text        NOT NULL,
     parser    text        NOT NULL,
     class_uid bigint      NOT NULL,
+    channel   text        NOT NULL DEFAULT '' CHECK (char_length(channel) <= 160),
     field     text        NOT NULL CHECK (char_length(field) <= 160),
     last_seen timestamptz NOT NULL,
-    PRIMARY KEY (source_id, parser, class_uid, field)
+    PRIMARY KEY (source_id, parser, class_uid, channel, field)
 );
 GRANT SELECT, INSERT, DELETE ON siem.field_seen TO siem_app;
 GRANT UPDATE (last_seen) ON siem.field_seen TO siem_app;
 GRANT SELECT ON siem.field_seen TO siem_api;
 ```
 
-Ghi một lượt bằng `INSERT … SELECT FROM unnest(…) ON CONFLICT … DO UPDATE SET last_seen = greatest(…)`; cùng giao dịch xoá dòng cũ hơn 7 ngày.
+Ghi một lượt (`internal/coverage/store.go`) trong một giao dịch: `DELETE` dòng quá 7 ngày, `UPDATE … SET last_seen = greatest(…)` cho dòng đã có, rồi một CTE chèn dòng chưa có với `LIMIT` bằng chỗ còn trống. Chỉ một `jobs` giữ việc này tại một thời điểm (quyền chạy có thế hệ), nên không cần `ON CONFLICT`.
 
-Câu đọc lát ở ClickHouse (`{from}`, `{to}` là tham số):
+Câu đọc lát ở ClickHouse (`internal/storage/fieldseen.go`; điều kiện "trường có mặt" của mỗi cột lấy từ chính bộ dịch câu tìm, nên "đã thấy" và `user.name=*` cùng một nghĩa):
 
 ```sql
 SELECT source_id, parser, class_uid,
-  groupUniqArrayArray(512)(JSONExtractKeys(unmapped_json)) AS keys,
-  max(user_name != ''), max(src_ip != toIPv6('::')), max(src_port != 0), max(dst_ip != toIPv6('::')),
-  max(dst_port != 0), max(device_hostname != ''), max(process_name != ''), max(process_cmd_line != ''),
-  max(http_url != ''), max(http_status != 0), max(dns_query != '')
+  if(lengthUTF8(JSONExtractString(unmapped_json, 'Channel')) <= 150, JSONExtractString(unmapped_json, 'Channel'), '') AS channel,
+  max(ingest_time), groupUniqArrayArray(512)(JSONExtractKeys(unmapped_json)),
+  max(user_name != ''), …                    -- mỗi trường có cột mà sự kiện có thể thiếu
 FROM events
-WHERE ingest_time >= {from} AND ingest_time < {to}
-GROUP BY source_id, parser, class_uid
+WHERE ingest_time >= {from} AND ingest_time < {to} AND source_id != 'findings'
+GROUP BY source_id, parser, class_uid, channel
+ORDER BY source_id, parser, class_uid, count() DESC, channel
+LIMIT 64 BY source_id, parser, class_uid
 ```
 
-Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `parser`, …) luôn coi là có.
+Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, …) luôn coi là có.
 
 ### 4.2 Danh tính và biên tin cậy
 
@@ -540,7 +570,8 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `
 | Zip SigmaHQ: một mục | 64 KiB | Bỏ riêng mục đó kèm lý do, không đọc quá trần; các mục khác vẫn nạp |
 | Câu dịch ra | 8 KiB (trần sẵn có) | Không dịch |
 | Luật tức thời (LLD 12): đang bật; kể cả nháp | 2.000; 4.000 | Thêm từ kho bị từ chối, nói trần nào |
-| `field_seen`: trường một nhóm; cả bảng | 512; 200.000 dòng | Trường thừa không ghi, mở sự cố `field-seen-full` |
+| `field_seen`: trường một nhóm; cả bảng | 512; 200.000 dòng | Trường thừa không ghi; bảng đầy thì mở sự cố `field-seen-full` |
+| `field_seen`: kênh cho một (nguồn, parser, lớp); tên kênh, tên khoá | 64; 150 byte | Giữ kênh nhiều sự kiện nhất; kênh quá dài tính như rỗng, khoá quá dài bị bỏ |
 | Một lượt `field-seen` | lát tối đa 1 giờ, hạn 30 giây | Lượt sau đi tiếp |
 | `content import`: tệp mỗi loại; một tệp | 200; 64 KiB | Từ chối cả lần |
 | `upgrade`: dump; `/readyz`; smoke; bản giữ | 30 phút; 3 phút; 2 phút; 3 | Dừng hay quay lui |
@@ -605,6 +636,10 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 | Tác giả trên cảnh báo và tin | `TestSigma_AuthorOnAlert` | 45 |
 | Rời nháp | `TestRuleDesk_SigmaLeavesDraftNeedsSample` | 45 |
 | Nguồn im thì hết màu | `TestCoverage_SilentSource` | 46 |
+| Ba trạng thái, kênh Windows, bảng đi kèm | `TestCompute`, `TestCompute_Channels`, `TestAttack_Notice`, `TestAttack_CoversShippedRules`, `TestPlan_CanMatch_Channel` | 46 |
+| Câu đọc trường đã thấy trên kho thật | `TestEvents_FieldsSeen` (integration) | 46 |
+| Quyền, phạm vi nguồn, "chưa đo", thoát chữ | `TestCoverageDesk`, `TestCoverage_REST`, `TestCoverage_Page`, `TestDashboard_AttackPanel` | 46 |
+| Sáu trang chạy trên dữ liệu `loggen` | `TestBuiltinDashboards` (integration) | 46 |
 | Khoá lạ không làm phình bảng | `TestFieldSeen_Caps_T86` | 46 |
 | Giá trị độc; quyền | `TestProfile_VarIsLiteral`, `TestRoutes_EveryRouteDenied` | 47 |
 | Hỏng ở từng bước 1 tới 6; mất điện; tín hiệu | `TestUpgrade_SmokeFail_Rollback`, `TestUpgrade_ResumeFromState` với `Docker` giả | 48 |
@@ -648,6 +683,8 @@ Ba ADR (chấp nhận ngày 30/12/2026, ddevtk):
 1. **ADR-0057:** hợp đồng parser (bộ đọc nối, `when` danh sách, `split_array`, `keeps`) và trường `query.hostname`. Có một ngoại lệ của ADR-0040: sự kiện con chỉ giữ byte của phần tử.
 2. **ADR-0058:** kho luật nằm trong binary; khoá `reference`; tác giả trên cảnh báo, REST, webhook; điều kiện rời nháp.
 3. **ADR-0059:** bảng `field_seen` và `GET /v1/coverage`.
+
+**Còn chờ (thêm khi làm ticket 46):** [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md), đề xuất: cột kênh Windows trong `field_seen`, và `channels`, `rules`, `unknown_techniques`, `rule_ids` trong `GET /v1/coverage`.
 
 Những chỗ **yếu hơn hoặc khác điều đã chốt**:
 

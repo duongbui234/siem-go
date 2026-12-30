@@ -64,6 +64,7 @@ const (
 	DashboardBar    = dashboard.VizBar
 	DashboardTable  = dashboard.VizTable
 	DashboardMap    = dashboard.VizMap
+	DashboardAttack = dashboard.VizAttack
 )
 
 // Lỗi của Dashboards.View mà phần web phân biệt.

@@ -262,6 +262,12 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 	queries := make([]string, len(page.Panels))
 	for i, spec := range page.Panels {
 		out.Panels[i] = Panel{Spec: spec}
+		if spec.Viz == VizAttack {
+			// Ô này không đọc kho: Plan để nil nên vòng chạy câu dưới bỏ qua, và nơi hiển thị tự hỏi độ phủ theo quyền
+			// người xem (internal/web). REST trả ô với "state": "done" và không có bảng.
+			out.Panels[i].State = StateDone
+			continue
+		}
 		plan, err := query.CompileWith(spec.Query, vars)
 		if err != nil {
 			// Tệp đã qua Load với biến trống, nên chỉ còn giá trị không hợp với trường mà ô này so.

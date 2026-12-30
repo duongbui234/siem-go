@@ -111,7 +111,7 @@ func TestWeb_GeoCredit_Dashboard(t *testing.T) {
 			t.Parallel()
 			f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": vnAnalyst()}}
 			site, err := web.New(web.Config{
-				Dashboards: geoDashboard{tt.query}, Parsers: noParsers(), Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+				Dashboards: geoDashboard{tt.query}, Coverage: noCoverage(), Parsers: noParsers(), Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 				Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(), Auth: f, Alerts: &fakeAlerts{},
 				Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install,
 				Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

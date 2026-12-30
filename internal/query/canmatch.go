@@ -147,6 +147,42 @@ func againstExcluded(e Expr, values []string) truth {
 	return maybe
 }
 
+// Equals trả các hằng mà bộ lọc của p đòi trường name bằng (qua "=" hay IN), ở những nhánh không nằm dưới NOT, theo thứ tự
+// viết; rỗng khi bộ lọc không nêu hằng nào. Trang độ phủ dùng nó để liệt kê kênh Windows mà luật đang chạy đọc. Nó chỉ
+// liệt kê, không quyết luật có khớp được không: việc đó là của CanMatch. Không sửa p, dùng đồng thời được.
+func (p *Plan) Equals(name string) []string {
+	var out []string
+	var walk func(Expr)
+	// Đệ quy có trần vì Compile đã chặn độ sâu của cây.
+	walk = func(e Expr) {
+		switch n := e.(type) {
+		case *And:
+			for _, a := range n.Args {
+				walk(a)
+			}
+		case *Or:
+			for _, a := range n.Args {
+				walk(a)
+			}
+		case *Compare:
+			if n.Op == OpEq && p.fieldText(n.Field) == name && n.Value.Text != "" {
+				out = append(out, n.Value.Text)
+			}
+		case *In:
+			if p.fieldText(n.Field) != name {
+				return
+			}
+			for _, v := range n.Values {
+				if v.Text != "" {
+					out = append(out, v.Text)
+				}
+			}
+		}
+	}
+	walk(p.Filter)
+	return out
+}
+
 // fieldText trả tên trường f như người viết câu gõ, kể cả trường động "unmapped.<khoá>".
 func (p *Plan) fieldText(f Field) string {
 	if f >= FieldExtra {
@@ -157,6 +193,10 @@ func (p *Plan) fieldText(f Field) string {
 	}
 	return f.String()
 }
+
+// MayBeMissing báo có sự kiện không mang trường f, tức f là một trường mà CanMatch sẽ hỏi Group.Has. Trang độ phủ chỉ
+// cần ghi lại việc đã thấy những trường này (LLD 13 mục 3.6). Trường động và cột đếm trả false. Hàm thuần.
+func (f Field) MayBeMissing() bool { return f > 0 && f < FieldCount && !presentAlways(f) }
 
 // presentAlways báo mọi sự kiện đều mang trường f, nên không hỏi Group.Has về nó: các cột số mà 0 là một giá trị thật,
 // và những cột kho luôn ghi. Không có danh sách này thì một Has viết thiếu "source_id" làm câu source_id="x" thành

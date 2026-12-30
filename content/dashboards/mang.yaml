@@ -1,0 +1,61 @@
+# Mạng: kết nối mà tường lửa, Suricata và Sysmon thấy, việc bị chặn, và câu hỏi DNS.
+# Hành động của tường lửa chưa có trường chung: mỗi parser để nó ở unmapped.action hay unmapped.act, nên câu đọc cả hai.
+# Điều kiện trên unmapped không đẩy xuống ClickHouse được: kho lớn thì ô tương ứng báo "chưa đủ" thay vì trả số sai.
+id: mang
+name: Mạng
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: may, label: máy, field: device.hostname}
+  - {name: ip, label: địa chỉ nguồn, field: src_endpoint.ip}
+panels:
+  - title: Kết nối
+    viz: number
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip | stats count()'
+    size: {w: 3, h: 2}
+  - title: Địa chỉ nguồn khác nhau
+    viz: number
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip src_endpoint.ip=* | stats dc(src_endpoint.ip)'
+    size: {w: 3, h: 2}
+  # Mẫu số chỉ gồm kết nối có ghi hành động: Sysmon thấy kết nối nhưng không chặn gì, gộp vào thì tỉ lệ bị pha loãng.
+  - title: Tỉ lệ bị chặn, trong kết nối có ghi hành động
+    viz: number
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip (unmapped.action=* OR unmapped.act=*) | stats count(eval(match(coalesce(unmapped.action, unmapped.act), "^(deny|block|blocked|drop|dropped|reject)$"))) as chan, count() as tong'
+    of: tong
+    size: {w: 3, h: 2}
+  - title: Câu hỏi DNS
+    viz: number
+    query: 'class_uid=4003 device.hostname=$may src_endpoint.ip=$ip | stats count()'
+    size: {w: 3, h: 2}
+  - title: Kết nối theo giờ
+    viz: line
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip | timechart span=1h count()'
+    size: {w: 12, h: 3}
+  - title: Hành động ghi trên kết nối
+    viz: bar
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip (unmapped.action=* OR unmapped.act=*) | eval hanh_dong=lower(coalesce(unmapped.action, unmapped.act)) | stats count() by hanh_dong | sort -count | head 10'
+    size: {w: 4, h: 3}
+  - title: Địa chỉ bị chặn nhiều nhất
+    viz: bar
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip src_endpoint.ip=* (unmapped.action IN (deny, block, blocked, drop, dropped, reject) OR unmapped.act IN (deny, block, blocked, drop, dropped, reject)) | stats count() by src_endpoint.ip | sort -count | head 20'
+    size: {w: 4, h: 3}
+  - title: Cổng đích nhiều nhất
+    viz: table
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip dst_endpoint.port=* | stats count() by dst_endpoint.port | sort -count | head 20'
+    size: {w: 4, h: 3}
+  - title: Tên miền được hỏi nhiều nhất
+    viz: table
+    query: 'class_uid=4003 device.hostname=$may src_endpoint.ip=$ip query.hostname=* | stats count() by query.hostname | sort -count | head 20'
+    size: {w: 6, h: 3}
+  # Suricata và máy chủ DNS ghi địa chỉ máy hỏi (device.hostname của chúng là máy chủ hay cảm biến); Sysmon không ghi địa
+  # chỉ, device.hostname chính là máy hỏi. Gom theo cả hai để câu đẩy được xuống kho và ô nào cũng bấm được. Nhiều tên
+  # khác nhau từ một máy là dấu của việc đưa dữ liệu ra qua DNS.
+  - title: Máy hỏi DNS nhiều nhất
+    viz: table
+    query: 'class_uid=4003 device.hostname=$may src_endpoint.ip=$ip | stats count() as so_cau, dc(query.hostname) as so_ten by src_endpoint.ip, device.hostname | sort -so_cau | head 20'
+    size: {w: 6, h: 3}
+  - title: Đích theo quốc gia
+    viz: map
+    query: 'class_uid=4001 device.hostname=$may src_endpoint.ip=$ip dst_endpoint.location.country=* | stats count() by dst_endpoint.location.country | sort -count'
+    size: {w: 12, h: 4}

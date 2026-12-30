@@ -37,13 +37,15 @@ const (
 // Viz là cách vẽ một ô.
 type Viz string
 
-// Năm cách vẽ. "attack" trong kế hoạch 3B chưa nhận: chưa có gì vẽ nó (ticket 46).
+// Sáu cách vẽ. Năm cách đầu vẽ kết quả của câu trong ô. VizAttack thì không có câu: ô là lưới độ phủ ATT&CK
+// (ADR-0059), số của nó tính từ luật đang chạy và trường đã thấy, do nơi hiển thị hỏi bàn đọc độ phủ.
 const (
 	VizNumber Viz = "number"
 	VizLine   Viz = "line"
 	VizBar    Viz = "bar"
 	VizTable  Viz = "table"
 	VizMap    Viz = "map"
+	VizAttack Viz = "attack"
 )
 
 // Page là một trang đã đọc và kiểm. Không đổi sau khi Load, nên nhiều goroutine dùng chung được.
@@ -254,14 +256,21 @@ func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
 	}
 	viz := Viz(f.Viz)
 	switch viz {
-	case VizNumber, VizLine, VizBar, VizTable, VizMap:
+	case VizNumber, VizLine, VizBar, VizTable, VizMap, VizAttack:
 	default:
-		return PanelSpec{}, fmt.Errorf("viz %q must be number, line, bar, table or map", f.Viz)
+		return PanelSpec{}, fmt.Errorf("viz %q must be number, line, bar, table, map or attack", f.Viz)
 	}
 	if f.Size.W < 1 || f.Size.W > gridWidth || f.Size.H < 1 || f.Size.H > maxHeight {
 		return PanelSpec{}, fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
 	}
 	q := strings.TrimSpace(f.Query)
+	// Lưới ATT&CK không tính từ một câu. Nhận câu rồi bỏ qua thì người viết tưởng lưới đã lọc theo câu đó.
+	if viz == VizAttack {
+		if q != "" || f.Of != "" {
+			return PanelSpec{}, errors.New(`viz "attack" takes no "query" and no "of"`)
+		}
+		return PanelSpec{Title: f.Title, Viz: viz, Width: f.Size.W, Height: f.Size.H}, nil
+	}
 	plan, err := query.CompileWith(q, vars)
 	if err != nil {
 		return PanelSpec{}, fmt.Errorf("query: %w", err)

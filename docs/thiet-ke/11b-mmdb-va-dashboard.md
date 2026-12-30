@@ -170,7 +170,7 @@ panels:
 
 Ví dụ trong kế hoạch (mục 3B.8) dùng `dst_endpoint.hostname` và `src_endpoint.location.country`; hai trường đó chưa có trong ngôn ngữ truy vấn. Máy ghi log hôm nay là `device.hostname`; cột quốc gia đến cùng ticket 15, nên chưa tệp nào dùng được nó.
 
-`label` để trang viết "mọi máy" khi biến trống; bỏ thì dùng `name`. `viz: attack` chưa nhận: chưa có gì vẽ nó, ticket 46 thêm. Đọc chặt: khoá lạ, alias YAML, hai tài liệu trong một tệp, hay một câu không biên dịch được đều làm **tiến trình `api` không khởi động**, vì trang đi cùng binary nên lỗi của nó là lỗi của bản phát hành.
+`label` để trang viết "mọi máy" khi biến trống; bỏ thì dùng `name`. `viz: attack` thêm ở ticket 46 (LLD 13 mục 3.6): ô không có `query` hay `of`, web vẽ lưới độ phủ. Đọc chặt: khoá lạ, alias YAML, hai tài liệu trong một tệp, hay một câu không biên dịch được đều làm **tiến trình `api` không khởi động**, vì trang đi cùng binary nên lỗi của nó là lỗi của bản phát hành.
 
 ### 2.3 Biến: hằng đã phân tích, không nối chuỗi
 
