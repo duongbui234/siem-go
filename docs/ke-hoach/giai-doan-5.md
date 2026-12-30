@@ -309,7 +309,7 @@ Mỗi bậc 5 phút, bỏ 2 phút đầu. "Gãy" là chạm **một** trong năm
 
 Số phải ghi ở mỗi bậc: EPS và **MB mỗi giây**; cỡ dòng trung bình; p50, p95, p99 tới 200; số 200, 429, 503; phần chưa đọc từng nhóm; CPU, RAM từng tiến trình; phần CPU cho GC; MB ghi đĩa mỗi giây; byte mỗi sự kiện ở Kafka và ClickHouse; số thiếu sau đối soát. Sau giờ đo có thêm một bài: vẫn ở 70%, dừng ClickHouse 10 phút rồi bật lại, đo sức ghi lúc đuổi kịp.
 
-Bài chạy với mọi thứ một bản cài thật có: 30 luật bật sẵn, `matcher`, GeoIP, TLS, `flush.messages=1`, và một người đang mở dashboard.
+Bài chạy với mọi thứ một bản cài thật có: 31 luật bật sẵn, `matcher`, GeoIP, TLS, `flush.messages=1`, và một người đang mở dashboard.
 
 **Vì sao một giờ là bài toán đĩa.** Đĩa còn khoảng 31 GB, chừa 10 GB cho hệ điều hành, còn 21 GB. Tính theo hệ số ở [kien-truc.md mục 6](../kien-truc.md#cỡ-máy), dòng 1 KB, một bản, thì mỗi sự kiện tốn khoảng 1,4 KB: `ingest.raw` 256 B, `events.norm` 640 B, ClickHouse 171 B × 2 (lúc gộp giữ cả phần cũ), Parquet 171 B. Một giờ ở 1.000 EPS là 3,6 triệu sự kiện, khoảng 5,1 GB.
 

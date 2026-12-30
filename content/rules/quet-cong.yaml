@@ -1,0 +1,33 @@
+# Quét cổng: một địa chỉ mở kết nối tới từ 20 cổng đích khác nhau của cùng một máy trong năm phút. Đọc mọi log Network
+# Activity (4001): tường lửa (CEF, LEEF, FortiGate, pfSense), Suricata flow, Sysmon mã 3. Kể cả lần bị chặn: quét cổng
+# chủ yếu gõ cổng đóng. Cửa sổ trượt mỗi phút, nên đợt quét vắt qua mốc năm phút không bị chia đôi.
+# Đếm số cổng khác nhau, không đếm số gói, nên một client mở hàng nghìn kết nối tới cổng 443 không làm luật kêu. Quét chậm
+# hơn 20 cổng mỗi năm phút, hay rải một cổng trên nhiều máy, thì luật này không thấy. Ngưỡng 20 chưa đo trên mạng thật
+# (TD-93).
+id: quet-cong
+version: 1
+name: Một địa chỉ quét nhiều cổng của một máy
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 5m
+step: 1m
+entity: [src_endpoint.ip, dst_endpoint.ip]
+requires: [dst_endpoint.port]
+technique: [T1046]
+ignore_when: 'Máy quét lỗ hổng hay giám sát của tổ chức; dịch vụ dùng dải cổng động (FTP thụ động, RTP, RPC); gói trả lời đến muộn bị tường lửa chặn, khi đó nguồn là một máy chủ và cổng đích là cổng tạm của máy khách.'
+suspicious_when: 'Địa chỉ ở ngoài tổ chức, hoặc máy nội bộ không làm việc giám sát; sau đó có kết nối được cho qua tới một cổng vừa gõ.'
+query: |
+  class_uid=4001 src_endpoint.ip=* dst_endpoint.ip=* dst_endpoint.port=*
+  | stats dc(dst_endpoint.port) as cong by src_endpoint.ip, dst_endpoint.ip
+  | where cong >= 20
+tests:
+  # Dòng CEF đúng dạng loggen sinh: kết nối bị chặn vào một cổng.
+  - match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=1798600000000 src=45.9.1.2 spt=51514 dst=10.0.0.5 dpt=23 proto=TCP act=deny'}
+  - match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000100 src=45.9.1.2 spt=51515 dst=10.0.0.5 dpt=443 proto=TCP act=allow'}
+  # Gần giống: tường lửa ghi một gói không có cổng đích (ICMP).
+  - no_match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=1798600000200 src=45.9.1.2 dst=10.0.0.5 proto=ICMP act=deny'}
+  # Đăng nhập SSH cũng có địa chỉ và cổng, nhưng không phải Network Activity.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2'}

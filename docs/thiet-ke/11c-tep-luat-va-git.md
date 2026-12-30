@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17–20. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
+**Thay đổi 30/12/2026 (ticket 62):** thêm `quet-cong`, bộ đi kèm có 31 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 (ticket 33):** bộ đi kèm lên 30 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 ([ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md)):** khoá `test_tables` cho mẫu của luật tra bảng (mục 3.1, 3.2, 3.7); luật tra bảng không phải nháp nay bị đòi mẫu.
 
@@ -207,7 +208,7 @@ Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví
 
 ### 3.8 Luật đi kèm và lời dặn người trực
 
-31 tệp trong `content/rules`: 30 luật phát hiện và luật thử `thu-duong-di`. Ba tệp có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); mọi luật thêm sau đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
+32 tệp trong `content/rules`: 31 luật phát hiện và luật thử `thu-duong-di`. Ba tệp có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); mọi luật thêm sau đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
 
 | Nhóm | `id` | Kêu khi (theo `entity`) |
 |---|---|---|
@@ -243,6 +244,8 @@ Thêm ở ticket 32 và 33. Trừ luật DNS, tất cả là luật tức thời
 | Web | `web-shell` | Tệp mã trong thư mục tải lên trả 200 |
 | | `web-khai-thac-log4shell` | Chuỗi tra cứu JNDI trong dòng access log |
 | Đưa dữ liệu ra | `dns-du-lieu-qua-ten-mien` | Từ 20 lượt hỏi tên có nhãn từ 40 ký tự trong 10 phút |
+
+Thêm ở ticket 62: `quet-cong` (nhóm Mạng), luật theo lịch. Một địa chỉ mở kết nối tới từ 20 cổng đích **khác nhau** của cùng một máy trong cửa sổ 5 phút, trượt mỗi phút; thực thể là cặp địa chỉ nguồn, địa chỉ đích. Câu đọc mọi sự kiện lớp 4001 (CEF, LEEF, FortiGate, pfSense, Suricata flow, Sysmon mã 3), kể cả lần bị chặn. Không thấy: quét chậm hơn ngưỡng, và quét một cổng trên nhiều máy (cần thêm một luật khác, gom theo nguồn). Cảnh báo sai đã biết: máy quét của tổ chức, dịch vụ dùng cổng động, và gói trả lời đến muộn mà tường lửa chặn; câu `ignore_when` nói cả ba. `TestScenarios_PortScanThreshold` giữ ranh giới 19 và 20 cổng.
 
 **Nguồn và giấy phép:** mọi luật do dự án tự viết (`author: siem-go`, MIT), từ mô tả kỹ thuật công khai của MITRE ATT&CK và tên trường trong tài liệu của Microsoft, OpenSSH, sudo. Không chép luật của nano hay của SigmaHQ. Mã ATT&CK theo bản hiện hành (tra ngày 30/12/2026): `T1685`, `T1685.005`, `T1685.006`, `T1686` thay cho `T1562.001`, `T1070.001`, `T1070.002`, `T1562.004` đã thu hồi; `windows-xoa-nhat-ky` lên bản 2 vì vậy.
 

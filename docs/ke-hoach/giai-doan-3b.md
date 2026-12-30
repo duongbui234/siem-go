@@ -530,7 +530,7 @@ panels:
 
 **Bài học Go:** sinh ca thử từ dữ liệu bằng `t.Run`, `testing/fstest.MapFS` để thay thư mục nội dung trong test.
 
-**Xong khi:** `make rules-check` in bảng 30 luật, không luật nào thiếu mẫu, và bước phá parser làm đỏ đúng những luật dùng trường đó.
+**Xong khi:** `make rules-check` in bảng 31 luật (30 của ticket 33 và `quet-cong` của ticket 62), không luật nào thiếu mẫu, và bước phá parser làm đỏ đúng những luật dùng trường đó.
 
 ### 3B.10 Cài bằng một lệnh
 

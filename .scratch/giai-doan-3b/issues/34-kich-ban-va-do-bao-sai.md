@@ -22,3 +22,4 @@
 - Số chỉ trên log giả. Chưa đo trên log thật, chưa chạy bài thoát "24 giờ log thường rồi chèn chín đợt" (dòng 14 của bảng thoát giai đoạn 3B).
 - Nhiễu nền Sysmon của `loggen` đổi từ JSON trong syslog sang XML, nên `loggen -sources` mặc định gửi vào một nguồn parser syslog thì dòng Sysmon thành dòng đọc không được. `make bench-search` đổi nguồn `bench-sysmon` sang parser `windows` và chưa chạy lại.
 - 30/12/2026 (ticket 39): parser `cef` đọc được dòng tường lửa của `loggen`, nên đợt `port-scan` giờ đi qua parser và vào kho ở cả hai bài. **Vẫn không có dòng đáp án**: 30 luật đi kèm không luật nào xét `class_uid=4001`, nên không có cảnh báo nào để đòi. Muốn đóng chỗ này phải viết một luật quét cổng (nhiều `dst_endpoint.port` khác nhau cùng `src_endpoint.ip` trong một cửa sổ); đó là việc nội dung, chưa ai nhận.
+- 30/12/2026 (ticket 62): đã có luật `quet-cong` và dòng đáp án cho `port-scan`; `make rules-check` in 15/31 luật có kịch bản đo "bắt đúng".

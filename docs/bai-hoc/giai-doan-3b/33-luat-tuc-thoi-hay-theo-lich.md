@@ -4,6 +4,8 @@
 
 Đưa bộ luật đi kèm lên 30 luật phát hiện (cộng luật thử của `siemctl smoke`). 15 luật mới đều ở chế độ ghi nhận; 14 cái là luật tức thời, một cái theo lịch. Không có mã Go mới: luật là tệp YAML, và mẫu của nó là dòng log thô đi qua parser thật.
 
+Ticket 62 thêm luật phát hiện thứ 31, `quet-cong` ([bài 62](62-luat-quet-cong.md)).
+
 ```bash
 make rules-check
 # windows-doc-lsass                  2/2    4/4

@@ -49,7 +49,7 @@ Phải giữ:
 
 | Giả định | Sai thì |
 |---|---|
-| Ticket 33 cho 30 luật ở `content/rules/`, chế độ `record`, có `technique`, không đổi định dạng tệp luật ngoài những gì ADR đã chấp nhận; không id nào bắt đầu bằng `sigma-` | Mục 3.6 (độ phủ) và 3.5 (cổng rời nháp) phải xem lại |
+| Ticket 33 và 62 cho 31 luật phát hiện ở `content/rules/`, chế độ `record` (trừ hai luật dò mật khẩu có từ trước), có `technique`, không đổi định dạng tệp luật ngoài những gì ADR đã chấp nhận; không id nào bắt đầu bằng `sigma-` | Mục 3.6 (độ phủ) và 3.5 (cổng rời nháp) phải xem lại |
 | Luật tra danh sách xấu của ticket 33 dùng `lookup` | Độ phủ coi trường sinh từ `lookup` là "có thể có", nên **không** kiểm danh sách đã nạp; việc đó của trang việc cần làm |
 | Ticket 32 để lại một hàm hỏi "danh sách tải nào đang bật, nạp lúc nào" trong `lookup` | Ticket 49, 50 tự đọc bảng |
 | Số migration PostgreSQL trống đầu tiên lúc viết là `00054` | Lấy số trống tiếp theo lúc làm |
@@ -655,7 +655,7 @@ Những chỗ **yếu hơn hoặc khác điều đã chốt**:
 |---|---|---|---|
 | `cased`, `re` không `i` | kế hoạch: `=~ "(?-i:…)"` | Không làm được vì ngôn ngữ truy vấn gập A–Z: khớp rộng hơn, hoặc bỏ luật khi nằm dưới `not` | Thêm kêu nhầm ở khoảng 118 luật; một số luật không có |
 | Trường Sigma của kênh Windows (`security`, `system`, …) | chỉ dùng trường parser khai | Qua thẳng mọi tên | Một tên lạ cho luật không bao giờ kêu; chặn bằng cổng rời nháp và trang độ phủ |
-| Luật trong kho | F-21: luật đi kèm đạt mẫu của nó và có mã ATT&CK | Kho Sigma không theo F-21; chỉ 30 luật của ticket 33 theo | Luật trong kho có thể chưa từng được thử trên dữ liệu nào cho tới khi qua cổng rời nháp |
+| Luật trong kho | F-21: luật đi kèm đạt mẫu của nó và có mã ATT&CK | Kho Sigma không theo F-21; chỉ luật đi kèm ở `content/rules/` theo | Luật trong kho có thể chưa từng được thử trên dữ liệu nào cho tới khi qua cổng rời nháp |
 | Dịch Sigma | "dịch lúc build" | Dịch một lần lúc chạy từ zip đã ghim; ngưỡng 80% vẫn làm đỏ CI | Không xem được diff bản dịch |
 | Quay lui của `upgrade` | "hỏng thì về bản cũ" | Chỉ tiến trình siem-go; đổi image kho phải xin bằng `-stores` và **không** tự lui | Nâng ClickHouse, Kafka, PostgreSQL hỏng thì làm tay |
 | Tiếp quản | giữ bản cài như đang có | `loggen` bị dừng, vì kế hoạch cấm dữ liệu mẫu trong bản thật; dữ liệu cũ của nó vẫn còn | Muốn có log giả thì dựng `install --demo` |

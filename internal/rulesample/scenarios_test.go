@@ -14,6 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/loggen"
@@ -409,6 +412,87 @@ func report(stats map[string]*tally, waves, noise int) string {
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", id, caught, missed, falseAlarms, sample)
 	}
 	_ = w.Flush() // ghi vào strings.Builder không lỗi
-	fmt.Fprintf(&b, "\n%d/%d luật có kịch bản đo \"bắt đúng\". port-scan: chưa luật nào bắt (chưa parser đọc CEF).\n", measured, len(ids))
+	fmt.Fprintf(&b, "\n%d/%d luật có kịch bản đo \"bắt đúng\".\n", measured, len(ids))
 	return b.String()
+}
+
+// connection là một kết nối bị tường lửa chặn trong bài ngưỡng của luật quét cổng.
+type connection struct {
+	src, dst string
+	port     int
+}
+
+// blocked dựng log của một tường lửa: mỗi kết nối một dòng CEF đúng dạng loggen sinh, dòng sau cách dòng trước gap, dòng đầu
+// ở giờ from.
+func blocked(from time.Time, gap time.Duration, conns []connection) []loggen.Record {
+	records := make([]loggen.Record, len(conns))
+	for i, c := range conns {
+		at := from.Add(time.Duration(i) * gap)
+		records[i] = loggen.Record{
+			Time: at, Host: "fw-01", App: "vfw", Facility: loggen.FacilityLocal0, Severity: loggen.SeverityWarning,
+			Kind: loggen.KindFirewall,
+			Message: fmt.Sprintf("CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=%d src=%s spt=%d dst=%s dpt=%d proto=TCP act=deny",
+				at.UnixMilli(), c.src, 40000+i, c.dst, c.port),
+		}
+	}
+	return records
+}
+
+// ports trả n kết nối từ src tới dst, mỗi kết nối một cổng khác nhau kể từ cổng first.
+func ports(src, dst string, first, n int) []connection {
+	out := make([]connection, n)
+	for i := range out {
+		out[i] = connection{src: src, dst: dst, port: first + i}
+	}
+	return out
+}
+
+// TestScenarios_PortScanThreshold giữ ranh giới của luật quét cổng: cái nó đếm là số cổng đích KHÁC NHAU của một cặp
+// (nguồn, đích) trong một cửa sổ, nên mỗi ca "không kêu" bỏ đúng một trong bốn điều kiện đó. Mọi luật đi kèm cùng chạy,
+// để một luật khác kêu trên các dòng này cũng làm bài đỏ.
+func TestScenarios_PortScanThreshold(t *testing.T) {
+	t.Parallel()
+	const scanner, target = "45.9.1.2", "10.0.0.5"
+	hit := []string{alertKey("quet-cong", []string{scanner, target})}
+	// repeated là 100 kết nối tới cùng cổng 443, như một máy khách bận rộn.
+	repeated := make([]connection, 100)
+	for i := range repeated {
+		repeated[i] = connection{src: scanner, dst: target, port: 443}
+	}
+	p := newReplay(t, shippedRules(t))
+	tests := []struct {
+		name  string
+		from  time.Time
+		gap   time.Duration
+		conns []connection
+		want  []string
+	}{
+		{name: "20 cổng khác nhau", from: scenarioStart, gap: time.Second, conns: ports(scanner, target, 1, 20), want: hit},
+		{
+			name: "đợt vắt qua mốc năm phút", from: scenarioStart.Add(5*time.Minute - 10*time.Second), gap: time.Second,
+			conns: ports(scanner, target, 1, 20), want: hit,
+		},
+		{name: "19 cổng", from: scenarioStart, gap: time.Second, conns: ports(scanner, target, 1, 19)},
+		{name: "100 kết nối tới một cổng", from: scenarioStart, gap: time.Second, conns: repeated},
+		{
+			name: "20 cổng rải trên hai máy đích", from: scenarioStart, gap: time.Second,
+			conns: append(ports(scanner, target, 1, 10), ports(scanner, "10.0.0.6", 11, 10)...),
+		},
+		{
+			name: "20 cổng từ hai địa chỉ", from: scenarioStart, gap: time.Second,
+			conns: append(ports(scanner, target, 1, 10), ports("45.9.1.3", target, 11, 10)...),
+		},
+		// Giới hạn đã biết: quét chậm lọt.
+		{name: "20 cổng, mỗi phút một cổng", from: scenarioStart, gap: time.Minute, conns: ports(scanner, target, 1, 20)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var next uint64 // mã sự kiện chỉ cần khác nhau trong một đợt
+			got := p.alerts(t, parseRecords(t, blocked(tt.from, tt.gap, tt.conns), &next))
+			if diff := cmp.Diff(tt.want, slices.Sorted(maps.Keys(got)), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("cảnh báo (-muốn +có):\n%s", diff)
+			}
+		})
+	}
 }

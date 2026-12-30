@@ -23,7 +23,7 @@ type Scenario struct {
 	Name  string
 	Build func(start time.Time, rng *rand.Rand) []Record
 	// Answer là đáp án của một đợt: từ đúng các bản ghi Build vừa trả, liệt kê mọi cảnh báo mà luật đi kèm phải ra.
-	// Luật ở ngoài danh sách mà kêu là kêu nhầm. Trả rỗng khi chưa luật đi kèm nào bắt được kịch bản.
+	// Luật ở ngoài danh sách mà kêu là kêu nhầm. Kịch bản mà chưa luật đi kèm nào bắt được thì trả rỗng.
 	Answer func(recs []Record) []Detection
 }
 
@@ -45,8 +45,7 @@ const BadIP = "203.0.113.66"
 func DefaultScenarios() []Scenario {
 	return []Scenario{
 		{Name: "ssh-bruteforce", Build: sshBruteforce, Answer: sshBruteforceAnswer},
-		// Chưa luật nào bắt: parser cef đọc được dòng tường lửa, nhưng chưa luật đi kèm nào xét kết nối mạng.
-		{Name: "port-scan", Build: portScan, Answer: func([]Record) []Detection { return nil }},
+		{Name: "port-scan", Build: portScan, Answer: portScanAnswer},
 		{Name: "web-attack", Build: webAttack, Answer: bySrcIP("web-chen-ma")},
 		{Name: "encoded-powershell", Build: encodedPowershell, Answer: encodedPowershellAnswer},
 		{Name: "bad-ip", Build: badIP, Answer: bySrcIP("ket-noi-ip-xau")},
@@ -151,6 +150,14 @@ func portScan(start time.Time, rng *rand.Rand) []Record {
 		recs = append(recs, r) // lượt đầu: [] ⇒ [r], phần tử đầu mang Time = 09:00:00.030
 	}
 	return recs
+}
+
+// portScanAnswer: luật quét cổng chỉ ra địa chỉ quét và máy bị quét. Record không có ô cho máy đích nên đáp án đọc nó từ
+// khoá dst của dòng CEF đầu tiên, thay vì thêm một trường chỉ một kịch bản dùng.
+func portScanAnswer(recs []Record) []Detection {
+	_, rest, _ := strings.Cut(recs[0].Message, " dst=") // "… spt=51514 dst=10.0.0.5 dpt=23 …" ⇒ rest = "10.0.0.5 dpt=23 …"
+	target, _, _ := strings.Cut(rest, " ")              // target = "10.0.0.5"
+	return []Detection{{Rule: "quet-cong", Entity: []string{recs[0].SrcIP, target}}}
 }
 
 // webAttack: công cụ quét tự động (kiểu sqlmap, nikto) gửi payload SQL

@@ -122,14 +122,14 @@ if len(want) != len(DefaultScenarios()) {
 
 ## 6. Tự kiểm
 
-1. Sao kịch bản `port-scan` có đáp án rỗng mà vẫn giữ?
+1. Đáp án của `port-scan` lấy địa chỉ máy bị quét từ đâu, và sao không thêm trường `DstIP` vào `Record`?
 2. `bad-ip` dùng `203.0.113.66`. Muốn nó kêu trên một bản đang chạy thì làm gì?
 3. Bài integration chờ mọi luật theo lịch chạy xong một lượt rồi mới so. So ngay khi đủ cảnh báo đáp án thì mất gì?
 
 <details>
 <summary>Đáp án</summary>
 
-1. Chưa luật đi kèm nào xét kết nối mạng. Parser `cef` đọc được dòng tường lửa từ ticket 39, nên đợt này đã đi qua đường thật và không được gây cảnh báo nào; ngày có luật quét cổng thì chỗ thiếu đáp án nằm sẵn đó.
+1. Từ khoá `dst=` của dòng CEF đầu tiên (`portScanAnswer`). Chỉ một kịch bản cần máy đích, còn `Record` thì mọi bộ sinh dùng chung. Trước ticket 62 đáp án này rỗng vì chưa luật đi kèm nào xét kết nối mạng ([bài 62](62-luat-quet-cong.md)).
 2. Địa chỉ thuộc dải tài liệu (RFC 5737) nên không danh sách thật nào có. Nạp nó vào bảng `ip_xau` bằng `siemctl lookup load`.
 3. Cảnh báo **thừa** tới sau sẽ không được thấy: bài xanh trước khi luật kêu nhầm kịp kêu.
 

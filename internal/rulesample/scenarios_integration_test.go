@@ -88,8 +88,7 @@ func scenarioWaves(from time.Time) (records []loggen.Record, want map[string]int
 }
 
 // TestScenarios_OneAlertRightIP_NFR13: chèn chín đợt giữa nhiễu nền rồi chạy mọi luật. Tập cảnh báo phải đúng bằng đáp
-// án: mỗi cặp (luật, thực thể) trong đáp án đúng một cảnh báo, không cảnh báo nào ngoài đáp án. port-scan không có dòng
-// đáp án vì chưa luật nào bắt được nó.
+// án: mỗi cặp (luật, thực thể) trong đáp án đúng một cảnh báo, không cảnh báo nào ngoài đáp án.
 func TestScenarios_OneAlertRightIP_NFR13(t *testing.T) {
 	t.Parallel()
 	rules := shippedRules(t)
