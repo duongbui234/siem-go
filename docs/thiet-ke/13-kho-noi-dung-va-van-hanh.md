@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 30/12/2026 (LLD 14, ticket 57):** mục 3.3, 3.4 thêm CloudTrail, Kubernetes audit và nguồn qua thẳng đọc JSON.
+
 **Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (chấp nhận cùng ngày, ddevtk).
 
 **Thay đổi 30/12/2026 (ticket 48):** mục 3.8, 4.3 và 9 khớp với mã.
@@ -270,9 +272,13 @@ AND NOT (unmapped.ParentImage ENDSWITH "\\ccmexec.exe"
 | `windows` theo `service` (`security`, `system`, …) | Kênh. Riêng `security` nhận thêm sự kiện 1102, vì parser đưa kênh của nó vào `log_name` | **Qua thẳng:** tên nào cũng là `unmapped.<tên>`, trừ hai bảng dưới |
 | `dns` | `class_uid=4003` | `query` → `query.hostname`; `record_type`, `answer` chưa tìm được |
 | `linux/auditd` (`service`) | `parser="auditd"` | Danh sách đóng, đúng bằng tập `unmapped` mà parser khai (test kiểm cả hai chiều); `records` chia theo `type` (dưới) |
+| `aws/cloudtrail` | `parser="cloudtrail"` | **Qua thẳng**, tên có dấu chấm; `userIdentity.userName` → `user.name`; giờ, đối tượng và trường trong mảng chưa tìm được |
+| `kubernetes/audit`, có và không `category: application` | `parser="kubernetes-audit"` | **Qua thẳng**, tên có dấu chấm; `user.username`, `requestURI`, `responseStatus.code` vào cột; `apiGroup` → `unmapped.objectRef.apiGroup` |
 | `webserver` | `class_uid=4002` | `cs-uri`, `c-uri`, `cs-uri-query`, `c-uri-query` → `http_request.url.url_string`; `cs-uri-stem` cũng vậy, chỉ so phần trước `?`; `sc-status` → `http_response.code`; `c-ip`, `cs-username`. `cs-method`, user agent, referrer chưa tìm được (TD-78) |
 
 `ProcessId`, `ParentProcessId`, `GrandParentImage` không có chỗ tìm, nên không dịch ở `process_creation`.
+
+Nguồn qua thẳng chỉ nhận dạng tên mà bộ đọc của nó sinh ra: XML của Windows không có dấu chấm (`xml: true`), JSON thì có. Tên khác là `unknown_field`, không phải một câu không bao giờ khớp.
 
 Hai chỗ "qua thẳng" sai nếu làm thẳng, mỗi chỗ một bảng trong `logsources.yaml`:
 
@@ -309,7 +315,7 @@ scripts/sigma-verify.sh      tải mẫu theo commit, kiểm SHA-256, chạy ph�
 
 Luật trong kho **không** phải "luật đi kèm" của F-21: chúng không có mẫu trong repo và một phần không có mã ATT&CK. Thay vào đó chúng ở `draft` và phải qua cổng rời nháp (mục 3.5).
 
-**Số đo của bản ghim** (SigmaHQ r2026-07-01): dịch được 2.886 trên 2.982 luật thuộc loại log đã có parser (96,7%); cả kho 3.749 tệp, bỏ 863, trong đó 766 thuộc loại log chưa có. Ticket 41 thêm `linux/auditd`: 54 trên 54 luật dịch được; bộ mẫu của SigmaHQ không có sự kiện auditd nào được chạy, nên số kêu đúng không đổi. Trong 450 luật đã dịch có mẫu, 447 kêu (99,3%). Ba luật không kêu: hai luật SigmaHQ đã sửa sau thẻ đã ghim, một luật bị phần che bí mật giấu dòng lệnh (T-84).
+**Số đo của bản ghim** (SigmaHQ r2026-07-01): dịch được 2.948 trên 3.053 luật thuộc loại log đã có parser (96,5%); cả kho 3.749 tệp, bỏ 801, trong đó 695 thuộc loại log chưa có. Trước ticket 57 là 2.886 trên 2.982; CloudTrail thêm 49 trên 55, Kubernetes audit 13 trên 16. Ticket 41 thêm `linux/auditd`: 54 trên 54 luật dịch được; bộ mẫu của SigmaHQ không có sự kiện auditd nào được chạy, nên số kêu đúng không đổi. Trong 450 luật đã dịch có mẫu, 447 kêu (99,3%). Ba luật không kêu: hai luật SigmaHQ đã sửa sau thẻ đã ghim, một luật bị phần che bí mật giấu dòng lệnh (T-84).
 
 Câu được phép viết: "dịch được N trên M, SigmaHQ r2026-07-01".
 

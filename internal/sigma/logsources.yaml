@@ -613,6 +613,50 @@ sources:
         SOCKADDR: [saddr, SADDR, saddr_fam, laddr, lport]
       only: [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, argc, item, nametype, ouid, ogid, rdev]
 
+  # ---- Đám mây: parser giữ mọi trường ở unmapped theo tên gốc, đối tượng lồng nối bằng "." ----
+  # Mảng ở nguyên dạng chữ JSON, nên trường nằm trong mảng không tìm riêng được; đối tượng thì bị tách, nên so cả đối
+  # tượng không bao giờ khớp. Hai loại đó phải khai ở unsearchable, không thì luật dịch ra là luật câm.
+  - logsource: {product: aws, service: cloudtrail}
+    filter: ['parser="cloudtrail"']
+    entity: [user.name, src_endpoint.ip]
+    passthrough: true
+    fields:
+      userIdentity.userName: {to: [user.name]}
+    unsearchable:
+      requestParameters: the parser stores one field per key of this object, so a match on the whole object never fires
+      responseElements: the parser stores one field per key of this object, so a match on the whole object never fires
+      requestParameters.containerDefinitions.command: it sits inside an array, which the parser keeps as JSON text
+      status: CloudTrail records have no status field
+      eventTime: the parser stores it as the event time, which rules match through the time range
+  # SigmaHQ viết luật Kubernetes audit theo hai cách, có và không có category.
+  - logsource: {product: kubernetes, service: audit}
+    filter: ['parser="kubernetes-audit"']
+    entity: [user.name, src_endpoint.ip]
+    passthrough: true
+    fields:
+      user.username: {to: [user.name]}
+      requestURI: {to: [http_request.url.url_string]}
+      responseStatus.code: {to: [http_response.code]}
+      # SigmaHQ có luật viết thiếu "objectRef.".
+      apiGroup: {to: [unmapped.objectRef.apiGroup]}
+    unsearchable:
+      hostPath: it sits inside the arrays of requestObject, which the parser keeps as JSON text
+      capabilities: it sits inside the arrays of requestObject, which the parser keeps as JSON text
+      requestReceivedTimestamp: the parser stores it as the event time, which rules match through the time range
+  - logsource: {product: kubernetes, service: audit, category: application}
+    filter: ['parser="kubernetes-audit"']
+    entity: [user.name, src_endpoint.ip]
+    passthrough: true
+    fields:
+      user.username: {to: [user.name]}
+      requestURI: {to: [http_request.url.url_string]}
+      responseStatus.code: {to: [http_response.code]}
+      # SigmaHQ có luật viết thiếu "objectRef.".
+      apiGroup: {to: [unmapped.objectRef.apiGroup]}
+    unsearchable:
+      hostPath: it sits inside the arrays of requestObject, which the parser keeps as JSON text
+      capabilities: it sits inside the arrays of requestObject, which the parser keeps as JSON text
+      requestReceivedTimestamp: the parser stores it as the event time, which rules match through the time range
   # ---- Máy chủ web: apache, nginx sinh lớp HTTP Activity (4002) ----
   # SigmaHQ viết cả đường dẫn lẫn tham số vào cs-uri-query và cs-uri-stem, nên cả hai tìm trên URL trọn vẹn.
   - logsource: {category: dns}

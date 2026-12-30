@@ -53,7 +53,7 @@ func printLibraryReport(out io.Writer, r sigma.Report) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "%d luật dịch được có tên trường máy không kiểm được (kênh Windows qua thẳng): tên sai thì "+
+	_, _ = fmt.Fprintf(out, "%d luật dịch được có tên trường máy không kiểm được (nguồn qua thẳng): tên sai thì "+
 		"luật không bao giờ kêu\n", r.Passthrough)
 	if r.Tried == 0 {
 		_, err := fmt.Fprintln(out, "kêu đúng trên mẫu thật của SigmaHQ: chưa đo (make sigma-verify-update)")

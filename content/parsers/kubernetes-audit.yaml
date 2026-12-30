@@ -1,0 +1,76 @@
+# Nhật ký kiểm toán của kube-apiserver (audit.k8s.io/v1): một dòng một Event, hay một EventList của webhook backend. CHƯA
+# THỬ với cụm thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# Mỗi yêu cầu thành API Activity 6003: ai (user.name), từ đâu (src_endpoint.ip, địa chỉ đầu tiên của sourceIPs; cả danh
+# sách ở unmapped.sourceIPs), làm gì (unmapped.verb, unmapped.objectRef.*, http_request.url.url_string), được hay không
+# (status_id, http_response.code).
+#
+# device.hostname là máy gửi trong header syslog (máy chạy kube-apiserver); dòng JSON trần không có.
+#
+# Chính sách kiểm toán mặc định ghi một yêu cầu ở nhiều giai đoạn; đặt "omitStages: [RequestReceived]" để mỗi yêu cầu còn
+# một dòng.
+id: kubernetes-audit
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, json]
+split_array: items
+cases:
+  - name: loi
+    when:
+      - {field: auditID, exists: true}
+      - {field: responseStatus.code, regex: '^[45]'}
+    class: 6003
+    activity: 99
+    keeps: [kind, apiVersion, level, stage, auditID, verb, stageTimestamp, user.uid, user.groups, impersonatedUser.username, objectRef.resource, objectRef.namespace, objectRef.name, objectRef.subresource, objectRef.apiGroup, objectRef.apiVersion, responseStatus.reason, annotations.authorization.k8s.io_decision]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: requestReceivedTimestamp, as: time}
+      user.name: {from: user.username}
+      src_endpoint.ip: {from: sourceIPs, split: {by: '"', take: 1}, as: ip}
+      unmapped.sourceIPs: {from: sourceIPs}
+      http_request.url.url_string: {from: requestURI}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      http_response.code: {from: responseStatus.code, as: int}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Kubernetes}
+  - name: duoc
+    when:
+      - {field: auditID, exists: true}
+      - {field: responseStatus.code, regex: '^[123]'}
+    class: 6003
+    activity: 99
+    keeps: [kind, apiVersion, level, stage, auditID, verb, stageTimestamp, user.uid, user.groups, impersonatedUser.username, objectRef.resource, objectRef.namespace, objectRef.name, objectRef.subresource, objectRef.apiGroup, objectRef.apiVersion, annotations.authorization.k8s.io_decision]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: requestReceivedTimestamp, as: time}
+      user.name: {from: user.username}
+      src_endpoint.ip: {from: sourceIPs, split: {by: '"', take: 1}, as: ip}
+      unmapped.sourceIPs: {from: sourceIPs}
+      http_request.url.url_string: {from: requestURI}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      http_response.code: {from: responseStatus.code, as: int}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Kubernetes}
+  # Yêu cầu chưa có câu trả lời (giai đoạn RequestReceived, hay một watch đang chạy): không nói được hay hỏng.
+  - name: chua-ro
+    when: {field: auditID, exists: true}
+    class: 6003
+    activity: 99
+    keeps: [kind, apiVersion, level, stage, auditID, verb, stageTimestamp, user.uid, user.groups, objectRef.resource, objectRef.namespace, objectRef.name, objectRef.apiVersion]
+    set:
+      severity_id: {const: 1}
+      time: {from: requestReceivedTimestamp, as: time}
+      user.name: {from: user.username}
+      src_endpoint.ip: {from: sourceIPs, split: {by: '"', take: 1}, as: ip}
+      unmapped.sourceIPs: {from: sourceIPs}
+      http_request.url.url_string: {from: requestURI}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Kubernetes}
+core: [user.name, http_request.url.url_string]

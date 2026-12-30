@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/duongbui234/siem-go/content"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/normalize"
@@ -199,5 +200,47 @@ func TestProcess_SplitArray_AllSkippedAndLimit(t *testing.T) {
 	r, _ = splitRecord(t, records(1000, "A"))
 	if res := process(t, n, r); len(res.Children) != 1000 {
 		t.Errorf("1000 phần tử: %d sự kiện", len(res.Children))
+	}
+}
+
+// TestProcess_CloudTrail50 là phép "kiểm nhanh" của ticket 57 với parser đi kèm: một dòng {"Records":[50 bản ghi]} phải
+// ra đúng 50 sự kiện, sự kiện nào cũng có lớp OCSF và không có lỗi đọc. Bản ghi lấy từ mẫu của parser, lặp lại cho đủ, để
+// mọi ca (đăng nhập, lời gọi hỏng, IP hay tên dịch vụ) cùng đi qua một lô.
+func TestProcess_CloudTrail50(t *testing.T) {
+	t.Parallel()
+	data, err := content.Parsers.ReadFile("parsers/samples/cloudtrail.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []string
+	for raw := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var sample struct {
+			Line string `json:"line"`
+		}
+		if err := json.Unmarshal([]byte(raw), &sample); err != nil {
+			t.Fatal(err)
+		}
+		// Dòng gói sẵn trong Records thì bỏ qua: ở đây cần từng bản ghi trần để gói lại.
+		if body := sample.Line[strings.IndexByte(sample.Line, '{'):]; !strings.Contains(body, `"Records"`) {
+			records = append(records, body)
+		}
+	}
+	batch := make([]string, 50)
+	for i := range batch {
+		batch[i] = records[i%len(records)]
+	}
+
+	sources := newFakeTable(t)
+	sources.sources["aws01"] = normalize.Source{Parser: "cloudtrail", Location: time.UTC}
+	n := normalize.NewNormalizer(normalize.NewSources(sources), testkit.InstallGate())
+	r, _ := splitRecord(t, `{"Records":[`+strings.Join(batch, ",")+`]}`)
+	res := process(t, n, r)
+	if res.Event != nil || len(res.Children) != 50 {
+		t.Fatalf("ra %d sự kiện, muốn 50: %+v", len(res.Children), res.Event.GetParseError())
+	}
+	for i, ev := range res.Children {
+		if ev.GetClassUid() == 0 || ev.GetParseError() != "" {
+			t.Errorf("sự kiện %d: class %d, parse_error %q", i, ev.GetClassUid(), ev.GetParseError())
+		}
 	}
 }

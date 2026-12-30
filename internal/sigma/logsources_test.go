@@ -13,6 +13,7 @@ import (
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/normalize/decl"
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/rulesample"
 	"github.com/duongbui234/siem-go/internal/sigma"
@@ -381,6 +382,108 @@ func TestSigma_Auditd(t *testing.T) {
 			}
 			if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "một loại bản ghi") }) {
 				t.Errorf("Notes = %q, want one saying each line is one record", r.Notes)
+			}
+		})
+	}
+}
+
+// jsonRecords trả các bản ghi của một dòng mẫu: chính đối tượng JSON trên dòng, hay từng phần tử khi dòng gói chúng trong
+// mảng ở khoá list (như cách parser tách). Phần header syslog đứng trước "{" bị bỏ.
+func jsonRecords(t *testing.T, line, list string) []map[string]any {
+	t.Helper()
+	start := strings.IndexByte(line, '{')
+	if start < 0 {
+		t.Fatalf("dòng mẫu không có JSON: %s", line)
+	}
+	var object map[string]any
+	if err := json.Unmarshal([]byte(line[start:]), &object); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	elements, split := object[list].([]any)
+	if !split {
+		return []map[string]any{object}
+	}
+	out := make([]map[string]any, len(elements))
+	for i, element := range elements {
+		record, ok := element.(map[string]any)
+		if !ok {
+			t.Fatalf("phần tử %d không phải đối tượng", i)
+		}
+		out[i] = record
+	}
+	return out
+}
+
+// leaves gom mọi giá trị chữ, số, đúng sai của object vào out, tên nối bằng "." như bộ đọc json. Mảng và null bỏ qua:
+// mảng là chỗ bảng nguồn log khai unsearchable, null thì parser coi như không có.
+func leaves(prefix string, object map[string]any, out map[string]any) {
+	for key, value := range object {
+		switch v := value.(type) {
+		case map[string]any:
+			leaves(prefix+key+".", v, out)
+		case string, float64, bool:
+			out[prefix+key] = v
+		}
+	}
+}
+
+// TestLogsources_CloudFieldsSearchable chạy mẫu của parser CloudTrail và Kubernetes audit, rồi với mỗi trường của mỗi bản
+// ghi dịch một luật Sigma gọi trường đó bằng tên trong log: luật phải khớp đúng sự kiện ấy, hoặc bộ dịch phải nói là không
+// tìm được. Hai loại log này qua thẳng, nên đây là chỗ duy nhất đỏ khi parser chuyển một trường vào cột mà bảng nguồn log
+// không biết.
+func TestLogsources_CloudFieldsSearchable(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ parser, list, logsource string }{
+		{"cloudtrail", "Records", "{product: aws, service: cloudtrail}"},
+		{"kubernetes-audit", "items", "{product: kubernetes, service: audit}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.parser, func(t *testing.T) {
+			t.Parallel()
+			data, err := content.Parsers.ReadFile("parsers/samples/" + tt.parser + ".ndjson")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := 0
+			for raw := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+				var sample struct {
+					Line string `json:"line"`
+				}
+				if err := json.Unmarshal([]byte(raw), &sample); err != nil {
+					t.Fatalf("Unmarshal() error = %v", err)
+				}
+				records := jsonRecords(t, sample.Line, tt.list)
+				rows, err := rulesample.Run(detect.RawSample{Parser: tt.parser, Line: sample.Line})
+				if err != nil || len(rows) != len(records) {
+					t.Fatalf("Run() = %d dòng, %v; muốn %d", len(rows), err, len(records))
+				}
+				for i, record := range records {
+					fields := map[string]any{}
+					leaves("", record, fields)
+					for name, value := range fields {
+						checked++
+						quoted, err := yaml.Marshal(value)
+						if err != nil {
+							t.Fatalf("Marshal() error = %v", err)
+						}
+						detection := "sel:\n  " + name + ": " + strings.TrimSpace(string(quoted)) + "\ncondition: sel"
+						r, err := sigma.Translate(sigmaRule(tt.logsource, detection), builtin(t))
+						var skip *sigma.Skip
+						switch {
+						case errors.As(err, &skip) && skip.Reason == sigma.ReasonUnsearchableField:
+						// Tên mang ký tự mà bộ đọc đã đổi thành "_" ("k8s.io/decision") thì luật viết theo log không tìm được, và bộ
+						// dịch nói vậy. Mọi tên khác mà bị coi là lạ là nguồn qua thẳng đã hỏng.
+						case errors.As(err, &skip) && skip.Reason == sigma.ReasonUnknownField && !parsers.ValidName(name):
+						case err != nil:
+							t.Errorf("%s=%v: Translate() error = %v", name, value, err)
+						case !matchRow(t, r.Query, rows[i]):
+							t.Errorf("a rule on %s=%v does not match its own event\n query %s", name, value, r.Query)
+						}
+					}
+				}
+			}
+			if checked < 40 {
+				t.Fatalf("chỉ soát %d trường: phép thử không còn đọc được mẫu", checked)
 			}
 		})
 	}

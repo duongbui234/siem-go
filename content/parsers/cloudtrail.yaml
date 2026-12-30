@@ -1,0 +1,176 @@
+# AWS CloudTrail: một dòng một bản ghi, hay một dòng {"Records":[…]}. Đã đọc thử 14.198 bản ghi công khai của
+# splunk/attack_data (30/12/2026), không bản nào hỏng; CHƯA THỬ với tài khoản AWS thật. Mẫu viết theo tài liệu định dạng.
+#
+# Đăng nhập trang quản trị (ConsoleLogin) thành Authentication 3002; mọi lời gọi khác thành API Activity 6003, có errorCode
+# là hỏng. Ai: user.name chỉ có khi bản ghi mang userIdentity.userName (và "root" cho tài khoản gốc đăng nhập trang quản
+# trị). Phiên mượn vai và lời gọi API của tài khoản gốc KHÔNG có user.name: tìm bằng unmapped.userIdentity.arn và
+# unmapped.userIdentity.type. Từ đâu (src_endpoint.ip), dịch vụ (service.name), việc gì (unmapped.eventName).
+#
+# Cỡ: trên các bản ghi đã đọc thử, trung vị 1.118 byte, lớn nhất 4.502 byte. ingest cắt dòng ở 256 KiB (khoảng 230 bản
+# ghi cỡ trung vị), chạm trước trần 1.000 phần tử của split_array, và phần sau chỗ cắt là mất. Nên tệp CloudTrail lấy từ
+# S3 (một dòng nhiều MB) phải tách trước khi gửi:
+# jq -c '.Records[]' tep.json
+id: cloudtrail
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, json]
+split_array: Records
+cases:
+  # Tài khoản gốc không có userIdentity.userName; đăng nhập của nó là thứ đáng canh nhất, nên tên được ghi là "root".
+  - name: console-hong-root
+    when:
+      - {field: eventName, eq: ConsoleLogin}
+      - {field: responseElements.ConsoleLogin, eq: Failure}
+      - {field: userIdentity.type, eq: Root}
+    class: 3002
+    activity: 1
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, responseElements.ConsoleLogin, additionalEventData.MFAUsed, errorMessage]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: eventTime, as: time}
+      user.name: {const: root}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: console-duoc-root
+    when:
+      - {field: eventName, eq: ConsoleLogin}
+      - {field: responseElements.ConsoleLogin, eq: Success}
+      - {field: userIdentity.type, eq: Root}
+    class: 3002
+    activity: 1
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, responseElements.ConsoleLogin, additionalEventData.MFAUsed]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: eventTime, as: time}
+      user.name: {const: root}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: console-hong
+    when:
+      - {field: eventName, eq: ConsoleLogin}
+      - {field: responseElements.ConsoleLogin, eq: Failure}
+    class: 3002
+    activity: 1
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, responseElements.ConsoleLogin, additionalEventData.MFAUsed, errorMessage]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: console-duoc
+    when:
+      - {field: eventName, eq: ConsoleLogin}
+      - {field: responseElements.ConsoleLogin, eq: Success}
+    class: 3002
+    activity: 1
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, responseElements.ConsoleLogin, additionalEventData.MFAUsed]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  # Cột sourceIPAddress có lúc là tên dịch vụ hay "AWS Internal": ca không có địa chỉ để nguyên nó ở unmapped.
+  - name: api-loi-ip
+    when:
+      - {field: errorCode, exists: true}
+      - {field: eventName, exists: true}
+      - {field: eventSource, exists: true}
+      - {field: sourceIPAddress, regex: '^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$'}
+    class: 6003
+    activity: 99
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, errorCode, errorMessage]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: api-loi
+    when:
+      - {field: errorCode, exists: true}
+      - {field: eventName, exists: true}
+      - {field: eventSource, exists: true}
+    class: 6003
+    activity: 99
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, errorCode, errorMessage, sourceIPAddress]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: api-ip
+    when:
+      - {field: eventName, exists: true}
+      - {field: eventSource, exists: true}
+      - {field: sourceIPAddress, regex: '^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$'}
+    class: 6003
+    activity: 99
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, readOnly, requestParameters.bucketName, userIdentity.sessionContext.sessionIssuer.userName, userIdentity.sessionContext.sessionIssuer.type]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      src_endpoint.ip: {from: sourceIPAddress, as: ip}
+      unmapped.sourceIPAddress: {from: sourceIPAddress}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+  - name: api
+    when:
+      - {field: eventName, exists: true}
+      - {field: eventSource, exists: true}
+    class: 6003
+    activity: 99
+    keeps: [eventVersion, eventID, eventType, awsRegion, recipientAccountId, userIdentity.type, userIdentity.principalId, userIdentity.arn, userIdentity.accountId, eventName, readOnly, requestParameters.bucketName, userIdentity.sessionContext.sessionIssuer.userName, userIdentity.sessionContext.sessionIssuer.type, sourceIPAddress]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: eventTime, as: time}
+      user.name: {from: userIdentity.userName}
+      service.name: {from: eventSource}
+      unmapped.eventSource: {from: eventSource}
+      http_request.user_agent: {from: userAgent}
+      unmapped.userAgent: {from: userAgent}
+      metadata.product.name: {const: CloudTrail}
+core: [service.name]

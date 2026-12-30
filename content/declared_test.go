@@ -11,6 +11,7 @@ import (
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/normalize/gate"
+	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
 
@@ -71,25 +72,16 @@ func checkDeclared(t *testing.T, id string) {
 	}
 	seen := map[string]map[string]bool{} // tên ca → khoá mà mẫu sinh ra
 	missing := map[string]map[string]bool{}
-	for _, s := range samples {
-		var hit string
-		payload, _ := program.Mask([]byte(s.Line))
-		ev, err := program.Trace(t.Context(), parsers.Input{Payload: payload, Location: time.UTC, ReceivedAt: s.ReceivedAt},
-			func(branch string) {
-				if name, ok := strings.CutPrefix(branch, "case "); ok && !strings.Contains(name, ": ") {
-					hit = strings.Trim(name, `"`)
+	for n, s := range samples {
+		for _, r := range readSample(t, program, n+1, s) {
+			if seen[r.hit] == nil {
+				seen[r.hit], missing[r.hit] = map[string]bool{}, map[string]bool{}
+			}
+			for key := range r.event.Unmapped {
+				seen[r.hit][key] = true
+				if !declared[r.hit][key] && !slices.Contains(headerKeys, key) {
+					missing[r.hit][key] = true
 				}
-			})
-		if err != nil {
-			continue // dòng bị bỏ; dòng hỏng thì cổng 3 đã đỏ
-		}
-		if seen[hit] == nil {
-			seen[hit], missing[hit] = map[string]bool{}, map[string]bool{}
-		}
-		for key := range ev.Unmapped {
-			seen[hit][key] = true
-			if !declared[hit][key] && !slices.Contains(headerKeys, key) {
-				missing[hit][key] = true
 			}
 		}
 	}
@@ -117,4 +109,43 @@ func checkDeclared(t *testing.T, id string) {
 	for _, p := range problems {
 		t.Error(p)
 	}
+}
+
+// sampled là một sự kiện mà một mẫu sinh ra và tên ca đã nhận nó.
+type sampled struct {
+	hit   string
+	event ocsf.Event
+}
+
+// readSample chạy mẫu thứ number như Normalizer: che, tách mảng nếu parser khai split_array, rồi mới đọc. Phải tách ở
+// đây, không thì sự kiện con của một dòng mảng không được soát và ca chỉ có mẫu trong mảng bị báo là không có mẫu. Dòng
+// hay phần tử bị bỏ hay hỏng thì không trả gì: cổng 3 đã đỏ khi nó sai.
+func readSample(t *testing.T, program *decl.Program, number int, s gate.Sample) []sampled {
+	var hits []string
+	visit := func(branch string) {
+		if name, ok := strings.CutPrefix(branch, "case "); ok && !strings.Contains(name, ": ") {
+			hits = append(hits, strings.Trim(name, `"`))
+		}
+	}
+	payload, _ := program.Mask([]byte(s.Line))
+	in := parsers.Input{Payload: payload, Location: time.UTC, ReceivedAt: s.ReceivedAt}
+	if parts, ok := program.TraceSplit(t.Context(), in, nil, visit); ok {
+		// Ca được báo theo đúng thứ tự phần tử, mỗi phần tử một lần, nên hits[i] là ca của parts[i]. Lệch số thì có phần
+		// tử không rơi vào ca nào và không ghép được nữa.
+		if len(hits) != len(parts) {
+			t.Fatalf("mẫu %d: %d phần tử nhưng %d phần tử rơi vào một ca", number, len(parts), len(hits))
+		}
+		var out []sampled
+		for i, part := range parts {
+			if part.Err == nil {
+				out = append(out, sampled{hit: hits[i], event: part.Event})
+			}
+		}
+		return out
+	}
+	ev, err := program.Trace(t.Context(), in, visit)
+	if err != nil || len(hits) == 0 {
+		return nil
+	}
+	return []sampled{{hit: hits[len(hits)-1], event: ev}}
 }

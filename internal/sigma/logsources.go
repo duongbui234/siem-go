@@ -96,6 +96,23 @@ type moved struct {
 // chữ đó đi vào câu truy vấn, nên phải kiểm trước.
 var windowsName = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
 
+// jsonName là dạng tên trường mà bộ đọc json sinh ra: đối tượng lồng nhau nối bằng "." (userIdentity.type). Chặt hơn
+// parsers.ValidName một chút (không chấm đầu, chấm cuối hay hai chấm liền) vì chữ này đi thẳng vào câu truy vấn.
+var jsonName = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$`)
+
+// passes báo nguồn này nhận thẳng tên trường Sigma name thành unmapped.<name> hay không. Mục không qua thẳng thì không
+// bao giờ. Mục qua thẳng nhận đúng dạng tên mà bộ đọc của nó sinh ra: XML của Windows không có dấu chấm, JSON thì có.
+// Tên ngoài dạng đó không thể nằm trong unmapped, nên nhận nó là dịch ra một luật không bao giờ kêu.
+func (s *source) passes(name string) bool {
+	switch {
+	case !s.Passthrough:
+		return false
+	case s.XML:
+		return windowsName.MatchString(name)
+	}
+	return len(name) <= 128 && jsonName.MatchString(name)
+}
+
 // ParseSources đọc và kiểm một bảng nguồn log. Lỗi nêu mục nào sai gì: khoá lạ, hai mục cùng logsource, điều kiện không
 // biên dịch được, hay trường siem-go không tồn tại.
 func ParseSources(data []byte) (Sources, error) {
@@ -273,7 +290,7 @@ func (s *source) targets(name string) (out []target, notes []string, err error) 
 		for _, to := range spec.To {
 			out = append(out, target{field: to, stem: spec.Stem})
 		}
-	case s.unmapped[name], s.Passthrough && windowsName.MatchString(name):
+	case s.unmapped[name], s.passes(name):
 		out = []target{{field: "unmapped." + name}}
 	default:
 		return nil, nil, skipf(ReasonUnknownField, "%s is not a field of %s", name, s.LogSource)

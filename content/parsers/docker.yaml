@@ -1,0 +1,47 @@
+# Docker Engine: đầu ra của `docker events --format '{{json .}}'`, gửi bằng bộ chuyển log hay qua syslog; và dòng log của
+# container theo driver json-file. Sự kiện đã thử với dòng thật của Docker 29; dòng json-file viết theo tài liệu, CHƯA THỬ.
+#
+# Mỗi lệnh chạy trong container ("docker exec") thành một Process Activity 1007, lệnh tìm bằng process.cmd_line. Sự kiện
+# khác của Docker (tạo, chạy, dừng container, kéo image, …) thành API Activity 6003; loại và hành động ở unmapped.Type,
+# unmapped.Action. device.hostname lấy từ header syslog, nên gửi trần thì không có.
+#
+# Dòng của container là "đọc được, chưa có lớp": nội dung ở unmapped.log, mang giờ nhận (giờ trong dòng ở unmapped.time).
+id: docker
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, json]
+cases:
+  # Chỉ exec_start: Docker ghi cả exec_create lẫn exec_start cho một lần "docker exec", đọc cả hai thành tiến trình thì mỗi
+  # lệnh đếm hai lần. exec_create vẫn vào kho ở ca su-kien.
+  - name: chay-lenh
+    when:
+      - {field: Type, eq: container}
+      - {field: Action, regex: '^exec_start: (?P<lenh>.+)$'}
+    class: 1007
+    activity: 1
+    keeps: [Type, Action, Actor.ID, Actor.Attributes.image, Actor.Attributes.name, Actor.Attributes.execID, scope, time]
+    set:
+      severity_id: {const: 1}
+      time: {from: timeNano, as: time}
+      process.cmd_line: {from: lenh}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Docker}
+  - name: su-kien
+    when:
+      - {field: Type, exists: true}
+      - {field: Action, exists: true}
+    class: 6003
+    activity: 99
+    keeps: [Type, Action, Actor.ID, Actor.Attributes.image, Actor.Attributes.name, Actor.Attributes.execID, Actor.Attributes.exitCode, Actor.Attributes.execDuration, scope, time]
+    set:
+      severity_id: {const: 1}
+      time: {from: timeNano, as: time}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Docker}
+  - name: dong-container
+    when:
+      - {field: stream, in: [stdout, stderr]}
+      - {field: log, exists: true}
+    class: 0
+    keeps: [log, stream, time]

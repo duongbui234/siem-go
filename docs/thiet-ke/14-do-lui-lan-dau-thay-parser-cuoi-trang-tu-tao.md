@@ -8,6 +8,8 @@
 
 **Thay đổi 30/12/2026:** bản đầu.
 
+**Thay đổi 30/12/2026 (ticket 57):** mục 3.8 viết theo mã.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -317,42 +319,40 @@ Thứ tự và tiền tố chặt là biện pháp của T-92: tên đăng nhậ
 
 ### 3.8 Parser Docker, Kubernetes audit, CloudTrail (ticket 57)
 
-**`docker`** — `read: [syslog, json]`, đầu ra của `docker events --format '{{json .}}'`.
+**`docker`** — `read: [syslog, json]`, đầu ra của `docker events --format '{{json .}}'` (dạng của Docker 29 không còn `status`, `id`, `from`).
 
 | Ca | Khi | Lớp | Ghi |
 |---|---|---|---|
-| `chay-lenh` | `[{field: Type, eq: container}, {field: Action, regex: '^exec_(?:create\|start): (?P<cmd>.+)$'}]` | 1007, `activity` 1 | `process.cmd_line` (`cmd`), `time` (`time`, epoch giây), `device.hostname` (`host`) |
-| `su-kien` | `[{field: Type, exists: true}, {field: Action, exists: true}]` | 6003, `activity` 99 | `time`, `device.hostname` |
-| `dong-container` | `{field: stream, in: [stdout, stderr]}` | 0 | (log của container theo driver `json-file`; mang **giờ nhận**) |
+| `chay-lenh` | `Type` eq `container`, `Action` regex `^exec_start: (?P<lenh>.+)$` | 1007, `activity` 1 | `process.cmd_line` (`lenh`), `time` (`timeNano`), `device.hostname` (`host`) |
+| `su-kien` | `Type` và `Action` exists | 6003, `activity` 99 | `time`, `device.hostname` |
+| `dong-container` | `stream` in `[stdout, stderr]`, `log` exists | 0 | log của container theo driver `json-file`; mang **giờ nhận** |
 
-`Type`, `Action`, `Actor.ID`, `Actor.Attributes.name`, `Actor.Attributes.image` ở `unmapped`.
+Chỉ `exec_start`: Docker ghi cả `exec_create` lẫn `exec_start` cho một lần `docker exec`, đọc cả hai thành tiến trình thì mỗi lệnh đếm hai lần. `Type`, `Action`, `Actor.*` ở `unmapped`.
 
 **`kubernetes-audit`** — `read: [syslog, json]`, `split_array: items` (một dòng một sự kiện, hay một `EventList`).
 
-| Ca | Khi | Lớp 6003, `activity` 99 |
+| Ca, đúng thứ tự | Khi | Lớp 6003, `activity` 99 |
 |---|---|---|
-| `loi` | `{field: responseStatus.code, regex: '^[45]'}` | `status_id` 2, `severity_id` 2 |
-| `duoc` | `{field: responseStatus.code, regex: '^[123]'}` | `status_id` 1, `severity_id` 1 |
-| `chua-ro` | `{field: auditID, exists: true}` | không `status_id` |
+| `loi` | `auditID` exists, `responseStatus.code` regex `^[45]` | `status_id` 2, `severity_id` 2 |
+| `duoc` | `auditID` exists, `responseStatus.code` regex `^[123]` | `status_id` 1, `severity_id` 1 |
+| `chua-ro` | `auditID` exists | không `status_id` |
 
-Ghi: `time` (`requestReceivedTimestamp`), `user.name` (`user.username`), `src_endpoint.ip` (`sourceIPs`, `split: {by: '"', take: 1}`, `as: ip`; mảng rỗng thì bỏ), `http_request.url.url_string` (`requestURI`), `.user_agent` (`userAgent`, chép thêm `unmapped.userAgent`), `http_response.code`, `metadata.product.name` Kubernetes. `verb`, `objectRef.*` ở `unmapped`.
+Ghi: `time` (`requestReceivedTimestamp`), `user.name` (`user.username`), `src_endpoint.ip` (địa chỉ đầu của `sourceIPs`, `split: {by: '"', take: 1}`, `as: ip`; mảng rỗng thì bỏ; cả mảng ở `unmapped.sourceIPs`), `http_request.url.url_string` (`requestURI`), `.user_agent` (`userAgent`, chép thêm `unmapped.userAgent`), `http_response.code`, `device.hostname` (`host` của header syslog), `metadata.product.name` Kubernetes. `verb`, `objectRef.*`, `impersonatedUser.username` ở `unmapped`.
 
 **`cloudtrail`** — `read: [syslog, json]`, `split_array: Records`.
 
 | Ca, đúng thứ tự | Khi | Lớp |
 |---|---|---|
-| `console-hong` | `eventName` eq `ConsoleLogin`, `responseElements.ConsoleLogin` eq `Failure` | 3002, `activity` 1, `status_id` 2, `severity_id` 2 |
-| `console-duoc` | như trên, `Success` | 3002, `status_id` 1 |
-| `api-loi-ip` | `errorCode` exists, `sourceIPAddress` khớp `^(?:<địa chỉ>)$` | 6003, `activity` 99, `status_id` 2 |
-| `api-loi` | `errorCode`, `eventName` exists | 6003, `status_id` 2 |
-| `api-ip` | `eventName` exists, `sourceIPAddress` là địa chỉ | 6003, `status_id` 1 |
-| `api` | `eventName` exists | 6003, `status_id` 1 |
+| `console-hong-root`, `console-duoc-root` | `eventName` eq `ConsoleLogin`, `responseElements.ConsoleLogin` eq `Failure` / `Success`, `userIdentity.type` eq `Root` | 3002, `activity` 1, `user.name` là hằng `root` |
+| `console-hong`, `console-duoc` | như trên, không xét loại danh tính | 3002, `activity` 1 |
+| `api-loi-ip`, `api-loi` | `errorCode`, `eventName`, `eventSource` exists; bản `-ip` đòi `sourceIPAddress` khớp dạng địa chỉ | 6003, `activity` 99, `status_id` 2 |
+| `api-ip`, `api` | `eventName`, `eventSource` exists; như trên | 6003, `status_id` 1 |
 
-Ghi: `time` (`eventTime`), `user.name` (`userIdentity.userName`), `src_endpoint.ip` (ca có địa chỉ; `AWS Internal` hay tên dịch vụ thì không), `service.name` (`eventSource`), `.user_agent`, `metadata.product.name` CloudTrail; chép thêm `unmapped.sourceIPAddress`, `unmapped.eventSource`, `unmapped.userAgent`.
+Hỏng thì `severity_id` 2, được thì 1. Ghi: `time` (`eventTime`), `user.name` (`userIdentity.userName`), `src_endpoint.ip` (ca có địa chỉ; `AWS Internal` hay tên dịch vụ thì không), `service.name` (`eventSource`), `.user_agent`, `metadata.product.name` CloudTrail; chép thêm `unmapped.sourceIPAddress`, `unmapped.eventSource`, `unmapped.userAgent`.
 
-**Cỡ.** `ingest` cắt dòng ở 256 KiB, nên tệp CloudTrail lấy từ S3 (một dòng nhiều MB) phải tách trước khi gửi (`jq -c '.Records[]'`; một bản ghi trần đi đường thường). Một bản ghi thường 1 tới 3 KiB, nên trần dòng chạm trước trần 1.000 phần tử. Ticket 57 đo bằng mẫu của `attack_data`: cỡ bản ghi trung vị và lớn nhất, ghi vào tài liệu của parser.
+**Cỡ, đo ngày 30/12/2026** trên 14.198 bản ghi của `splunk/attack_data` (Apache-2.0, không chép vào repo): trung vị 1.118 byte, p99 1.621, lớn nhất 4.502. `ingest` cắt dòng ở 256 KiB, tức khoảng 230 bản ghi cỡ trung vị, nên trần dòng chạm trước trần 1.000 phần tử; phần sau chỗ cắt là mất. Tệp lấy từ S3 (một dòng nhiều MB) phải tách trước khi gửi (`jq -c '.Records[]'`). Cả 14.198 bản ghi đọc được, không bản nào rơi ngoài ca.
 
-**Sigma** (`internal/sigma/logsources.yaml`, sau khi ticket 44 ghim bản luật): thêm `{product: aws, service: cloudtrail}` → `parser="cloudtrail"`, `passthrough`, `fields`: `userIdentity.userName` → `user.name`; và `{product: kubernetes, service: audit}` → `parser="kubernetes-audit"`, `fields`: `user.username` → `user.name`, `requestURI` → `http_request.url.url_string`, `responseStatus.code` → `http_response.code`. `make content-report` là phép kiểm.
+**Sigma** (`internal/sigma/logsources.yaml`): `{product: aws, service: cloudtrail}` → `parser="cloudtrail"`; `{product: kubernetes, service: audit}`, có và không `category: application` → `parser="kubernetes-audit"`. Cả hai qua thẳng; bộ dịch nhận tên có dấu chấm cho nguồn qua thẳng không phải XML (LLD 13 mục 3.3). Trường parser chuyển vào cột thì khai ở `fields` (`userIdentity.userName`, `user.username`, `requestURI`, `responseStatus.code`) hay `unsearchable` (giờ). Trường nằm trong mảng, và phép so cả một đối tượng đã tách, khai `unsearchable`: dịch thẳng là ra luật câm. Dịch được thêm 62 luật trên 71; tổng 2.948 trên 3.053. `TestLogsources_CloudFieldsSearchable` đòi mọi trường của mọi mẫu hoặc khớp được, hoặc được nói là không tìm được.
 
 ### 3.9 Trang tự tạo: lưu, sửa, quyền (ticket 58)
 
@@ -656,6 +656,7 @@ Còn mở, không chặn: `syslog.Detect` có nuốt đầu dòng của PostgreS
 | `lookup` như bảng tra khác (ADR-0034) | Ai tìm được là dùng được | Đòi quyền mọi nguồn | Người bị giới hạn nguồn không dùng được |
 | Độ trễ luật | "Tới khoảng ba phút" (G3B-8) | Luật chờ mốc gom | Trong hạn đã chốt; gom đứng thì luật đứng |
 | Log nhiều dòng | Ticket 56 | Chỉ dòng đầu; slow log không đọc | Mất phần sau của câu, của lỗi |
+| Người dùng trong CloudTrail | Không nói | `user.name` chỉ khi bản ghi có `userName` | Phiên mượn vai và lời gọi API của tài khoản gốc không vào hồ sơ người, không gom được theo người (TD-120) |
 | Trang | ADR-0032 | Không ghi qua REST, không chia sẻ theo người | Tự động hoá phải dùng `siemctl content import` |
 | Băm tệp | "Băm tệp" (ADR-0034) | Chỉ có từ Sysmon sự kiện 1 | Băm của tệp được tạo, xoá, nạp không có |
 | Cảnh báo | `run_kind = BACKMATCH` (kế hoạch) | Viết thường `backmatch` | Không |
