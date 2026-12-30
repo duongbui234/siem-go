@@ -12,6 +12,9 @@
 #   moved         (chỉ với passthrough) trường mà parser chuyển vào cột ở một số mã sự kiện, không để lại trong unmapped;
 #                 to rỗng là cột đó câu tìm không đọc được
 #   unsearchable  trường có trong log nhưng chưa tìm được, kèm lý do
+#   records       loại log ghi một việc thành nhiều dòng (auditd): field là trường nói loại bản ghi, common là trường
+#                 loại nào cũng có, kinds là trường riêng của từng loại, only là trường mà loại không nêu ở kinds không
+#                 bao giờ mang. Luật không dòng đơn nào thoả được thì không dịch (never_one_record)
 #
 # Test TestLogsources_ParsersKeepFields chạy từng ca của content/parsers và đòi luật dịch khớp được, nên đổi parser mà
 # quên bảng này thì đỏ.
@@ -584,6 +587,31 @@ sources:
     xml: true
     passthrough: true
     fields: {Computer: {to: [device.hostname]}}
+
+  # ---- Linux auditd: parser auditd giữ mọi trường của dòng ở unmapped với đúng tên auditd đặt ----
+  # Mỗi dòng là một sự kiện (ADR-0036 mục 7), nên records nói loại bản ghi nào mang trường nào: luật đòi type=EXECVE cùng
+  # name (của PATH) thì nhận never_one_record. unmapped phải đúng bằng tập khoá parser khai (test kiểm cả hai chiều).
+  - logsource: {product: linux, service: auditd}
+    filter: ['parser="auditd"']
+    entity: [device.hostname]
+    unmapped: [type, msg, node, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, argc, name, nametype, item, inode, dev, mode,
+      ouid, ogid, rdev, cwd, proctitle, saddr, arch, syscall, success, exit, items, ppid, pid, auid, uid, gid, euid, suid,
+      fsuid, egid, sgid, fsgid, tty, ses, comm, exe, subj, key, op, acct, res, addr, hostname, terminal, unit, cmd, major,
+      minor, data, grantors, id, ARCH, SYSCALL, AUID, UID, GID, EUID, SUID, FSUID, EGID, SGID, FSGID, OUID, OGID, SADDR,
+      saddr_fam, laddr, lport, ID]
+    records:
+      field: type
+      common: [type, msg, node]
+      kinds:
+        SYSCALL: [arch, syscall, success, exit, a0, a1, a2, a3, items, ppid, pid, auid, uid, gid, euid, suid, fsuid,
+          egid, sgid, fsgid, tty, ses, comm, exe, subj, key, ARCH, SYSCALL, AUID, UID, GID, EUID, SUID, FSUID, EGID,
+          SGID, FSGID]
+        EXECVE: [argc, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9]
+        CWD: [cwd]
+        PATH: [item, name, inode, dev, mode, ouid, ogid, rdev, nametype, OUID, OGID]
+        PROCTITLE: [proctitle]
+        SOCKADDR: [saddr, SADDR, saddr_fam, laddr, lport]
+      only: [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, argc, item, nametype, ouid, ogid, rdev]
 
   # ---- Máy chủ web: apache, nginx sinh lớp HTTP Activity (4002) ----
   # SigmaHQ viết cả đường dẫn lẫn tham số vào cs-uri-query và cs-uri-stem, nên cả hai tìm trên URL trọn vẹn.

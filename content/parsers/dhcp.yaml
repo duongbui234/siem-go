@@ -1,0 +1,240 @@
+# Máy chủ DHCP: ISC dhcpd và dnsmasq (dnsmasq-dhcp), qua syslog. Đã thử với dòng thật của ISC dhcpd 4.4.3 và dnsmasq 2.91,
+# trừ DHCPRELEASE, DHCPINFORM của dhcpd (viết theo tài liệu, chưa thử).
+#
+# Mỗi thông điệp DHCP thành một sự kiện DHCP Activity 4004; activity là loại thông điệp (1 Discover, 2 Offer, 3 Request,
+# 4 Decline, 5 Ack, 6 Nak, 7 Release, 8 Inform). src_endpoint là máy xin địa chỉ, dst_endpoint là máy chủ DHCP khi dòng
+# nêu nó, device.hostname là máy ghi log. Câu tìm của siem-go không đọc được địa chỉ MAC và tên máy khách ở chỗ OCSF của
+# chúng, nên chúng ở unmapped.mac và unmapped.client_hostname. Dòng DHCP của dhclient (phía máy khách) không đọc ở đây: máy khách không phải nguồn đáng tin về ai được
+# cấp gì.
+#
+# Một nguồn nhận cả DNS lẫn DHCP của dnsmasq thì dùng parser dnsmasq, nó gộp các ca ở đây.
+id: dhcp
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+# Tên máy do máy xin địa chỉ tự đặt, chữ gì cũng được. Phần regex quanh tên tham lam, nên ") via " cuối cùng là cái của
+# dhcpd: tên máy không giả được cổng mạng hay ghi chú.
+cases:
+  # ---- ISC dhcpd ----
+  - name: isc-discover
+    when: {field: msg, regex: '^DHCPDISCOVER from (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?:: (?P<ghi_chu>.*))?$'}
+    class: 4004
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: isc-offer
+    when: {field: msg, regex: '^DHCPOFFER on (?P<ip>[0-9.]+) to (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?:: .*)?$'}
+    class: 4004
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: isc-request
+    when: {field: msg, regex: '^DHCPREQUEST for (?P<ip>[0-9.]+)(?: \((?P<may_chu>[0-9.]+)\))? from (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?:: (?P<ghi_chu>.*))?$'}
+    class: 4004
+    activity: 3
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      dst_endpoint.ip: {from: may_chu, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: isc-ack
+    when: {field: msg, regex: '^DHCPACK on (?P<ip>[0-9.]+) to (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?:: .*)?$'}
+    class: 4004
+    activity: 5
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  # Trả lời DHCPINFORM viết ngược thứ tự.
+  - name: isc-ack-inform
+    when: {field: msg, regex: '^DHCPACK to (?P<ip>[0-9.]+) \((?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})\) via (?P<cong>[^\s:]+)$'}
+    class: 4004
+    activity: 5
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: isc-nak
+    when: {field: msg, regex: '^DHCPNAK on (?P<ip>[0-9.]+) to (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \(.*\))? via (?P<cong>[^\s:]+)(?:: .*)?$'}
+    class: 4004
+    activity: 6
+    set:
+      severity_id: {const: 2}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: isc-decline
+    when: {field: msg, regex: '^DHCPDECLINE of (?P<ip>[0-9.]+) from (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?:: (?P<ghi_chu>.*))?$'}
+    class: 4004
+    activity: 4
+    set:
+      severity_id: {const: 2}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: isc-release
+    when: {field: msg, regex: '^DHCPRELEASE of (?P<ip>[0-9.]+) from (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: \((?P<ten_may>.*)\))? via (?P<cong>[^\s:]+)(?: \((?P<ghi_chu>(?:not )?found)\))?$'}
+    class: 4004
+    activity: 7
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: isc-inform
+    when: {field: msg, regex: '^DHCPINFORM from (?P<ip>[0-9.]+) via (?P<cong>[^\s:]+)$'}
+    class: 4004
+    activity: 8
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: ISC dhcpd}
+      unmapped.interface: {from: cong}
+  # ---- dnsmasq-dhcp: "DHCPxxx(cổng) [địa-chỉ] MAC [tên máy hay ghi chú]", có khoảng trắng thừa ở cuối dòng ----
+  - name: dnsmasq-discover
+    when: {field: msg, regex: '^(?:\d+ )?DHCPDISCOVER\((?P<cong>[^)\s]+)\)(?: (?P<ip>[0-9.]+))? (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: (?P<ghi_chu>.*?))?\s*$'}
+    class: 4004
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: dnsmasq-offer
+    when: {field: msg, regex: '^(?:\d+ )?DHCPOFFER\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})\s*$'}
+    class: 4004
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: dnsmasq-request
+    when: {field: msg, regex: '^(?:\d+ )?DHCPREQUEST\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})\s*$'}
+    class: 4004
+    activity: 3
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  # Chữ sau MAC của ACK là tên máy; của NAK, DECLINE, RELEASE là lý do.
+  - name: dnsmasq-ack
+    when: {field: msg, regex: '^(?:\d+ )?DHCPACK\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: (?P<ten_may>\S+))?\s*$'}
+    class: 4004
+    activity: 5
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten_may}
+      unmapped.client_hostname: {from: ten_may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: dnsmasq-nak
+    when: {field: msg, regex: '^(?:\d+ )?DHCPNAK\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: (?P<ghi_chu>.*?))?\s*$'}
+    class: 4004
+    activity: 6
+    set:
+      severity_id: {const: 2}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: dnsmasq-decline
+    when: {field: msg, regex: '^(?:\d+ )?DHCPDECLINE\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: .*?)?\s*$'}
+    class: 4004
+    activity: 4
+    set:
+      severity_id: {const: 2}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  - name: dnsmasq-release
+    when: {field: msg, regex: '^(?:\d+ )?DHCPRELEASE\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})(?: (?P<ghi_chu>.*?))?\s*$'}
+    class: 4004
+    activity: 7
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+      unmapped.dhcp_note: {from: ghi_chu}
+  - name: dnsmasq-inform
+    when: {field: msg, regex: '^(?:\d+ )?DHCPINFORM\((?P<cong>[^)\s]+)\) (?P<ip>[0-9.]+) (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5})\s*$'}
+    class: 4004
+    activity: 8
+    set:
+      severity_id: {const: 1}
+      src_endpoint.ip: {from: ip, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.mac: {from: mac}
+      unmapped.interface: {from: cong}
+  # ---- Vận hành của hai máy chủ: đọc được, chưa có lớp (ADR-0050) ----
+  - name: isc-van-hanh
+    when:
+      - {field: app, eq: dhcpd}
+      - {field: msg, regex: '^(?:Wrote \d+ |reuse_lease: |Abandoning IP address |Listening on |Sending on |Server starting service)'}
+    class: 0
+  - name: dnsmasq-dhcp-van-hanh
+    when:
+      - {field: app, eq: dnsmasq-dhcp}
+      - {field: msg, regex: '^DHCP, '}
+    class: 0

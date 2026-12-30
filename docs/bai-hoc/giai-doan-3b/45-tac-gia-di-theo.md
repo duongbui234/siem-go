@@ -99,7 +99,7 @@ func inline(s string) string {
 ## Vì sao không làm cách khác
 
 - **Tra luật lúc hiển thị** thay vì chép hai cột. Không cần migration. Đổi lại cảnh báo của luật đã gỡ mất tên tác giả, và webhook gửi đi không mang gì.
-- **Một nút "bật cả kho".** Nhanh cho người dùng, nhưng 2.832 luật chưa ai đọc sẽ kêu cùng lúc và người trực tắt hết. ADR-0058 cấm.
+- **Một nút "bật cả kho".** Nhanh cho người dùng, nhưng 2.886 luật chưa ai đọc sẽ kêu cùng lúc và người trực tắt hết. ADR-0058 cấm.
 - **Cổng xét theo nội dung** (so câu truy vấn với kho) thay vì theo mã. Chặn được việc chép luật sang mã khác. Đổi lại phải định nghĩa "giống nhau", mà người muốn lách chỉ cần thêm một dấu cách. Cổng này chặn nhầm lẫn, không chặn người cố ý.
 - **`content import` ghi từng tệp một**, tệp sai thì bỏ qua. Người viết tưởng 20 luật đã vào khi chỉ có 19. Ở đây kiểm hết rồi mới ghi.
 

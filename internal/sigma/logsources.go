@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,8 +64,19 @@ type source struct {
 	Fields       map[string]fieldSpec `yaml:"fields"`
 	Moved        []moved              `yaml:"moved"`
 	Unsearchable map[string]string    `yaml:"unsearchable"`
+	Records      *records             `yaml:"records"`
 
 	unmapped map[string]bool // Unmapped dạng tập
+}
+
+// records nói một loại log ghi một việc thành nhiều dòng, mỗi dòng một loại bản ghi chỉ mang một phần trường (auditd).
+// siem-go không ghép các dòng đó (ADR-0036 mục 7), nên bộ dịch dùng bảng này để nhận ra luật đòi trường của hai loại bản
+// ghi: luật như vậy không bao giờ kêu. Mọi tên đều là tên trường trong danh sách unmapped của mục.
+type records struct {
+	Field  string              `yaml:"field"`  // trường nói loại của dòng
+	Common []string            `yaml:"common"` // trường mà loại nào cũng có, gồm Field
+	Kinds  map[string][]string `yaml:"kinds"`  // loại bản ghi → trường riêng của nó
+	Only   []string            `yaml:"only"`   // trường mà loại không nêu ở kinds không bao giờ mang
 }
 
 // fieldSpec là chỗ tìm của một trường Sigma không nằm ở unmapped.<tên>.
@@ -105,6 +118,48 @@ func ParseSources(data []byte) (Sources, error) {
 		out.byKey[s.LogSource] = s
 	}
 	return out, nil
+}
+
+// groups chia sự kiện của một mục có records thành từng loại bản ghi, để hỏi query.Plan.CanMatch từng loại một. Loại nêu ở
+// kinds biết giá trị của trường loại và chỉ mang trường chung cùng trường riêng của nó; nhóm cuối gom mọi loại còn lại: mang
+// mọi trường trừ Only, và giá trị loại của nó không biết, chỉ biết không phải loại nào ở kinds. Trường ngoài unmapped thì nhóm nào cũng "có thể có": bảng không nói về
+// chúng, và nói "không" sai thì bỏ mất một luật chạy được. Thứ tự nhóm không đổi giữa hai lần gọi.
+func (s *source) groups() []query.Group {
+	r := s.Records
+	set := func(lists ...[]string) map[string]bool {
+		out := map[string]bool{}
+		for _, list := range lists {
+			for _, name := range list {
+				out[name] = true
+			}
+		}
+		return out
+	}
+	has := func(carries func(string) bool) func(string) bool {
+		return func(name string) bool {
+			field, ok := strings.CutPrefix(name, "unmapped.")
+			return !ok || carries(field)
+		}
+	}
+	kinds := slices.Sorted(maps.Keys(r.Kinds))
+	out := make([]query.Group, 0, len(kinds)+1)
+	for _, kind := range kinds {
+		own := set(r.Common, r.Kinds[kind])
+		out = append(out, query.Group{
+			Has:   has(func(field string) bool { return own[field] }),
+			Value: func(name string) (string, bool) { return kind, name == "unmapped."+r.Field },
+		})
+	}
+	only := set(r.Only)
+	return append(out, query.Group{
+		Has: has(func(field string) bool { return !only[field] }),
+		Excluded: func(name string) []string {
+			if name == "unmapped."+r.Field {
+				return kinds
+			}
+			return nil
+		},
+	})
 }
 
 // check kiểm một mục và dựng tập tra của nó.
@@ -154,6 +209,40 @@ func (s *source) check() error {
 		}
 		if !windowsName.MatchString(m.Field) || len(m.Events) == 0 || m.To != "" && !query.KnownField(m.To) {
 			return fmt.Errorf("moved %s: needs a field name, events and a known target or none", m.Field)
+		}
+	}
+	return s.checkRecords()
+}
+
+// checkRecords kiểm khoá records của một mục, nếu có. Gọi sau khi check đã dựng s.unmapped và kiểm bộ lọc. Đòi mọi tên
+// nằm trong unmapped, và bộ lọc của mục phải cho mọi nhóm đi qua: bộ lọc loại cả một loại bản ghi thì câu trả lời
+// "không dòng nào khớp" là do bảng sai, không do luật.
+func (s *source) checkRecords() error {
+	r := s.Records
+	if r == nil {
+		return nil
+	}
+	if len(r.Kinds) == 0 || !slices.Contains(r.Common, r.Field) {
+		return errors.New("records: needs kinds, and field must be one of the common fields")
+	}
+	names := slices.Concat(r.Common, r.Only)
+	for _, list := range r.Kinds {
+		names = append(names, list...)
+	}
+	for _, name := range names {
+		if !s.unmapped[name] {
+			return fmt.Errorf("records: %q is not in the unmapped list", name)
+		}
+	}
+	for _, f := range s.Filter {
+		plan, err := query.Compile(f)
+		if err != nil {
+			return fmt.Errorf("filter %q: %w", f, err)
+		}
+		for _, g := range s.groups() {
+			if !plan.CanMatch(g) {
+				return fmt.Errorf("records: filter %q excludes a kind of record", f)
+			}
 		}
 	}
 	return nil

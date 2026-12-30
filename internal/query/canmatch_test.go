@@ -1,8 +1,10 @@
 package query_test
 
 import (
+	"encoding/json"
 	"strconv"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/duongbui234/siem-go/internal/query"
 )
@@ -79,6 +81,84 @@ func TestPlan_CanMatch_UnknownGroup(t *testing.T) {
 	}
 }
 
+// TestPlan_CanMatch_KnownValue kiểm nhóm biết giá trị của một trường: phép so trên trường đó có câu trả lời chắc chắn,
+// kể cả dưới NOT, và không trường nào khác bị ảnh hưởng. Đây là nhóm "một loại bản ghi" mà bộ dịch Sigma dựng cho auditd.
+func TestPlan_CanMatch_KnownValue(t *testing.T) {
+	t.Parallel()
+	group := query.Group{
+		Has:   func(name string) bool { return name == "unmapped.type" || name == "unmapped.a0" },
+		Value: func(name string) (string, bool) { return "EXECVE", name == "unmapped.type" },
+	}
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{`unmapped.type=EXECVE`, true},
+		{`unmapped.type=execve`, true},
+		{`unmapped.type=PATH`, false},
+		{`unmapped.type IN (PATH, SYSCALL)`, false},
+		{`unmapped.type IN (PATH, EXECVE)`, true},
+		{`NOT unmapped.type=EXECVE`, false},
+		{`unmapped.type!=PATH`, true},
+		{`unmapped.type=PATH OR unmapped.a0=cat`, true},
+		{`unmapped.type=EXECVE unmapped.name=x`, false},
+		{`unmapped.type=EXECVE NOT unmapped.a0=cat`, true},
+		{`parser=auditd unmapped.type=EXECVE`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.src, func(t *testing.T) {
+			t.Parallel()
+			p, err := query.Compile(tt.src)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v", tt.src, err)
+			}
+			if got := p.CanMatch(group); got != tt.want {
+				t.Errorf("CanMatch(%q) = %v, want %v", tt.src, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlan_CanMatch_ExcludedValues kiểm nhóm chỉ biết những giá trị nó không mang: "=" và IN trên đúng các giá trị đó sai
+// chắc, còn mọi phép có thể khớp một giá trị khác thì vẫn là "chưa biết".
+func TestPlan_CanMatch_ExcludedValues(t *testing.T) {
+	t.Parallel()
+	group := query.Group{Excluded: func(name string) []string {
+		if name == "unmapped.type" {
+			return []string{"EXECVE", "PATH"}
+		}
+		return nil
+	}}
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{`unmapped.type=execve`, false},
+		{`unmapped.type IN (PATH, EXECVE)`, false},
+		{`unmapped.type IN (PATH, USER_CMD)`, true},
+		{`unmapped.type=USER_CMD`, true},
+		{`unmapped.type!=PATH`, true},
+		{`NOT unmapped.type!=PATH`, false},
+		{`NOT unmapped.type=PATH`, true},
+		{`unmapped.type=EXECVE OR unmapped.a=x`, true},
+		{`unmapped.type CONTAINS EXEC`, true},
+		{`unmapped.type="EXEC*"`, true},
+		{`unmapped.a=EXECVE`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.src, func(t *testing.T) {
+			t.Parallel()
+			p, err := query.Compile(tt.src)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v", tt.src, err)
+			}
+			if got := p.CanMatch(group); got != tt.want {
+				t.Errorf("CanMatch(%q) = %v, want %v", tt.src, got, tt.want)
+			}
+		})
+	}
+}
+
 // FuzzCanMatch kiểm tính chất duy nhất mà người gọi dựa vào: một dòng khớp bộ lọc thì nhóm của nó phải "khớp được".
 // Sai chiều này là báo một luật đang kêu được thành luật thiếu dữ liệu.
 func FuzzCanMatch(f *testing.F) {
@@ -101,8 +181,17 @@ func FuzzCanMatch(f *testing.F) {
 		r.Values[query.FieldClassUID] = strconv.FormatUint(uint64(class), 10)
 		r.Values[query.FieldParser] = parser
 		r.Values[query.FieldUserName] = user
+		// Dựng unmapped bằng JSON thật: dòng phải mang đúng giá trị mà nhóm nói. strconv.Quote viết "\x.." là thứ JSON không
+		// đọc, và byte không phải UTF-8 thì JSON không chở được.
+		if !utf8.ValidString(extra) {
+			return
+		}
 		if extra != "" {
-			r.Values[query.FieldUnmapped] = `{"a":` + strconv.Quote(extra) + `}`
+			doc, err := json.Marshal(map[string]string{"a": extra})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			r.Values[query.FieldUnmapped] = string(doc)
 		}
 		if !p.MatchRow(r) {
 			return
@@ -115,6 +204,27 @@ func FuzzCanMatch(f *testing.F) {
 			field, known := query.FieldByName(name)
 			return known && r.Values[field] != ""
 		}}
+		// Cho nhóm biết cả giá trị ở nửa số lần: nói đúng giá trị thì cũng không được loại dòng này.
+		if class%2 == 0 {
+			g.Value = func(name string) (string, bool) {
+				switch {
+				case name == "unmapped.a" && extra != "":
+					return extra, true
+				case name == "user.name" && user != "":
+					return user, true
+				}
+				return "", false
+			}
+		}
+		// Hay những giá trị dòng này không mang.
+		if class%3 == 0 {
+			g.Excluded = func(name string) []string {
+				if name == "unmapped.a" {
+					return []string{extra + "x", "y" + extra}
+				}
+				return []string{user + "x", "y" + user}
+			}
+		}
 		if !p.CanMatch(g) {
 			t.Errorf("row matches %q but CanMatch is false (class %d, parser %q, user %q, extra %q)", src, class, parser, user, extra)
 		}

@@ -752,7 +752,7 @@ func TestSigma_Skips(t *testing.T) {
 	}{
 		{"loại log lạ", sigmaRule("{product: linux, category: process_creation}", sel), sigma.ReasonUnknownLogsource},
 		{"loại bản ghi DNS chưa tìm được", sigmaRule("{category: dns}", "sel: {record_type: TXT}\ncondition: sel"), sigma.ReasonUnsearchableField},
-		{"auditd chưa có parser", sigmaRule("{product: linux, service: auditd}", "sel: {type: EXECVE}\ncondition: sel"), sigma.ReasonUnknownLogsource},
+		{"auditd: name của PATH trên EXECVE", sigmaRule(auditd, "sel: {type: EXECVE, name: /etc/shadow}\ncondition: sel"), sigma.ReasonNeverOneRecord},
 		{"trường lạ", sigmaRule(processCreation, "sel: {TargetObject: x}\ncondition: sel"), sigma.ReasonUnknownField},
 		{"tên trường có dấu chấm", sigmaRule("{product: windows, service: system}", "sel: {a.b: x}\ncondition: sel"), sigma.ReasonUnknownField},
 		{"trường không tìm được", sigmaRule(processCreation, "sel: {ProcessId: 4}\ncondition: sel"), sigma.ReasonUnsearchableField},

@@ -95,7 +95,7 @@ Chỗ đứng được xét lúc biên dịch: `windows_event` đứng một mì
 | Bộ đọc | Đọc | Tên trường | Luật riêng |
 |---|---|---|---|
 | `json` | Một đối tượng JSON, đọc theo từng token (giữ thứ tự khoá, không dựng cây) | Đối tượng lồng nối bằng `.` (`alert.signature_id`); mảng giữ nguyên chuỗi JSON; `null` là vắng; số giữ nguyên chữ | Đây là `TestDecl_DottedKeyConflict`: `{"a.b":1,"a":{"b":2}}` cho `a.b=1`, `a.b_2=2`, không mất gì |
-| `kv` | `khoá=giá-trị`, cách nhau bằng một byte `sep`; giá trị được bọc `"…"` hay `'…'` | Tên khoá | Bỏ `<PRI>` đứng đầu; mẩu không có `=` thì bỏ qua (dòng gốc vẫn còn) |
+| `kv` | `khoá=giá-trị`, cách nhau bằng một byte `sep`; giá trị được bọc `"…"` hay `'…'` | Tên khoá | Bỏ `<PRI>` đứng đầu; mẩu không có `=` thì bỏ qua (dòng gốc vẫn còn). Khi `sep` là dấu cách, byte `0x1D` (auditd `ENRICHED` chèn trước phần diễn giải) cũng ngăn hai cặp; sau nháy đóng còn nhận chữ `#035`, là cách rsyslog viết byte đó khi nhận qua socket hay mạng (đã thử với 8.2504). Dấu `'` dính chữ sau nó, trong một giá trị bọc `'…'`, là chữ của giá trị (auditd không thoát `'`); với `"` thì vẫn là lỗi |
 | `csv` | Một bản ghi CSV (`encoding/csv`, `LazyQuotes`) | Theo `columns`; cột thừa hay không khai là `c1`, `c2`, … | Số cột thay đổi được (pfSense) |
 | `cef` | `CEF:0\|…\|…` và phần mở rộng `k=v` mà giá trị có thể chứa dấu cách | `deviceVendor`, `deviceProduct`, `deviceVersion`, `signatureId`, `name`, `severity`, rồi khoá của phần mở rộng | Tìm chữ `CEF:` trong **cả dòng**, không trong `msg`: header RFC 3164 của thiết bị làm `syslog` nuốt chữ `CEF` làm tên ứng dụng |
 | `leef` | `LEEF:1.0` và `2.0`; dấu cách thuộc tính là tab, hoặc dấu khai trong header 2.0 (ký tự hay `x09`) | `vendor`, `product`, `productVersion`, `eventId`, rồi thuộc tính | Như `cef` |
@@ -164,8 +164,8 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 | `fortigate` | `[syslog, kv]` | `type=traffic` 4001; quản trị đăng nhập 3002; còn lại 0 | Giờ: `eventtime`, không có thì header syslog (dưới) |
 | `pfsense` | `[syslog, csv]` | `filterlog` 4001 | Dạng BSD của pfSense không gửi tên máy (dưới) |
 | `suricata` | `[syslog, json]` | `flow`, `netflow` 4001; `dns` 4003; cảnh báo IDS và còn lại 0 | DNS có hai dạng (dưới) |
-| `bind`, `dnsmasq` | `syslog` + `regex` | 4003 | `query.hostname` phải tìm được (ADR-0057) |
-| `dhcp` (ISC và dnsmasq) | `syslog` + `regex` | 4004 | |
+| `bind`, `dnsmasq` | `syslog` + `regex` | 4003 | `query.hostname` phải tìm được (ADR-0057); `dnsmasq` `include` các ca của `dhcp` (dưới) |
+| `dhcp` (ISC và dnsmasq) | `syslog` + `regex` | 4004 | Activity là loại thông điệp: mỗi loại một ca (dưới) |
 | `auditd` | `[syslog, kv]` | `USER_LOGIN`, `USER_AUTH` 3002; còn lại 0 | Mỗi dòng một sự kiện (ADR-0036 mục 7); tài liệu của parser nói rõ. Phần `msg='…'` đọc bằng một `kv` thứ hai (`from: msg_2`, vì `msg=audit(…)` đứng trước) |
 | `powershell` | `windows_event` | 0; `ScriptBlockText` ở `unmapped` | Script có thể chứa mật khẩu: bước che áp cho nó (dưới). Fluent Bit thu thêm `Microsoft-Windows-PowerShell/Operational` và `Windows PowerShell` |
 | `windows-system` | `windows_event` | 0 | Fluent Bit thu thêm `System` |
@@ -176,6 +176,13 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 - *pfSense.* Gói `syslog` nhận thêm "giờ `tên[pid]:`" không có tên máy, không cần tuỳ chọn: tên máy không chứa `[` nên không nhập nhằng, và trước đó dòng như vậy là lỗi (`syslog3164` lên 1.2.0). Chín cột đầu có tên, phần sau theo vị trí (`c10`, …) vì đổi theo phiên bản IP. Ca lớp 0 chỉ nhận chương trình của pfSense; với chúng `csv` cắt thông điệp thành `unmapped.rulenr`, `c2`, …
 - *Suricata.* Suricata 7 ghi `dns.rrname`; Suricata 8 (version 3) ghi mảng `dns.queries`, đọc tên đầu tiên bằng `regex` trên chuỗi JSON của mảng, và bản trả lời có `src_ip` là máy chủ DNS nên hai đầu được đảo ([ghi chú đổi dạng DNS của Suricata 8](https://docs.suricata.io/en/suricata-8.0.2/upgrade/8.0-dns-logging-changes.html)).
 - Sự kiện lớp 0 không ghi được giờ riêng (ADR-0050): cảnh báo IDS và log UTM không có header syslog mang giờ nhận (TD-106).
+
+**DNS, DHCP, auditd** (ticket 41). BIND, dnsmasq và ISC dhcpd đã thử với dòng thật của bản 9.20, 2.91, 4.4.3; auditd chỉ có dòng viết tay (TD-114).
+
+- *BIND.* Đọc cả syslog lẫn dòng của tệp log named (giờ lấy từ dòng). Truy vấn là activity 1, `query failed` là activity 2; truy vấn bị từ chối, chép vùng (`AXFR`, `IXFR`) và chép vùng hỏng là activity 1 với `status_id`. named không ghi dòng cho câu trả lời bình thường.
+- *dnsmasq.* Câu hỏi là activity 1, câu trả lời (`reply`, `cached`, `config`, tệp hosts) là activity 2 với `unmapped.answer`. `forwarded` là chính câu hỏi đó đi tiếp, trả lời tra ngược (tên là địa chỉ) và `reply error` không nêu tên: cả ba là lớp 0. Chỉ `log-queries=extra` cho dòng trả lời biết máy hỏi.
+- *DHCP.* `activity_id` theo OCSF: 1 Discover, 2 Offer, 3 Request, 4 Decline, 5 Ack, 6 Nak, 7 Release, 8 Inform. `src_endpoint` là máy xin địa chỉ, MAC ở `unmapped.mac`. Dòng của `dhclient` (phía máy khách) không đọc.
+- *auditd.* `USER_AUTH`, `USER_LOGIN` có `res` thành 3002: tên người từ `acct`, không có thì từ `ID` của phần diễn giải. Đăng nhập được mà bản `RAW` chỉ có `id=` thì ở lại lớp 0. Mọi trường của dòng ở `unmapped` với đúng tên auditd đặt. Một lần đăng nhập SSH sinh cả hai loại bản ghi nên bị đếm hai lần (TD-115).
 
 **Kênh PowerShell và System.** `windows` 1.2.0 `include` cả hai, nên nguồn máy Windows vẫn khai một parser; hai ca chỉ nhận đúng kênh (và, với `Operational`, đúng bên phát), như mọi ca lớp 0 của Windows ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.10).
 
@@ -260,6 +267,7 @@ AND NOT (unmapped.ParentImage ENDSWITH "\\ccmexec.exe"
 | `windows/ps_script`, `ps_module`, `ps_classic_start`, … | Kênh PowerShell và mã | Danh sách đóng |
 | `windows` theo `service` (`security`, `system`, …) | Kênh. Riêng `security` nhận thêm sự kiện 1102, vì parser đưa kênh của nó vào `log_name` | **Qua thẳng:** tên nào cũng là `unmapped.<tên>`, trừ hai bảng dưới |
 | `dns` | `class_uid=4003` | `query` → `query.hostname`; `record_type`, `answer` chưa tìm được |
+| `linux/auditd` (`service`) | `parser="auditd"` | Danh sách đóng, đúng bằng tập `unmapped` mà parser khai (test kiểm cả hai chiều); `records` chia theo `type` (dưới) |
 | `webserver` | `class_uid=4002` | `cs-uri`, `c-uri`, `cs-uri-query`, `c-uri-query` → `http_request.url.url_string`; `cs-uri-stem` cũng vậy, chỉ so phần trước `?`; `sc-status` → `http_response.code`; `c-ip`, `cs-username`. `cs-method`, user agent, referrer chưa tìm được (TD-78) |
 
 `ProcessId`, `ParentProcessId`, `GrandParentImage` không có chỗ tìm, nên không dịch ở `process_creation`.
@@ -269,11 +277,11 @@ Hai chỗ "qua thẳng" sai nếu làm thẳng, mỗi chỗ một bảng trong `
 - **`moved`.** Parser chuyển vài trường vào cột ở một số mã sự kiện và không để lại trong `unmapped` (`TargetUserName` → `user.name` ở 4624, 4625, 4720; `IpAddress` → `src_endpoint.ip`; …). Câu tìm cả hai chỗ, chỗ ở cột kèm điều kiện mã sự kiện. Cột không đọc được thì ghi vào `Notes`.
 - **Tên có dấu cách (`windefend`).** XML của Defender ghi `Threat Name`, bộ đọc đổi thành `Threat_Name`, luật Sigma viết `ThreatName`. Bảng tìm cả hai cách viết. `New Value` và `Old Value` (mã 5007) lấy theo trí nhớ về lược đồ của Defender, chưa có mẫu thật.
 
-Chưa có mục `linux/auditd` (chưa có parser, ticket 41); luật của loại này nhận `unknown_logsource`. Người thêm mục đó phải thêm cả lý do `never_one_record` dùng `CanMatch`.
+**Một việc nhiều dòng (`records`).** auditd ghi một lần chạy lệnh thành các dòng `SYSCALL`, `EXECVE`, `CWD`, `PATH`, `PROCTITLE` cùng số hiệu, và siem-go không ghép chúng (ADR-0036 mục 7). Mục `linux/auditd` khai trường riêng của từng loại; bộ dịch hỏi `CanMatch` với từng loại, và với một nhóm "mọi loại còn lại". Không loại nào thoả được thì `never_one_record`. Luật dịch được luôn mang một ghi chú: điều kiện đòi hai loại bản ghi không bao giờ đúng, và phần loại trừ dựa vào bản ghi khác không loại được gì. Trên 53 luật `linux/auditd` của SigmaHQ `r2026-07-01`, cả 53 dịch được (đo 30/12/2026; chưa đo trên log thật). Hai chỗ luật dịch được mà có thể không bao giờ kêu: giá trị auditd mã hex (tham số có dấu cách), và số hiệu lời gọi hệ thống so với tên khi log ở dạng `RAW`.
 
 **Ghi công không bao giờ bị cắt.** `author` quá 200 ký tự (trần của tệp luật) thì không dịch; bản ghim dài nhất 189. `falsepositives` thành `ignore_when` và được cắt ở 500 (một luật).
 
-**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch sẽ dùng nó cho auditd khi có parser (luật đòi trường của hai loại bản ghi không bao giờ kêu: `never_one_record`), trang độ phủ dùng nó ở mục 3.6. Hôm nay chưa nơi nào gọi. Lá `CanMatch` hỏi là `source_id`, `raw_data`, `event_id` và các cột số mà 0 là có giá trị thì coi là luôn có.
+**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không"; ticket 41 thêm giá trị mà cả nhóm cùng mang (`Value`) và những giá trị cả nhóm không mang (`Excluded`), để nói được "loại bản ghi". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch dùng nó cho auditd (`never_one_record`, trên), trang độ phủ dùng nó ở mục 3.6. Lá `CanMatch` hỏi là `source_id`, `raw_data`, `event_id` và các cột số mà 0 là có giá trị thì coi là luôn có.
 
 Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-0057), để mọi thay đổi của `internal/query` trong đợt nằm ở một ticket. ADR-0057 đã chấp nhận (30/12/2026), nên dòng `dns` ở bảng trên được giữ.
 
@@ -299,7 +307,7 @@ scripts/sigma-verify.sh      tải mẫu theo commit, kiểm SHA-256, chạy ph�
 
 Luật trong kho **không** phải "luật đi kèm" của F-21: chúng không có mẫu trong repo và một phần không có mã ATT&CK. Thay vào đó chúng ở `draft` và phải qua cổng rời nháp (mục 3.5).
 
-**Số đo của bản ghim** (SigmaHQ r2026-07-01): dịch được 2.832 trên 2.928 luật thuộc loại log đã có parser (96,7%); cả kho 3.749 tệp, bỏ 917, trong đó 820 thuộc loại log chưa có. Trong 450 luật đã dịch có mẫu, 447 kêu (99,3%). Ba luật không kêu: hai luật SigmaHQ đã sửa sau thẻ đã ghim, một luật bị phần che bí mật giấu dòng lệnh (T-84).
+**Số đo của bản ghim** (SigmaHQ r2026-07-01): dịch được 2.886 trên 2.982 luật thuộc loại log đã có parser (96,7%); cả kho 3.749 tệp, bỏ 863, trong đó 766 thuộc loại log chưa có. Ticket 41 thêm `linux/auditd`: 54 trên 54 luật dịch được; bộ mẫu của SigmaHQ không có sự kiện auditd nào được chạy, nên số kêu đúng không đổi. Trong 450 luật đã dịch có mẫu, 447 kêu (99,3%). Ba luật không kêu: hai luật SigmaHQ đã sửa sau thẻ đã ghim, một luật bị phần che bí mật giấu dòng lệnh (T-84).
 
 Câu được phép viết: "dịch được N trên M, SigmaHQ r2026-07-01".
 

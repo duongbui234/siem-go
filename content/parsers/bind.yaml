@@ -1,0 +1,104 @@
+# BIND 9 (named): log truy vấn và các dòng nói về truy vấn, qua syslog hay đọc tệp log của chính named. Bật bằng
+# "querylog yes;" trong options, và gửi các category queries, query-errors, security, xfer-out tới syslog hay ra tệp
+# (print-time, print-category, print-severity đều được). Đã thử với dòng thật của BIND 9.20 (queries, query failed,
+# AXFR); bản 9.16 trở về trước ghi "denied" thay cho "query failed", đọc theo tài liệu, chưa thử.
+#
+# Truy vấn và trả lời lỗi thành DNS Activity 4003; tên miền tìm bằng query.hostname. named KHÔNG ghi một dòng cho câu trả
+# lời bình thường, nên "không có dòng lỗi" không nói câu hỏi đó được trả lời. Vài thông điệp vận hành là "đọc được, chưa
+# có lớp"; phần còn lại (hầu hết là dòng lúc khởi động) mang parse_error.
+id: bind
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+# Các ca cùng một đầu dòng: giờ của tệp log named (khi đọc tệp), category, severity, "client @0x… địa-chỉ#cổng (tên):" và
+# view. YAML không cho alias nên đầu đó chép lại ở từng ca. Tên trong ngoặc không có dấu cách (named viết dấu cách thành
+# \032), nên người hỏi không chèn được chữ nào vào phần sau.
+cases:
+  - name: hoi
+    when: {field: msg, regex: '^(?:(?P<gio>\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) )?(?:[a-z-]+: (?:critical|error|warning|notice|info|debug \d+): )?client (?:@0x[0-9a-f]+ )?(?P<ip>[0-9A-Fa-f.:]+)(?:%[^#\s]*)?#(?P<port>\d+)(?:/key \S+)?(?: \(\S*\))?: (?:view (?P<view>\S+): )?query: (?P<ten>\S+) (?P<lop>\S+) (?P<loai>\S+)(?: (?P<co>[-+]\S*))?(?: \((?P<may_chu>[0-9A-Fa-f.:]+)\))?(?: \[.*\])?$'}
+    class: 4003
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      time: {from: gio, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      dst_endpoint.ip: {from: may_chu, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: BIND}
+      unmapped.query_type: {from: loai}
+      unmapped.query_flags: {from: co}
+      unmapped.view: {from: view}
+  # "query failed (REFUSED) for x/IN/A at query.c:…": named từ chối hay không trả lời được. Tên có thể chứa "/", nên lớp
+  # và loại được đọc từ cuối.
+  - name: hong
+    when: {field: msg, regex: '^(?:(?P<gio>\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) )?(?:[a-z-]+: (?:critical|error|warning|notice|info|debug \d+): )?client (?:@0x[0-9a-f]+ )?(?P<ip>[0-9A-Fa-f.:]+)(?:%[^#\s]*)?#(?P<port>\d+)(?:/key \S+)?(?: \(\S*\))?: (?:view (?P<view>\S+): )?query failed \((?P<rcode>[A-Za-z0-9 ]+)\) for (?P<ten>\S+)/[A-Z0-9]+/(?P<loai>[A-Z0-9-]+) at \S+$'}
+    class: 4003
+    activity: 2
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 1}
+      time: {from: gio, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: BIND}
+      unmapped.query_type: {from: loai}
+      unmapped.rcode: {from: rcode}
+      unmapped.view: {from: view}
+  - name: tu-choi
+    when: {field: msg, regex: '^(?:(?P<gio>\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) )?(?:[a-z-]+: (?:critical|error|warning|notice|info|debug \d+): )?client (?:@0x[0-9a-f]+ )?(?P<ip>[0-9A-Fa-f.:]+)(?:%[^#\s]*)?#(?P<port>\d+)(?:/key \S+)?(?: \(\S*\))?: (?:view (?P<view>\S+): )?(?:query(?: \(cache\))?|zone transfer) ''(?P<ten>\S+)/(?P<loai>[A-Z0-9-]+)/[A-Z0-9]+'' denied(?: \(.*\))?$'}
+    class: 4003
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: gio, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: BIND}
+      unmapped.query_type: {from: loai}
+      unmapped.view: {from: view}
+  # Chép cả vùng (AXFR, IXFR) lộ mọi tên trong vùng đó, nên đáng tìm được.
+  - name: chuyen-vung
+    when: {field: msg, regex: '^(?:(?P<gio>\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) )?(?:[a-z-]+: (?:critical|error|warning|notice|info|debug \d+): )?client (?:@0x[0-9a-f]+ )?(?P<ip>[0-9A-Fa-f.:]+)(?:%[^#\s]*)?#(?P<port>\d+)(?:/key \S+)?(?: \(\S*\))?: (?:view (?P<view>\S+): )?transfer of ''(?P<ten>\S+)/[A-Z0-9]+'': (?P<loai>AXFR|IXFR)(?:-style IXFR)? started'}
+    class: 4003
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 2}
+      time: {from: gio, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: BIND}
+      unmapped.query_type: {from: loai}
+      unmapped.view: {from: view}
+  - name: chuyen-vung-hong
+    when: {field: msg, regex: '^(?:(?P<gio>\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3}) )?(?:[a-z-]+: (?:critical|error|warning|notice|info|debug \d+): )?client (?:@0x[0-9a-f]+ )?(?P<ip>[0-9A-Fa-f.:]+)(?:%[^#\s]*)?#(?P<port>\d+)(?:/key \S+)?(?: \(\S*\))?: (?:view (?P<view>\S+): )?bad zone transfer request: ''(?P<ten>\S+)/[A-Z0-9]+'': .* \((?P<rcode>[A-Z]+)\)$'}
+    class: 4003
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: gio, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: BIND}
+      unmapped.rcode: {from: rcode}
+      unmapped.view: {from: view}
+  # Đọc được mà chưa có lớp (ADR-0050): chỉ của named, và chỉ đúng các dạng này.
+  - name: van-hanh
+    when:
+      - {field: app, eq: named}
+      - {field: msg, regex: '^(?:client (?:@0x[0-9a-f]+ )?\S+(?: \(\S*\))?: (?:view \S+: )?transfer of \S+ [AI]XFR ended|zone \S+: |all zones loaded$|running$|shutting down$|exiting$|starting BIND |loading configuration |listening on |no longer listening on |received notify )'}
+    class: 0
+core: [query.hostname, src_endpoint.ip]

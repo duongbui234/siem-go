@@ -79,6 +79,7 @@ const (
 	ReasonQueryTooLong         Reason = "query_too_long"         // câu quá 8 KiB
 	ReasonQueryTooComplex      Reason = "query_too_complex"      // quá trần số nút hay độ sâu của query
 	ReasonNeverMatches         Reason = "never_matches"          // không sự kiện nào thoả được
+	ReasonNeverOneRecord       Reason = "never_one_record"       // đòi trường của hai loại bản ghi, mà mỗi dòng chỉ là một
 	ReasonMatchesEverything    Reason = "matches_everything"     // phần detection luôn đúng: luật sẽ kêu cả loại log
 	ReasonQueryRejected        Reason = "query_rejected"         // query từ chối câu vừa sinh: lỗi của bộ dịch
 	// Ba lý do của riêng kho (Load), cho tệp mà Translate không nhận là một luật.
@@ -150,6 +151,11 @@ func translate(doc []byte, sources Sources, reference string) (Rule, logSource, 
 	if err != nil {
 		return Rule{}, from, err
 	}
+	if src.Records != nil {
+		rule.Notes = append(rule.Notes, fmt.Sprintf("loại log này ghi một việc thành nhiều dòng, mỗi dòng một loại bản ghi "+
+			"(unmapped.%s), và luật xét từng dòng một: điều kiện đòi hai loại bản ghi cùng lúc không bao giờ đúng, còn phần "+
+			"loại trừ dựa vào bản ghi khác thì không loại được gì", src.Records.Field))
+	}
 	rule.Notes = unique(rule.Notes)
 	rule.Reference, rule.LogSource, rule.Passthrough = reference, src.LogSource.String(), src.Passthrough
 	file.Query, file.Entity, file.Reference = rule.Query, src.Entity, reference
@@ -159,7 +165,8 @@ func translate(doc []byte, sources Sources, reference string) (Rule, logSource, 
 	return rule, from, nil
 }
 
-// buildQuery ghép bộ lọc của loại log với phần detection đã dịch, rồi đòi query biên dịch được. Lỗi là *Skip.
+// buildQuery ghép bộ lọc của loại log với phần detection đã dịch, rồi đòi query biên dịch được, và với loại log ghi nhiều
+// bản ghi thì đòi có một dòng đơn lẻ qua được câu (nếu không, luật dịch ra là luật câm). Lỗi là *Skip.
 func buildQuery(src *source, body expr) (string, error) {
 	body = simplify(body)
 	if c, ok := body.(constant); ok {
@@ -183,12 +190,17 @@ func buildQuery(src *source, body expr) (string, error) {
 	if len(q) > maxQueryBytes {
 		return "", skipf(ReasonQueryTooLong, "the query is %d bytes, the limit is %d", len(q), maxQueryBytes)
 	}
-	if _, err := query.Compile(q); err != nil {
+	plan, err := query.Compile(q)
+	if err != nil {
 		var syntax *query.SyntaxError
 		if errors.As(err, &syntax) && (strings.HasPrefix(syntax.Msg, "query has more than") || strings.HasPrefix(syntax.Msg, "query nests")) {
 			return "", skipf(ReasonQueryTooComplex, "%s", syntax.Msg)
 		}
 		return "", skipf(ReasonQueryRejected, "%s", err.Error())
+	}
+	if src.Records != nil && !slices.ContainsFunc(src.groups(), plan.CanMatch) {
+		return "", skipf(ReasonNeverOneRecord, "%s writes one record per line, and no single record can satisfy the detection",
+			src.LogSource)
 	}
 	return q, nil
 }

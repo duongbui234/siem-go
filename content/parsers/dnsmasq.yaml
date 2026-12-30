@@ -1,0 +1,58 @@
+# dnsmasq: DNS ("log-queries", cả dạng "log-queries=extra") và DHCP, qua syslog hay tệp của --log-facility. Bộ định
+# tuyến gia đình và Pi-hole dùng dnsmasq. Đã thử với dòng thật của dnsmasq 2.91.
+#
+# Câu hỏi và câu trả lời thành DNS Activity 4003; tên miền tìm bằng query.hostname, địa chỉ trả về ở unmapped.answer. Một
+# câu hỏi có thể ra nhiều dòng trả lời, mỗi địa chỉ một sự kiện. Dòng "forwarded" là chính câu hỏi đó đi tiếp lên trên,
+# nên là "đọc được, chưa có lớp": tính nó là một câu hỏi nữa thì mọi phép đếm theo tên bị gấp đôi. Câu trả lời tra ngược
+# (tên đứng trước là một địa chỉ) và "reply error is …" (không nêu tên) cũng vậy.
+#
+# Với log-queries thường, dòng trả lời không nêu máy hỏi, nên không có src_endpoint; muốn biết thì dùng
+# log-queries=extra. Các ca DHCP lấy nguyên từ dhcp.yaml bằng include.
+id: dnsmasq
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  - name: hoi
+    when: {field: msg, regex: '^(?:\d+ [0-9A-Fa-f.:]+/(?P<port>\d+) )?query\[(?P<loai>[^\]\s]+)\] (?P<ten>\S+) from (?P<ip>[0-9A-Fa-f.:]+)$'}
+    class: 4003
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.query_type: {from: loai}
+  - name: loi-khong-neu-ten
+    when: {field: msg, regex: '^(?:\d+ \S+ )?reply error is \S+$'}
+    class: 0
+  - name: tra-nguoc
+    when: {field: msg, regex: '^(?:\d+ \S+ )?(?:reply|cached|cached-stale|config|DHCP|/\S+) (?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]*:[0-9A-Fa-f:]+) is \S+$'}
+    class: 0
+  - name: tra-loi
+    # "reply www.example.test is 192.0.2.10", "cached …", "config ads.example is 0.0.0.0" (bị chặn),
+    # "/etc/hosts nas.lan is 10.99.0.50", "reply x is NXDOMAIN".
+    when: {field: msg, regex: '^(?:\d+ (?P<ip>[0-9A-Fa-f.:]+)/(?P<port>\d+) )?(?P<nguon>reply|cached|cached-stale|config|DHCP|/\S+) (?P<ten>\S+) is (?P<tra_loi>.+)$'}
+    class: 4003
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.port: {from: port, as: port}
+      device.hostname: {from: host}
+      metadata.product.name: {const: dnsmasq}
+      unmapped.answer: {from: tra_loi}
+      unmapped.answer_from: {from: nguon}
+  - name: chuyen-tiep
+    when: {field: msg, regex: '^(?:\d+ \S+ )?forwarded \S+ to \S+$'}
+    class: 0
+  - include: dhcp
+  - name: dnsmasq-van-hanh
+    when:
+      - {field: app, eq: dnsmasq}
+      - {field: msg, regex: '^(?:started, version |compile time options: |using nameserver |using only locally|read |reading |exiting on receipt|cleared cache$|failed to |FAILED to start)'}
+    class: 0

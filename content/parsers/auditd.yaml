@@ -1,0 +1,86 @@
+# Linux auditd: tệp /var/log/audit/audit.log (đọc bằng rsyslog imfile, Fluent Bit, …) hay audisp-syslog. CHƯA THỬ với
+# auditd thật (TD-114): tệp và mẫu viết theo tài liệu định dạng.
+#
+# MỖI DÒNG LÀ MỘT SỰ KIỆN. auditd ghi một việc (một lần chạy lệnh) thành nhiều dòng SYSCALL, EXECVE, CWD, PATH,
+# PROCTITLE cùng số hiệu; siem-go KHÔNG ghép chúng lại (ADR-0036 mục 7). Vì vậy một luật không đòi được trường của hai loại
+# dòng cùng lúc (type=EXECVE và name của PATH). Muốn xem cả việc thì tìm theo số hiệu:
+# unmapped.msg="audit(1767064800.123:456):".
+#
+# USER_LOGIN và USER_AUTH thành Authentication 3002; mọi dòng khác là "đọc được, chưa có lớp". Mọi trường của dòng ở
+# unmapped với đúng tên auditd đặt (unmapped.type, unmapped.exe, unmapped.a0, unmapped.key, …). Lớp chưa có nên dòng đó
+# mang giờ nhận hay giờ của header syslog, không phải giờ trong "audit(…)" (TD-106).
+#
+# Một lần đăng nhập SSH sinh cả USER_AUTH lẫn USER_LOGIN, nên luật đếm đăng nhập hỏng đếm một lần thử thành hai (TD-115).
+# Dùng log_format = ENRICHED (mặc định của bản đóng gói thường gặp): đăng nhập được của USER_LOGIN chỉ có tên người trong phần diễn giải;
+# bản RAW thì dòng đó chỉ có số id và ở lại "chưa có lớp". Giá trị có dấu cách hay dấu nháy kép được auditd viết thành hex, và
+# giữ nguyên dạng hex ở đây. SADDR của bản ENRICHED ("SADDR={ saddr_fam=inet laddr=… }") không có nháy, nên tách thành
+# unmapped.saddr_fam, unmapped.laddr, unmapped.lport.
+id: auditd
+version: 1.0.0
+author: siem-go
+license: MIT
+# Bộ kv thứ hai đọc phần msg='…' của các dòng từ chương trình người dùng; nó mang tên msg_2 vì "msg=audit(…)" đứng trước.
+read:
+  - syslog
+  - kv
+  - kv: {from: msg_2}
+cases:
+  - name: xac-thuc
+    # addr là "?" khi đăng nhập tại máy: regex nhận mọi chữ, nhưng chỉ chép ra khi nó có hình một địa chỉ.
+    when:
+      - {field: type, in: [USER_AUTH, USER_LOGIN]}
+      - {field: msg, regex: '^audit\((?P<gio>\d+\.\d+):\d+\):$'}
+      - {field: res, in: [success, failed]}
+      - {field: acct, exists: true}
+      - {field: addr, regex: '^(?:(?P<ip>(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)|.*)$'}
+    class: 3002
+    activity: 1
+    keeps: [type, msg, pid, uid, auid, ses, op, grantors, hostname, addr, terminal, UID, AUID]
+    set:
+      status_id: {from: res, map: {success: 1, failed: 2}}
+      severity_id: {from: res, map: {success: 1, failed: 2}}
+      time: {from: gio, as: time}
+      user.name: {from: acct}
+      src_endpoint.ip: {from: ip, as: ip}
+      dst_endpoint.hostname: {from: host}
+      service.name: {from: exe, as: basename}
+      metadata.product.name: {const: auditd}
+      # Trường đã dùng cho cột OCSF vẫn giữ tên auditd ở unmapped, để luật Sigma tìm được chúng.
+      unmapped.acct: {from: acct}
+      unmapped.exe: {from: exe}
+      unmapped.res: {from: res}
+  # USER_LOGIN đăng nhập được không có acct, chỉ có id=<số>; bản ENRICHED thêm ID="tên".
+  - name: dang-nhap-theo-id
+    when:
+      - {field: type, eq: USER_LOGIN}
+      - {field: msg, regex: '^audit\((?P<gio>\d+\.\d+):\d+\):$'}
+      - {field: res, in: [success, failed]}
+      - {field: acct, exists: false}
+      - {field: ID, exists: true}
+      - {field: addr, regex: '^(?:(?P<ip>(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)|.*)$'}
+    class: 3002
+    activity: 1
+    keeps: [type, msg, pid, uid, auid, ses, op, id, hostname, addr, terminal, UID, AUID]
+    set:
+      status_id: {from: res, map: {success: 1, failed: 2}}
+      severity_id: {from: res, map: {success: 1, failed: 2}}
+      time: {from: gio, as: time}
+      user.name: {from: ID}
+      src_endpoint.ip: {from: ip, as: ip}
+      dst_endpoint.hostname: {from: host}
+      service.name: {from: exe, as: basename}
+      metadata.product.name: {const: auditd}
+      unmapped.ID: {from: ID}
+      unmapped.exe: {from: exe}
+      unmapped.res: {from: res}
+  # Mọi bản ghi auditd khác. Đòi cả type lẫn "msg=audit(giây:số):", nên log lạ dạng khoá=giá-trị không lọt vào đây.
+  - name: ban-ghi
+    when:
+      - {field: type, exists: true}
+      - {field: msg, regex: '^audit\(\d+\.\d+:\d+\):$'}
+    class: 0
+    keeps: [type, msg, node, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, argc, name, nametype, item, inode, dev, mode, ouid, ogid,
+      rdev, cwd, proctitle, saddr, arch, syscall, success, exit, items, ppid, pid, auid, uid, gid, euid, suid, fsuid, egid,
+      sgid, fsgid, tty, ses, comm, exe, subj, key, op, acct, res, addr, hostname, terminal, unit, cmd, major, minor, data,
+      ARCH, SYSCALL, AUID, UID, GID, EUID, SUID, FSUID, EGID, SGID, FSGID, OUID, OGID, SADDR, saddr_fam, laddr, lport, grantors, id, ID]
+core: [user.name]

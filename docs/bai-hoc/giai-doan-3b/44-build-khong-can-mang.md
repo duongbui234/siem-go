@@ -123,7 +123,7 @@ Bộ mẫu thật **không** vào repo vì giấy phép của mẫu chưa ghi r�
 
 ## Vì sao không làm cách khác
 
-- **Dịch lúc build, ghi 2.832 tệp YAML vào repo.** Đọc được diff bản dịch. Đổi lại mỗi lần sửa bộ dịch là một commit hàng nghìn tệp, và phải có thêm một phép kiểm "tệp đã sinh còn khớp mã không". Dịch lúc chạy thì không có gì để lệch; cái mất là không xem được diff (LLD 13 mục 12).
+- **Dịch lúc build, ghi 2.886 tệp YAML vào repo.** Đọc được diff bản dịch. Đổi lại mỗi lần sửa bộ dịch là một commit hàng nghìn tệp, và phải có thêm một phép kiểm "tệp đã sinh còn khớp mã không". Dịch lúc chạy thì không có gì để lệch; cái mất là không xem được diff (LLD 13 mục 12).
 - **Tải kho lúc chạy.** Luật mới hơn. Đổi lại bản cài phụ thuộc GitHub lúc chạy, và nội dung chưa ai thử đi thẳng vào sản phẩm.
 - **Nâng trần 64 KiB cho một tệp 295 KB** (`driver_load_win_vuln_drivers.yml`, hàng nghìn mã băm). Trần đó che cả luật người dùng tự nhập. Ticket chọn bỏ riêng tệp ấy, ghi lý do `too_large` và một dòng nợ.
 

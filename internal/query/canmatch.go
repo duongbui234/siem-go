@@ -1,6 +1,9 @@
 package query
 
-import "strconv"
+import (
+	"slices"
+	"strconv"
+)
 
 // Tệp này trả lời "có sự kiện nào của nhóm này khớp bộ lọc được không" mà không cần sự kiện nào (LLD 13 mục 3.3). Bộ dịch
 // Sigma dùng nó để không sinh một luật không bao giờ kêu; trang độ phủ (ticket 46) dùng nó để nói luật nào thiếu dữ liệu.
@@ -13,6 +16,14 @@ type Group struct {
 	// Has báo sự kiện của nhóm có thể mang trường tên name ("process.cmd_line", "unmapped.EventID"). Trả false là lời
 	// khẳng định "không bao giờ có". nil là mọi trường đều có thể có.
 	Has func(name string) bool
+	// Value trả giá trị mà mọi sự kiện của nhóm đều mang ở trường name; ok false là không biết. Dùng khi nhóm được chia theo
+	// giá trị của một trường, như loại bản ghi (unmapped.type) của auditd: "type=EXECVE" đúng với nhóm EXECVE và sai với mọi
+	// nhóm khác. nil là không trường nào biết trước.
+	Value func(name string) (value string, ok bool)
+	// Excluded trả những giá trị mà không sự kiện nào của nhóm mang ở trường name, cho nhóm không nói được một giá trị duy
+	// nhất bằng Value (nhóm "mọi loại bản ghi còn lại"). Chỉ "=", "!=" và IN dùng được nó: CONTAINS, mẫu hay regex có thể
+	// khớp một giá trị ngoài danh sách. nil là không loại giá trị nào.
+	Excluded func(name string) []string
 }
 
 // truth là kết quả ba trị của một điều kiện trên cả một nhóm. Thứ tự có nghĩa: AND lấy nhỏ nhất, OR lấy lớn nhất, NOT
@@ -70,26 +81,70 @@ func (p *Plan) truthOf(e Expr, g Group) truth {
 	return p.leafTruth(e, field, g)
 }
 
-// leafTruth tính một phép so trên trường f. Phép so chỉ biết trước được ở ba chỗ: lớp và parser của nhóm, hay một trường
-// nhóm không có. Cả ba đều tính bằng chính hàm match trên một dòng dựng đúng như thế, nên câu trả lời không lệch khỏi
-// đường chạy thật (kể cả những góc như "f!=x" đúng khi thiếu f).
+// leafTruth tính một phép so trên trường f. Phép so chỉ biết trước được ở năm chỗ: lớp và parser của nhóm, một trường
+// mà cả nhóm mang cùng giá trị (Group.Value), một trường nhóm không bao giờ mang những giá trị câu hỏi tới
+// (Group.Excluded), hay một trường nhóm không có. Trừ Excluded (so hằng của câu với danh sách), cả bốn tính bằng chính
+// hàm match trên một dòng dựng đúng như thế, nên câu trả lời không lệch khỏi đường chạy thật (kể cả những góc như "f!=x"
+// đúng khi thiếu f).
 func (p *Plan) leafTruth(e Expr, f Field, g Group) truth {
 	row := &Row{extra: make([][]string, len(p.Extra))}
-	switch {
-	case f == FieldClassUID:
-		row.Values[f] = strconv.FormatUint(uint64(g.Class), 10)
-	case f == FieldParser:
-		if g.Parser == "" {
+	if v, ok := p.known(f, g); ok {
+		row.put(f, v)
+	} else {
+		if f == FieldParser {
+			return maybe // nhóm không nói parser nào
+		}
+		if g.Excluded != nil {
+			if t := againstExcluded(e, g.Excluded(p.fieldText(f))); t != maybe {
+				return t
+			}
+		}
+		if presentAlways(f) || g.Has == nil || g.Has(p.fieldText(f)) {
 			return maybe
 		}
-		row.Values[f] = g.Parser
-	case presentAlways(f) || g.Has == nil || g.Has(p.fieldText(f)):
-		return maybe
 	}
 	if match(e, row) {
 		return always
 	}
 	return never
+}
+
+// known trả giá trị mà mọi sự kiện của nhóm g mang ở trường f, khi nhóm nói được: lớp (luôn biết), parser (khi khác rỗng),
+// hay một trường mà Group.Value kể. ok false là không biết, không phải "không có".
+func (p *Plan) known(f Field, g Group) (value string, ok bool) {
+	if f == FieldClassUID {
+		return strconv.FormatUint(uint64(g.Class), 10), true
+	}
+	if f == FieldParser {
+		return g.Parser, g.Parser != ""
+	}
+	if g.Value == nil {
+		return "", false
+	}
+	return g.Value(p.fieldText(f))
+}
+
+// againstExcluded trả lời một phép so khi nhóm không mang giá trị nào trong values ở trường của phép đó: "f=v" và "f IN
+// (…)" sai khi mọi hằng nằm trong values, "f!=v" đúng khi v nằm trong đó. Mọi phép khác, và hằng ngoài danh sách, là
+// "chưa biết". So hằng như phép "=" (gập A–Z, số so theo số).
+func againstExcluded(e Expr, values []string) truth {
+	listed := func(want Value) bool {
+		return slices.ContainsFunc(values, func(v string) bool { return equal(want, v) })
+	}
+	switch n := e.(type) {
+	case *Compare:
+		if n.Op == OpEq && listed(n.Value) {
+			return never
+		}
+		if n.Op == OpNe && listed(n.Value) {
+			return always
+		}
+	case *In:
+		if len(n.Values) > 0 && !slices.ContainsFunc(n.Values, func(v Value) bool { return !listed(v) }) {
+			return never
+		}
+	}
+	return maybe
 }
 
 // fieldText trả tên trường f như người viết câu gõ, kể cả trường động "unmapped.<khoá>".

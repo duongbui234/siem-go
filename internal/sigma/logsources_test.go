@@ -1,7 +1,9 @@
 package sigma_test
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,10 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/duongbui234/siem-go/content"
+	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/normalize/decl"
+	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/rulesample"
 	"github.com/duongbui234/siem-go/internal/sigma"
 )
 
@@ -33,6 +39,11 @@ func TestParseSources_Errors(t *testing.T) {
 		{"moved không qua thẳng", entry("    moved: [{field: A, to: user.name, events: [1]}]\n")},
 		{"moved thiếu mã", entry("    passthrough: true\n    moved: [{field: A, to: user.name}]\n")},
 		{"hai mục cùng logsource", entry("") + "  - logsource: {product: p}\n    filter: ['class_uid=2']\n    entity: [user.name]\n"},
+		{"records không loại nào", entry("    unmapped: [t]\n    records: {field: t, common: [t]}\n")},
+		{"records thiếu trường loại", entry("    unmapped: [t, a]\n    records: {field: t, kinds: {X: [a]}}\n")},
+		{"records có tên ngoài unmapped", entry("    unmapped: [t]\n    records: {field: t, common: [t], kinds: {X: [a]}}\n")},
+		{"records với bộ lọc loại cả một loại bản ghi", "sources:\n  - logsource: {product: p}\n    filter: ['unmapped.t=X']\n" +
+			"    entity: [user.name]\n    unmapped: [t]\n    records: {field: t, common: [t], kinds: {X: [t], Y: [t]}}\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -204,5 +215,173 @@ func TestLogsources_ClosedListsKeepParsedFields(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// auditd là logsource của luật auditd trong SigmaHQ.
+const auditd = "{product: linux, service: auditd}"
+
+// auditdRows đưa mọi dòng mẫu của parser auditd qua parser thật, trả dòng như trong kho. Mỗi dòng auditd là một sự kiện.
+func auditdRows(t *testing.T) []*query.Row {
+	t.Helper()
+	data, err := content.Parsers.ReadFile("parsers/samples/auditd.ndjson")
+	if err != nil {
+		t.Fatalf("read samples: %v", err)
+	}
+	var rows []*query.Row
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		var sample struct {
+			Line string `json:"line"`
+		}
+		if err := json.Unmarshal([]byte(line), &sample); err != nil {
+			t.Fatalf("sample: %v", err)
+		}
+		got, err := rulesample.Run(detect.RawSample{Parser: "auditd", Line: sample.Line})
+		if err != nil {
+			t.Fatalf("Run(%q) error = %v", sample.Line, err)
+		}
+		rows = append(rows, got...)
+	}
+	return rows
+}
+
+// sigmaValue viết v thành một giá trị Sigma khớp đúng chữ đó: "*", "?" và "\" là ký tự đại diện nên phải thoát, và cả giá
+// trị để trong YAML.
+func sigmaValue(v string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`).Replace(v)
+	// Trong dấu nháy đơn, YAML không đọc gì ngoài cặp ''.
+	return "'" + strings.ReplaceAll(escaped, "'", "''") + "'"
+}
+
+// TestLogsources_AuditdRecordsKeepParsedFields đối chiếu bảng records với dòng parser đọc được: với mỗi dòng mẫu và mỗi
+// trường của nó, luật "type=<loại của dòng> và trường=giá trị" phải dịch được và khớp chính dòng đó. Bảng thiếu một trường
+// ở một loại bản ghi thì bộ dịch báo never_one_record cho luật chạy được, và test này đỏ.
+func TestLogsources_AuditdRecordsKeepParsedFields(t *testing.T) {
+	t.Parallel()
+	for i, row := range auditdRows(t) {
+		var fields map[string]string
+		if err := json.Unmarshal([]byte(row.Values[query.FieldUnmapped]), &fields); err != nil {
+			t.Fatalf("row %d: unmapped: %v", i, err)
+		}
+		kind := fields["type"]
+		for name, value := range fields {
+			if name == "type" || value == "" {
+				continue
+			}
+			detection := "sel: {type: " + kind + ", " + name + ": " + sigmaValue(value) + "}\ncondition: sel"
+			r, err := sigma.Translate(sigmaRule(auditd, detection), builtin(t))
+			if err != nil {
+				t.Errorf("row %d (%s): a rule on %s: Translate() error = %v", i, kind, name, err)
+				continue
+			}
+			if !matchRow(t, r.Query, row) {
+				t.Errorf("row %d (%s): a rule on %s=%q does not match\n query %s", i, kind, name, value, r.Query)
+			}
+		}
+	}
+}
+
+// TestLogsources_AuditdListIsSchema kiểm danh sách đóng của mục auditd bằng đúng tập khoá unmapped mà parser khai: thiếu
+// một tên là mất mọi luật dùng nó, thừa một tên là dịch ra luật trên trường không bao giờ có.
+func TestLogsources_AuditdListIsSchema(t *testing.T) {
+	t.Parallel()
+	src, err := content.Parsers.ReadFile("parsers/auditd.yaml")
+	if err != nil {
+		t.Fatalf("read parser: %v", err)
+	}
+	program, err := decl.Compile(src)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	var parsed []string
+	for _, c := range program.Schema() {
+		for _, f := range c.Fields {
+			if name, ok := strings.CutPrefix(f, "unmapped."); ok {
+				parsed = append(parsed, name)
+			}
+		}
+	}
+	data, err := os.ReadFile("logsources.yaml")
+	if err != nil {
+		t.Fatalf("read table: %v", err)
+	}
+	var table struct {
+		Sources []struct {
+			Logsource map[string]string `yaml:"logsource"`
+			Unmapped  []string          `yaml:"unmapped"`
+		} `yaml:"sources"`
+	}
+	if err := yaml.Unmarshal(data, &table); err != nil {
+		t.Fatalf("parse table: %v", err)
+	}
+	var listed []string
+	for _, s := range table.Sources {
+		if s.Logsource["service"] == "auditd" {
+			listed = s.Unmapped
+		}
+	}
+	slices.Sort(parsed)
+	parsed = slices.Compact(parsed)
+	slices.Sort(listed)
+	if !slices.Equal(parsed, listed) {
+		t.Errorf("auditd unmapped list differs from the parser schema\n parser: %v\n  table: %v", parsed, listed)
+	}
+	// Mọi tên trong danh sách phải có ít nhất một loại bản ghi mang: một mình nó không được thành never_one_record.
+	for _, name := range listed {
+		if _, err := sigma.Translate(sigmaRule(auditd, "sel: {"+name+": x}\ncondition: sel"), builtin(t)); err != nil {
+			t.Errorf("a rule on %s alone: Translate() error = %v", name, err)
+		}
+	}
+}
+
+// TestSigma_Auditd cho các dạng luật auditd hay gặp của SigmaHQ: dạng nào dịch được thì khớp đúng những dòng nào, dạng
+// nào đòi hai bản ghi một lúc thì không dịch.
+func TestSigma_Auditd(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		detection string
+		matches   int // số dòng mẫu khớp; -1 là never_one_record
+	}{
+		{"tham số của lệnh", "sel: {type: EXECVE, a0: cat, a1|contains: shadow}\ncondition: sel", 1},
+		{"chữ thường vẫn khớp", "sel: {type: execve, a0: cat}\ncondition: sel", 1},
+		{"tệp bị đụng", "sel: {type: PATH, name: /etc/shadow}\ncondition: sel", 1},
+		{"lời gọi hệ thống có khoá", "sel: {SYSCALL: execve, key: doc-mat-khau}\ncondition: sel", 1},
+		{"một trong hai loại", "a: {type: EXECVE, a1: /etc/shadow}\nb: {type: PATH, name: /etc/shadow}\ncondition: a or b", 2},
+		{"loại trừ trên cùng bản ghi", "sel: {type: EXECVE}\nf: {a0: tar}\ncondition: sel and not f", 1},
+		{"từ khoá", "keywords: [doc-mat-khau]\ncondition: keywords", 1},
+		{"name của PATH trên EXECVE", "sel: {type: EXECVE, name: /etc/shadow}\ncondition: sel", -1},
+		{"tham số trên PATH", "sel: {type: PATH, a0: cat}\ncondition: sel", -1},
+		{"hai loại cùng lúc", "a: {type: SYSCALL}\nb: {type: PATH}\ncondition: a and b", -1},
+		{"trường riêng của hai loại", "sel: {a0: cat, nametype: CREATE}\ncondition: sel", -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r, err := sigma.Translate(sigmaRule(auditd, tt.detection), builtin(t))
+			var skip *sigma.Skip
+			if tt.matches < 0 {
+				if !errors.As(err, &skip) || skip.Reason != sigma.ReasonNeverOneRecord {
+					t.Fatalf("Translate() = %q, error = %v, want %s", r.Query, err, sigma.ReasonNeverOneRecord)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Translate() error = %v", err)
+			}
+			// Mỗi bài con đọc dòng riêng: MatchRow ghi vào dòng nó đọc, nên dòng không dùng chung giữa hai goroutine được.
+			got := 0
+			for _, row := range auditdRows(t) {
+				if matchRow(t, r.Query, row) {
+					got++
+				}
+			}
+			if got != tt.matches {
+				t.Errorf("matched %d sample lines, want %d\n query %s", got, tt.matches, r.Query)
+			}
+			if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "một loại bản ghi") }) {
+				t.Errorf("Notes = %q, want one saying each line is one record", r.Notes)
+			}
+		})
 	}
 }

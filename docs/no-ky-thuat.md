@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 41):** thêm TD-114 tới TD-116.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 45):** thêm TD-111, TD-112, TD-113.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 44):** thêm TD-109, TD-110; TD-78 thêm số đo.
@@ -265,3 +267,6 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-111 | Kho Sigma hỏng không lên trang sức khoẻ: chỉ trang kho trả 503 và log của `api` có một dòng; cổng rời nháp đóng với luật chưa có mẫu | Kho nằm trong binary nên chỉ hỏng khi bản dựng hỏng, và CI chặn điều đó (`TestSigma_Pin`, job `sigma`) | Khi trang sức khoẻ hay việc cần làm có mục cho nội dung đi kèm | Thấp | Mở |
 | TD-112 | Sự kiện phát hiện (lớp 2004) trong kho không mang tác giả và bản gốc của luật; cảnh báo, tin báo và REST cảnh báo thì có | ADR-0058 chỉ đổi cảnh báo và tin. Thêm vào sự kiện là đổi nội dung sự kiện và đường tín hiệu | Trước khi đưa sự kiện phát hiện ra khỏi siem-go (xuất, chuyển tiếp) hay phát hành cho người ngoài: DRL 1.1 đòi tên tác giả đi theo thứ sinh ra từ việc khớp luật | Vừa | Mở |
 | TD-113 | `content import` chưa nhập dashboard, dù mục 3B.7 có kể: thư mục `dashboards/` chỉ được báo là bỏ qua | Chưa có bảng lưu trang tự tạo (ticket 58, 59) | Ticket 59 | Thấp | Mở |
+| TD-114 | Parser `auditd` chưa chạy với auditd thật: mẫu tự viết theo tài liệu định dạng, nên trường của phần diễn giải `ENRICHED` hay dòng qua `audisp` có thể lệch | Container không chạy được auditd (cần quyền kiểm toán của nhân Linux), máy thử chưa cài | Khi bật auditd trên một máy thật: xem số hỏng của nguồn, so `unmapped` với ca, chạy vài luật Sigma `linux/auditd` | Vừa | Mở |
+| TD-115 | Một lần đăng nhập SSH qua PAM sinh cả `USER_AUTH` lẫn `USER_LOGIN`, nên luật đếm đăng nhập hỏng (như `do-mat-khau`, ngưỡng 10) đếm một lần thử thành hai; nguồn gửi cả `sshd` lẫn auditd của cùng máy thì ba | siem-go không ghép bản ghi (ADR-0036 mục 7), và bỏ một trong hai loại thì mất đăng nhập tại máy hay đăng nhập bằng khoá | Khi đo trên auditd thật (TD-114): quyết giữ loại nào cho `sshd`, hay cho luật đếm theo `unmapped.ses` | Vừa | Mở |
+| TD-116 | Nội dung đi kèm chưa dùng dữ liệu DNS mới: luật `dns-du-lieu-qua-ten-mien` chỉ đọc Sysmon (`unmapped.QueryName`), còn luật Sigma `category: dns` dùng `record_type`, `answer` vẫn không dịch được dù BIND, dnsmasq đã ghi `unmapped.query_type`, `unmapped.answer` | Đổi luật và bảng nguồn log là đổi phát hiện, ngoài ticket parser | Việc nội dung kế tiếp: đổi luật sang `query.hostname`, thêm hai trường vào mục `dns` | Vừa | Mở |
