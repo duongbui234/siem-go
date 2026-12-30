@@ -1,4 +1,4 @@
-# siem-go: Fluent Bit trên Windows đọc kênh Security và Sysmon, gửi XML của từng sự kiện vào POST /v1/logs (OTLP) qua HTTPS.
+# siem-go: Fluent Bit trên Windows đọc kênh Security, Sysmon, PowerShell và System, gửi XML của từng sự kiện vào POST /v1/logs (OTLP) qua HTTPS.
 #
 # CHƯA THỬ TRÊN MÁY WINDOWS THẬT (phép thử 4 của kế hoạch 3B). Đã thử ngày 30/12/2026: phần đầu ra của tệp này với
 # Fluent Bit 5.2.2 trên Linux và một đầu vào giả cho ra đúng khoá System, thì thân OTLP là nguyên chuỗi XML. Chưa thử:
@@ -15,6 +15,11 @@
 #   - Kênh Security chỉ quản trị đọc được: chạy Fluent Bit bằng LocalSystem hay một tài khoản quản trị.
 #   - 4688 chỉ có dòng lệnh khi bật "Include command line in process creation events" trong Group Policy, và bật
 #     "Audit Process Creation".
+#   - Kênh PowerShell/Operational chỉ ghi nội dung script (sự kiện 4104) đầy đủ khi bật "Turn on PowerShell Script
+#     Block Logging" trong Group Policy. NỘI DUNG SCRIPT CÓ THỂ CHỨA MẬT KHẨU, và cả kho siem-go lẫn bản đệm trên
+#     đĩa của Fluent Bit giữ nó. siem-go che được những dạng quen (LLD 13 mục 3.2), không che được mật khẩu nằm
+#     trong biến, ghép từ chuỗi hay đã mã hoá. Không muốn gửi thì bỏ hai kênh PowerShell ở dòng channels.
+#   - Kênh System chưa có loại sự kiện được map: sự kiện tìm và viết luật được theo unmapped, class_uid = 0.
 #   - Theo mã nguồn Fluent Bit 5.2.2 (chưa thử): chuỗi UTF-16 hỏng làm khoá System rỗng, tức sự kiện mất nội dung.
 #   - 400, 401, 403, 413 làm Fluent Bit BỎ lô, như ở fluent-bit.yaml; lô bị bỏ nằm ở storage.path\rejected.
 env:
@@ -39,7 +44,7 @@ pipeline:
   inputs:
     - name: winevtlog
       tag: siem
-      channels: Security,Microsoft-Windows-Sysmon/Operational
+      channels: Security,Microsoft-Windows-Sysmon/Operational,Microsoft-Windows-PowerShell/Operational,Windows PowerShell,System
       ignore_missing_channels: true             # máy chưa cài Sysmon thì vẫn đọc Security
       db: C:\ProgramData\siem-go\fluent-bit\winevtlog.sqlite   # không có thì khởi động lại là bỏ sót
       render_event_as_xml: true                 # XML của cả sự kiện nằm ở khoá "System"

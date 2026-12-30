@@ -247,7 +247,8 @@ func TestFluentBitWindows_INV01(t *testing.T) {
 	in, out := cfg.Pipeline.Inputs[0], cfg.Pipeline.Outputs[0]
 	for _, c := range []struct{ where, got, want string }{
 		{"input.name", in["name"], "winevtlog"},
-		{"input.channels", in["channels"], "Security,Microsoft-Windows-Sysmon/Operational"},
+		{"input.channels", in["channels"], "Security,Microsoft-Windows-Sysmon/Operational," +
+			"Microsoft-Windows-PowerShell/Operational,Windows PowerShell,System"},
 		{"input.ignore_missing_channels", in["ignore_missing_channels"], "true"},
 		{"input.render_event_as_xml", in["render_event_as_xml"], "true"},
 		{"input.storage.type", in["storage.type"], "filesystem"},

@@ -1,0 +1,16 @@
+# Kênh System của Windows: cài dịch vụ (7045), dịch vụ đổi trạng thái (7036), xoá nhật ký (104), tắt máy, mất điện. Gửi
+# dạng XML như windows-security. CHƯA THỬ trên máy Windows thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# Mọi sự kiện là lớp 0 (chưa có lớp OCSF); trường nằm ở unmapped.<tên của Windows>. keeps kê những trường có trong mẫu;
+# sự kiện khác của kênh này mang trường khác và chúng cũng vào unmapped.
+id: windows-system
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [windows_event]
+cases:
+  - name: system-chua-co-lop
+    when: {field: event_key, prefix: System/}
+    keeps: [AccountName, BackupPath, BugcheckCode, Channel, Data_Channel, EventID, ImagePath, PowerButtonTimestamp, Provider_Name, ServiceName, ServiceType, StartType, SubjectDomainName, SubjectUserName, param1, param2]
+    class: 0
+core: [device.hostname]

@@ -1,10 +1,13 @@
-# Một máy Windows gửi cả kênh Security và Sysmon qua một kết nối: parser này gộp hai tệp. Một nguồn chỉ khai một parser.
+# Một máy Windows gửi các kênh Security, Sysmon, PowerShell và System qua một kết nối: parser này gộp bốn tệp (mỗi ca chỉ
+# nhận kênh của nó, và các mẫu mask của PowerShell áp cho cả dòng của kênh khác). Một nguồn chỉ khai một parser.
 id: windows
-version: 1.1.0
+version: 1.2.0
 author: siem-go
 license: MIT
 read: [windows_event]
 cases:
   - include: windows-security
   - include: sysmon
+  - include: powershell
+  - include: windows-system
 core: [device.hostname]

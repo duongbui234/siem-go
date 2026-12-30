@@ -101,7 +101,7 @@ siem-go nhận ít nhất một lần. Không collector nào trong bốn đặt 
 
 ## Windows (chưa thử trên máy thật)
 
-[`fluent-bit-windows.yaml`](fluent-bit-windows.yaml) đọc kênh `Security` và kênh Sysmon (nếu máy có cài) và gửi XML của từng sự kiện tới parser `windows`. Nó **không** nằm trong trang nguồn vì chưa chạy trên Windows: ngày 30/12/2026 mới thử phần đầu ra với Fluent Bit 5.2.2 trên Linux và một đầu vào giả. Cách cài ghi ở đầu tệp.
+[`fluent-bit-windows.yaml`](fluent-bit-windows.yaml) đọc kênh `Security`, Sysmon (nếu máy có cài), hai kênh PowerShell và `System`, rồi gửi XML của từng sự kiện tới parser `windows`. **Log PowerShell có thể chứa mật khẩu** trong nội dung script; siem-go chỉ che được những dạng quen. Nó **không** nằm trong trang nguồn vì chưa chạy trên Windows: ngày 30/12/2026 mới thử phần đầu ra với Fluent Bit 5.2.2 trên Linux và một đầu vào giả. Cách cài ghi ở đầu tệp.
 
 ```sh
 siemctl source create may-ke-toan -parser windows

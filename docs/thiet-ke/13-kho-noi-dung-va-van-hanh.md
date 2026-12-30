@@ -161,8 +161,12 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 | `bind`, `dnsmasq` | `syslog` + `regex` | 4003 | `query.hostname` phải tìm được (ADR-0057) |
 | `dhcp` (ISC và dnsmasq) | `syslog` + `regex` | 4004 | |
 | `auditd` | `[syslog, kv]` | `USER_LOGIN`, `USER_AUTH` 3002; còn lại 0 | Mỗi dòng một sự kiện (ADR-0036 mục 7); tài liệu của parser nói rõ. Phần `msg='…'` đọc bằng một `kv` thứ hai (`from: msg_2`, vì `msg=audit(…)` đứng trước) |
-| `powershell` | `windows_event` | 0; `ScriptBlockText` ở `unmapped` | Script có thể chứa mật khẩu: bước che áp cho nó. Fluent Bit thu thêm `Microsoft-Windows-PowerShell/Operational` và `Windows PowerShell` |
-| `windows-system` | `windows_event` | 0 | Fluent Bit thu thêm `System`. Gộp vào parser `windows` bằng `include` |
+| `powershell` | `windows_event` | 0; `ScriptBlockText` ở `unmapped` | Script có thể chứa mật khẩu: bước che áp cho nó (dưới). Fluent Bit thu thêm `Microsoft-Windows-PowerShell/Operational` và `Windows PowerShell` |
+| `windows-system` | `windows_event` | 0 | Fluent Bit thu thêm `System` |
+
+**Kênh PowerShell và System.** `windows` 1.2.0 `include` cả hai, nên nguồn máy Windows vẫn khai một parser; hai ca chỉ nhận đúng kênh (và, với `Operational`, đúng bên phát), như mọi ca lớp 0 của Windows ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.10).
+
+Mật khẩu trong script được che ở hai lớp, cả hai trước khi parser đọc: bước che chung (T-39) bắt phép gán (`$password = "x"`), `khoá=giá trị` và cờ hai gạch; bước `mask` của `powershell` thêm cách viết riêng: `-Password`, `-Passwd`, `-Pwd`, `-Passphrase`, `-Token`, `-AccessToken`, `-ApiKey`, `-Secret`, `-ClientSecret` và `ConvertTo-SecureString`, nháy viết thẳng hay thành `&quot;`, `&apos;`. Giá trị không nháy mở đầu bằng `$`, `(`, `@`, `{` hay `-` là biến, biểu thức hay tham số kế, nên để nguyên cho người điều tra đọc. **Che theo mẫu, không phải che hết:** mật khẩu đặt trong biến tên khác, ghép từ chuỗi, mã hoá, hay truyền theo vị trí (`net use … matkhau`) thì lọt. `include` mang theo `mask`, nên các mẫu này chạy trên mọi sự kiện của nguồn `windows`, kể cả dòng lệnh của 4688 và Sysmon.
 
 Mẫu chỉ lấy từ: `loggen`; log của máy mình đã thay tên và địa chỉ; viết tay theo tài liệu định dạng; `Security-Datasets` (MIT), `attack_data` (Apache-2.0). Mỗi dòng mẫu ghi nguồn và giấy phép. Không chép mẫu trong tài liệu hãng.
 

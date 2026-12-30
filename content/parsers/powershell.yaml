@@ -1,0 +1,36 @@
+# PowerShell trên Windows: kênh Microsoft-Windows-PowerShell/Operational (4104 ghi khối lệnh, 4103 ghi module) và kênh cũ
+# Windows PowerShell (400, 403, 600, 800), gửi dạng XML như windows-security (Fluent Bit:
+# deploy/collectors/fluent-bit-windows.yaml). CHƯA THỬ trên máy Windows thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# LOG NÀY CÓ THỂ CHỨA MẬT KHẨU: script được ghi nguyên văn. Bước che bí mật của siem-go chạy trước khi lưu, và các mẫu
+# mask dưới đây thêm những cách viết riêng của PowerShell (-Password x, ConvertTo-SecureString "x"). Che theo mẫu, không
+# phải che hết: mật khẩu đặt trong biến, ghép chuỗi, mã hoá hay truyền theo vị trí thì lọt. Ai đọc được sự kiện thì đọc
+# được script.
+#
+# Mọi sự kiện là lớp 0 (chưa có lớp OCSF); trường nằm ở unmapped.<tên của Windows>, như unmapped.ScriptBlockText. Kênh cũ
+# không đặt tên cho dữ liệu, nên mọi đoạn nằm chung ở unmapped.Data.
+id: powershell
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [windows_event]
+mask:
+  # -Password "x": PowerShell dùng một dấu gạch, bước che chung chỉ nhận "--password". Dấu nháy trong XML có thể ở dạng
+  # &quot; hay &apos;.
+  - '(?i)\s-(?:Password|Passwd|Pwd|Passphrase|Token|AccessToken|ApiKey|Secret|ClientSecret)(?:\s+|:)(?:&quot;|")((?:[^"&<>\r\n]|&amp;|&lt;|&gt;)+)'
+  - '(?i)\s-(?:Password|Passwd|Pwd|Passphrase|Token|AccessToken|ApiKey|Secret|ClientSecret)(?:\s+|:)(?:&apos;|'')((?:[^''&<>\r\n]|&amp;|&lt;|&gt;|&quot;)+)'
+  # -Password x không nháy. Giá trị bắt đầu bằng $, (, @ hay - là biến, biểu thức hay tham số kế, không phải bí mật.
+  - '(?i)\s-(?:Password|Passwd|Pwd|Passphrase|Token|AccessToken|ApiKey|Secret|ClientSecret)(?:\s+|:)([^\s"''&;|<>$(){}@-][^\s"''&;|<>(){}]*)'
+  - '(?i)ConvertTo-SecureString\s+(?:-String\s+)?(?:&quot;|")((?:[^"&<>\r\n]|&amp;|&lt;|&gt;)+)'
+  - '(?i)ConvertTo-SecureString\s+(?:-String\s+)?(?:&apos;|'')((?:[^''&<>\r\n]|&amp;|&lt;|&gt;|&quot;)+)'
+cases:
+  - name: powershell-van-hanh
+    # Kênh và bên phát đều được so: ai cũng ghi được vào kênh Application với mã bất kỳ.
+    when: {field: event_key, prefix: Microsoft-Windows-PowerShell/Operational/Microsoft-Windows-PowerShell/}
+    keeps: [Channel, ContextInfo, EventID, MessageNumber, MessageTotal, Path, Payload, Provider_Name, ScriptBlockId, ScriptBlockText, UserData]
+    class: 0
+  - name: powershell-cu
+    when: {field: event_key, prefix: Windows PowerShell/PowerShell/}
+    keeps: [Channel, Data, EventID, Provider_Name]
+    class: 0
+core: [device.hostname]
