@@ -68,6 +68,8 @@ func TestStart_WrongDataVolume(t *testing.T) {
 				"event-sink": {"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal()},
 				"jobs": {
 					"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+					"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+					"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=" + chtest.Password.Reveal(),
 					"SIEM_POSTGRES_DSN=" + testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword).Reveal(),
 				},
 				"api": {

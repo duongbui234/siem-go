@@ -5,13 +5,16 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/snapshot"
+	"github.com/duongbui234/siem-go/internal/storage"
 )
 
 // Tệp này nối bảng tra (internal/lookup) vào ngôn ngữ truy vấn (LLD 12 mục 3.10.4). query không import lookup, nên phần
@@ -34,6 +37,22 @@ func (t boundTable) Len() int { return t.v.Len() }
 
 // Row thực hiện query.LookupTable.
 func (t boundTable) Row(i int) []string { return t.v.Row(i) }
+
+// Dictionary thực hiện query.LookupTable.
+func (t boundTable) Dictionary() string { return t.v.DictionaryName() }
+
+// Form thực hiện query.LookupTable: loại khoá của bảng quyết giá trị của sự kiện được đưa về dạng nào.
+func (t boundTable) Form() query.KeyForm {
+	switch t.v.Kind() {
+	case lookup.KindIP:
+		return query.KeyIP
+	case lookup.KindDomain:
+		return query.KeyDomain
+	case lookup.KindHash, lookup.KindText:
+		return query.KeyFold
+	}
+	return 0 // loại lạ: không đẩy xuống kho
+}
 
 // Find thực hiện query.LookupTable: lookup trả số dòng, câu cần các ô.
 func (t boundTable) Find(value string) ([]string, bool) {
@@ -157,5 +176,42 @@ func lookupShapes(db lookup.DB) (detect.TableShapes, error) {
 			out[i.Name] = lookup.Versioned{Table: table, Number: i.Version}
 		}
 		return out, nil
+	}, nil
+}
+
+// lookupWarehouse cài lookup.Warehouse trên kho sự kiện. storage không import lookup, nên phần đổi một bản bảng thành
+// dòng nằm ở đây.
+type lookupWarehouse struct{ *storage.Lookups }
+
+// Write thực hiện lookup.Warehouse.
+func (w lookupWarehouse) Write(ctx context.Context, name string, t *lookup.Table) error {
+	return w.Create(ctx, name, t.Kind() == lookup.KindIP, t.Columns(), t.Len(), t.Row)
+}
+
+var _ lookup.Warehouse = lookupWarehouse{}
+
+// Nhịp của việc đưa bảng tra vào kho: một bản vừa nạp được dùng sau vài giây. Một lượt không có gì để làm chỉ tốn một
+// câu PostgreSQL và một câu system.dictionaries. Lượt sau không bắt đầu khi lượt trước chưa xong.
+const (
+	lookupPublishName  = "lookup-publish"
+	lookupPublishEvery = 5 * time.Second
+	// Lỗi thì thử lại đúng một nhịp: bộ chạy việc nền không nhận khoảng chờ dài hơn chu kỳ, và một bản đang chờ không
+	// nên chờ lâu hơn thế khi kho vừa sống lại.
+	lookupPublishRetry = lookupPublishEvery
+)
+
+// lookupPublishJob chạy một lượt lookup.Publisher mỗi nhịp, dưới quyền chạy của một bản jobs. Việc chuyển bản sang
+// "ready" đi qua giao dịch của quyền đó.
+func lookupPublishJob(db lookup.DB, warehouse lookup.Warehouse, log *slog.Logger) (lease.Job, error) {
+	shipped, err := shippedLookups()
+	if err != nil {
+		return lease.Job{}, err
+	}
+	publisher := lookup.NewPublisher(db, shipped, warehouse, log)
+	return lease.Job{
+		Name: lookupPublishName, Period: lookupPublishEvery, Retry: lookupPublishRetry,
+		Run: func(ctx context.Context, h *lease.Held) (lease.Outcome, error) {
+			return lease.Outcome{}, publisher.Step(ctx, h.Tx)
+		},
 	}, nil
 }

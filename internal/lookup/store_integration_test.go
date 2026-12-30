@@ -15,6 +15,7 @@ import (
 
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/lookup"
+	"github.com/duongbui234/siem-go/internal/lookup/lookuptest"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
@@ -62,8 +63,9 @@ func scalar(t *testing.T, conn *pgx.Conn, sql string, args ...any) int64 {
 	return v
 }
 
-// TestStore_Publish: bảng đi kèm liệt kê được khi còn trống; mỗi lần nạp là một bản mới, tăng số phiên bản cấu hình
-// đúng một; nạp bị từ chối không đổi gì; bản đọc lại tra ra đúng; bản cũ hơn bản liền trước và quá một giờ được dọn.
+// TestStore_Publish: bảng đi kèm liệt kê được khi còn trống; mỗi lần nạp là một bản mới ở trạng thái chờ, tăng số phiên
+// bản cấu hình đúng một và chưa đổi bản đang chạy; nạp bị từ chối không đổi gì; bản chờ cũ hơn bị loại; bản đã lên
+// "ready" đọc lại tra ra đúng; bản bị thay quá một giờ được dọn.
 func TestStore_Publish(t *testing.T) {
 	t.Parallel()
 	admin := testkit.MigratedPostgres(t)
@@ -110,6 +112,18 @@ func TestStore_Publish(t *testing.T) {
 		t.Errorf("số phiên bản cấu hình tăng %d, muốn 2: chỉ hai lần nạp được", got)
 	}
 
+	// Chưa ai chép bản xuống kho: bảng chưa có bản đang chạy, bản 2 đang chờ, bản 1 đã bị loại.
+	tables, err = store.List(ctx)
+	if err != nil || len(tables) != 4 || tables[1].Name != "ip_xau" || tables[1].Version != 0 || tables[1].Pending != 2 {
+		t.Fatalf("List khi bản còn chờ: %+v, %v", tables, err)
+	}
+	if _, err := store.Load(ctx, "ip_xau"); !errors.Is(err, lookup.ErrUnknown) {
+		t.Errorf("Load khi bản còn chờ: %v, muốn ErrUnknown", err)
+	}
+	if state, err := store.State(ctx, "ip_xau", 1); err != nil || state != "rejected" {
+		t.Errorf("bản 1 = %q, %v; muốn rejected vì có bản mới hơn", state, err)
+	}
+	lookuptest.Promote(t, conn)
 	table, err := store.Load(ctx, "ip_xau")
 	if err != nil {
 		t.Fatal(err)
@@ -118,8 +132,9 @@ func TestStore_Publish(t *testing.T) {
 		t.Errorf("bản đọc lại có %d dòng", table.Len())
 	}
 
-	// Bản 1 và 2 già đi hai giờ: lần nạp thứ ba giữ bản 2 (liền trước) và dọn bản 1.
-	if _, err := conn.Exec(ctx, "UPDATE siem.lookup_versions SET created_at = now() - interval '2 hours'"); err != nil {
+	// Bản 1 bị thay đã hai giờ: lần nạp thứ ba dọn nó, giữ bản 2 đang chạy.
+	if _, err := conn.Exec(ctx, "UPDATE siem.lookup_versions SET superseded_at = now() - interval '2 hours' "+
+		"WHERE superseded_at IS NOT NULL"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Publish(ctx, load(t, "ip_xau", lookup.KindIP, "ip\n192.0.2.9\n")); err != nil {
@@ -128,10 +143,18 @@ func TestStore_Publish(t *testing.T) {
 	if got := scalar(t, conn, "SELECT string_agg(version::text, '' ORDER BY version)::bigint FROM siem.lookup_versions"); got != 23 {
 		t.Errorf("còn các bản %d, muốn 2 và 3", got)
 	}
+	lookuptest.Promote(t, conn)
 
 	tables, err = store.List(ctx)
-	if err != nil || len(tables) != 4 || tables[1].Name != "ip_xau" || tables[1].Version != 3 || tables[1].Rows != 1 {
-		t.Errorf("List sau khi nạp: %+v, %v", tables, err)
+	if err != nil || len(tables) != 4 || tables[1].Version != 3 || tables[1].Rows != 1 || tables[1].Pending != 0 {
+		t.Errorf("List sau khi bản 3 lên ready: %+v, %v", tables, err)
+	}
+	// Đưa lại một bản đã cũ lên không được: bản đang chạy chỉ tiến.
+	if ready, err := store.Ready(ctx, "ip_xau", 2); err != nil || ready {
+		t.Errorf("Ready(bản 2) = %v, %v; muốn false", ready, err)
+	}
+	if got := scalar(t, conn, "SELECT version FROM siem.lookups WHERE name = 'ip_xau'"); got != 3 {
+		t.Errorf("bản đang chạy = %d, muốn vẫn 3", got)
 	}
 }
 
@@ -159,7 +182,8 @@ func TestStore_Ceiling_INV10(t *testing.T) {
 }
 
 // TestStore_ServiceRolesReadOnly_T13: tài khoản của tiến trình đang chạy (siem_app) và của api đọc được bảng tra nhưng
-// không đổi được: chiếm được chúng cũng không thêm được địa chỉ vào danh sách miễn.
+// không đổi được: chiếm được chúng cũng không thêm được địa chỉ vào danh sách miễn. Việc duy nhất siem_app làm được là
+// đưa một bản quản trị đã nạp lên "ready"; siem_api không gọi được cả hàm đó.
 func TestStore_ServiceRolesReadOnly_T13(t *testing.T) {
 	t.Parallel()
 	admin := testkit.MigratedPostgres(t)
@@ -168,8 +192,17 @@ func TestStore_ServiceRolesReadOnly_T13(t *testing.T) {
 		load(t, "dia_chi_mien", lookup.KindIP, "dia_chi\n10.0.0.1\n")); err != nil {
 		t.Fatal(err)
 	}
+	lookuptest.Promote(t, connect(t, testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword)))
 	for _, role := range []string{"siem_app", "siem_api"} {
 		conn := connect(t, testkit.PostgresDSNAs(t, admin, role, testkit.PostgresServicePassword))
+		ready, err := newStore(t, conn).Ready(t.Context(), "dia_chi_mien", 1)
+		var denied *pgconn.PgError
+		switch {
+		case role == "siem_app" && (err != nil || ready):
+			t.Errorf("siem_app gọi lookup_ready cho bản đã ready = %v, %v; muốn false", ready, err)
+		case role == "siem_api" && (!errors.As(err, &denied) || denied.Code != "42501"):
+			t.Errorf("siem_api gọi lookup_ready: %v, muốn SQLSTATE 42501", err)
+		}
 		if table, err := newStore(t, conn).Load(t.Context(), "dia_chi_mien"); err != nil || table.Len() != 1 {
 			t.Errorf("%s đọc bảng tra: %v", role, err)
 		}

@@ -42,6 +42,13 @@ func (i *Inserter) Close() error { return i.conn.Close() }
 // tham số ở vị trí định danh.
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
+// Exec chạy một câu DDL do chính gói gọi dựng, ví dụ tạo dictionary của bảng tra. Không đưa giá trị của người dùng qua
+// đây: câu không có tham số phía máy chủ. Lỗi đã phân nhóm và không mang thông điệp của máy chủ, nên mật khẩu trong DDL
+// không ra log.
+func (i *Inserter) Exec(ctx context.Context, sql string) error {
+	return clientError(i.conn.Exec(ctx, sql))
+}
+
 // Insert ghi mọi dòng của cols vào table bằng đúng một câu INSERT, và chỉ trả nil khi máy chủ đã
 // nhận xong (async_insert tắt trong profile của siem_writer). dedupToken là
 // insert_deduplication_token: lần ghi thứ hai cùng token không thêm dòng nào.
@@ -108,6 +115,8 @@ type Error struct {
 	kind  string
 	text  string
 	cause error // chỉ với lỗi mạng, timeout: văn bản của chúng chỉ có địa chỉ và thời hạn
+	// missingDictionary: máy chủ báo câu gọi một dictionary không có.
+	missingDictionary bool
 }
 
 var _ errclass.Classifier = (*Error)(nil)

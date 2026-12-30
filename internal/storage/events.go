@@ -85,6 +85,14 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(" AND ")
 		b.WriteString(cond)
 	}
+	// Lệnh lookup và where đầu chuỗi chỉ để đọc ít dòng hơn: điều kiện dịch được thì thu hẹp, không thì bỏ. Go chạy lại.
+	t.lookups(p.Lookups)
+	for _, w := range p.Where {
+		if s, _ := t.condition(w); s != "" {
+			b.WriteString(" AND ")
+			b.WriteString(s)
+		}
+	}
 	b.WriteString(" ORDER BY ")
 	if len(p.Order) == 0 {
 		b.WriteString("toStartOfHour(time) DESC, ")
@@ -244,6 +252,12 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 		ctx, cancel := context.WithTimeout(ctx, e.timeout)
 		sql, params := scanSQL(p)
 		rows, err := e.client.Query(ctx, sql, params)
+		if len(p.Lookups) > 0 && chquery.MissingDictionary(err) {
+			// Kho chưa có bản của bảng (vừa nâng cấp, khôi phục): đọc rộng hơn, Go tra bằng bản đã gắn.
+			p.Lookups, p.Where = nil, nil
+			sql, params = scanSQL(p)
+			rows, err = e.client.Query(ctx, sql, params)
+		}
 		if err != nil {
 			cancel()
 			yield(query.Row{}, readError(err))

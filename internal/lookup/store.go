@@ -25,7 +25,8 @@ var (
 	ErrTooMany = fmt.Errorf("there are already %d lookup tables", MaxTables)
 )
 
-// keepVersions là khoảng giữ một bản đã bị thay: nơi đang dùng bản chụp cũ kịp đổi sang bản mới.
+// keepVersions là khoảng giữ một bản đã bị thay: nơi đang dùng bản chụp cũ, và câu đang chạy trên dictionary cũ, kịp
+// đổi sang bản mới hay chạy xong.
 const keepVersions = time.Hour
 
 // DB là phần của *pgx.Conn, *pgxpool.Pool và pgx.Tx mà Store dùng.
@@ -39,11 +40,12 @@ type DB interface {
 type Info struct {
 	Name      string
 	Kind      Kind
-	Version   int64 // 0 khi chưa có bản nào
+	Version   int64 // bản đang chạy, 0 khi chưa có bản nào
 	Rows      int
 	Columns   []string
 	UpdatedAt time.Time // zero khi chưa có bản nào
 	Shipped   bool
+	Pending   int64 // bản đã nạp còn chờ jobs đưa lên "ready", 0 khi không có
 }
 
 // Published là kết quả của một lần nạp.
@@ -90,9 +92,10 @@ func (s *Store) Shape(ctx context.Context, name string) (kind Kind, key string, 
 	return kind, "", true, nil
 }
 
-// Publish ghi t thành bản mới của bảng t.Name và cho nó chạy, tạo bảng khi chưa có. Cả việc nằm trong một giao dịch,
-// cùng với việc tăng số phiên bản cấu hình để tiến trình đang chạy biết mà đọc lại, và việc xoá bản cũ hơn bản liền
-// trước đã quá keepVersions. Lỗi: ErrShape, ErrUnchanged, ErrTooMany. Có lỗi thì không gì đổi.
+// Publish ghi t thành bản mới của bảng t.Name ở trạng thái "loading", tạo bảng khi chưa có. Bản đang chạy không đổi:
+// jobs đưa bản mới xuống kho sự kiện rồi mới cho nó chạy (Publisher, Ready). Cả việc nằm trong một giao dịch, cùng với
+// việc loại bản "loading" cũ hơn và xoá bản đã bị thay quá keepVersions. Lỗi: ErrShape, ErrUnchanged (so với bản mới
+// nhất chưa bị loại), ErrTooMany. Có lỗi thì không gì đổi.
 func (s *Store) Publish(ctx context.Context, t *Table) (Published, error) {
 	if d, ok := s.definition(t.name); ok && (d.Kind != t.kind || d.Key != t.columns[0]) {
 		return Published{}, fmt.Errorf("%w: %s holds %s keys in a column named %q", ErrShape, d.Name, d.Kind, d.Key)
@@ -125,15 +128,17 @@ func (s *Store) Publish(ctx context.Context, t *Table) (Published, error) {
 	return out, nil
 }
 
-// running kiểm t với bảng đang có, tạo dòng lookups khi chưa có, và trả cột của bản đang chạy (rỗng khi chưa có bản).
-// Lỗi ErrShape khi khác loại, ErrUnchanged khi cùng băm, ErrTooMany khi tạo thêm bảng sẽ vượt trần.
+// running kiểm t với bảng đang có, tạo dòng lookups khi chưa có, và trả cột của bản mới nhất chưa bị loại, là bản mà
+// t sẽ thay (rỗng khi chưa có bản). Lỗi ErrShape khi khác loại, ErrUnchanged khi cùng băm, ErrTooMany khi tạo thêm bảng
+// sẽ vượt trần.
 func (s *Store) running(ctx context.Context, tx pgx.Tx, t *Table) ([]string, error) {
 	var kind Kind
 	var columns []string
 	var sum []byte
 	err := tx.QueryRow(ctx, `SELECT l.kind, v.columns, v.sha256 FROM siem.lookups AS l
-		LEFT JOIN siem.lookup_versions AS v ON v.name = l.name AND v.version = l.version WHERE l.name = $1`,
-		t.name).Scan(&kind, &columns, &sum)
+		LEFT JOIN LATERAL (SELECT columns, sha256 FROM siem.lookup_versions
+			WHERE name = l.name AND state <> 'rejected' ORDER BY version DESC LIMIT 1) AS v ON true
+		WHERE l.name = $1`, t.name).Scan(&kind, &columns, &sum)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if _, shipped := s.definition(t.name); !shipped {
@@ -164,36 +169,41 @@ func (s *Store) running(ctx context.Context, tx pgx.Tx, t *Table) ([]string, err
 	return columns, nil
 }
 
-// insert ghi một dòng lookup_versions cho t, trỏ bảng vào nó và dọn bản cũ; điền số bản và giờ ghi vào out.
+// insert ghi một dòng lookup_versions "loading" cho t và dọn bản cũ; điền số bản và giờ ghi vào out. Bản "loading" cũ
+// hơn bị loại ngay, nên một bảng có nhiều nhất một bản đang chờ.
 func (s *Store) insert(ctx context.Context, tx pgx.Tx, out *Published, t *Table, body []byte) error {
 	sum := t.Sum()
-	// Bản luôn được ghi thẳng là "ready": ticket 31 chen bước tạo dictionary ở ClickHouse vào giữa "loading" và "ready".
 	err := tx.QueryRow(ctx, `INSERT INTO siem.lookup_versions (name, version, state, rows, columns, sha256, body)
-		SELECT $1, COALESCE(max(version), 0) + 1, 'ready', $2, $3, $4, $5 FROM siem.lookup_versions WHERE name = $1
+		SELECT $1, COALESCE(max(version), 0) + 1, 'loading', $2, $3, $4, $5 FROM siem.lookup_versions WHERE name = $1
 		RETURNING version, created_at`, t.name, t.Len(), t.columns, sum[:], body).Scan(&out.Version, &out.UpdatedAt)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE siem.lookups SET version = $2 WHERE name = $1", t.name, out.Version); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE siem.lookup_versions
+		SET state = 'rejected', reject_reason = 'superseded by a newer version', superseded_at = now()
+		WHERE name = $1 AND state = 'loading' AND version < $2`, t.name, out.Version); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "DELETE FROM siem.lookup_versions WHERE name = $1 AND version < $2 AND created_at < now() - $3::interval",
-		t.name, out.Version-1, keepVersions)
+	// Bản đang chạy không bao giờ bị xoá, dù nó được nạp từ lâu.
+	_, err = tx.Exec(ctx, `DELETE FROM siem.lookup_versions AS v USING siem.lookups AS l
+		WHERE v.name = $1 AND l.name = v.name AND v.version IS DISTINCT FROM l.version
+		AND v.superseded_at < now() - $2::interval`, t.name, keepVersions)
 	return err
 }
 
 // List trả mọi bảng, xếp theo tên: bảng đã nạp, và bảng đi kèm chưa có dữ liệu.
 func (s *Store) List(ctx context.Context) ([]Info, error) {
 	rows, err := s.db.Query(ctx, `SELECT l.name, l.kind, COALESCE(v.version, 0), COALESCE(v.rows, 0),
-		COALESCE(v.columns, '{}'), v.created_at FROM siem.lookups AS l
-		LEFT JOIN siem.lookup_versions AS v ON v.name = l.name AND v.version = l.version`)
+		COALESCE(v.columns, '{}'), v.created_at, COALESCE(p.version, 0) FROM siem.lookups AS l
+		LEFT JOIN siem.lookup_versions AS v ON v.name = l.name AND v.version = l.version
+		LEFT JOIN siem.lookup_versions AS p ON p.name = l.name AND p.state = 'loading'`)
 	if err != nil {
 		return nil, fmt.Errorf("list lookups: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Info, error) {
 		var i Info
 		var at *time.Time // NULL khi bảng chưa có bản
-		err := row.Scan(&i.Name, &i.Kind, &i.Version, &i.Rows, &i.Columns, &at)
+		err := row.Scan(&i.Name, &i.Kind, &i.Version, &i.Rows, &i.Columns, &at, &i.Pending)
 		if at != nil {
 			i.UpdatedAt = *at
 		}
@@ -210,6 +220,20 @@ func (s *Store) List(ctx context.Context) ([]Info, error) {
 	}
 	slices.SortFunc(out, func(a, b Info) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// State trả trạng thái của bản version của bảng name: "loading", "ready" hay "rejected". Lỗi ErrUnknown khi không có
+// bản đó.
+func (s *Store) State(ctx context.Context, name string, version int64) (string, error) {
+	var state string
+	err := s.db.QueryRow(ctx, "SELECT state FROM siem.lookup_versions WHERE name = $1 AND version = $2", name, version).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("%w %q version %d", ErrUnknown, name, version)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read lookup %q version %d: %w", name, version, err)
+	}
+	return state, nil
 }
 
 // Load đọc bản đang chạy của bảng name và kiểm lại băm của nó. Lỗi ErrUnknown khi chưa có bảng hay chưa có bản.
@@ -237,4 +261,60 @@ func (s *Store) current(ctx context.Context, name string) (Versioned, error) {
 		return Versioned{}, err
 	}
 	return Versioned{Table: t, Number: number}, nil
+}
+
+// Ready cho bản version của bảng name chạy, qua hàm siem.lookup_ready, và trả false khi bản đó không còn "loading" (đã
+// bị bản mới hơn thay). Hàm chạy bằng quyền của chủ bảng: siem_app không tự ghi được bảng nào.
+func (s *Store) Ready(ctx context.Context, name string, version int64) (bool, error) {
+	var ready bool
+	if err := s.db.QueryRow(ctx, "SELECT siem.lookup_ready($1, $2)", name, version).Scan(&ready); err != nil {
+		return false, fmt.Errorf("mark lookup %q version %d ready: %w", name, version, err)
+	}
+	return ready, nil
+}
+
+// copyOf là một bản mà kho sự kiện phải giữ: bản đang chờ, bản đang chạy, hay bản bị thay chưa quá keepVersions.
+type copyOf struct {
+	name             string
+	version          int64
+	rows             int
+	sum              []byte
+	loading, current bool
+}
+
+// dictionary là tên bản đó trong kho, "" khi bản không có dòng nào.
+func (c copyOf) dictionary() string { return DictionaryName(c.name, c.version, c.sum, c.rows) }
+
+// wanted đọc các bản kho sự kiện phải giữ, xếp theo tên rồi số bản.
+func (s *Store) wanted(ctx context.Context) ([]copyOf, error) {
+	rows, err := s.db.Query(ctx, `SELECT v.name, v.version, v.rows, v.sha256, v.state = 'loading',
+		v.version IS NOT DISTINCT FROM l.version
+		FROM siem.lookup_versions AS v JOIN siem.lookups AS l ON l.name = v.name
+		WHERE v.state = 'loading' OR v.version IS NOT DISTINCT FROM l.version
+			OR (v.state = 'ready' AND v.superseded_at > now() - $1::interval)
+		ORDER BY v.name, v.version`, keepVersions)
+	if err != nil {
+		return nil, fmt.Errorf("read the lookup versions to keep: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c copyOf, err error) {
+		err = row.Scan(&c.name, &c.version, &c.rows, &c.sum, &c.loading, &c.current)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the lookup versions to keep: %w", err)
+	}
+	return out, nil
+}
+
+// version đọc một bản đã cất của bảng name và kiểm băm của nó.
+func (s *Store) version(ctx context.Context, name string, number int64) (*Table, error) {
+	var kind Kind
+	var sum, body []byte
+	err := s.db.QueryRow(ctx, `SELECT l.kind, v.sha256, v.body FROM siem.lookups AS l
+		JOIN siem.lookup_versions AS v ON v.name = l.name WHERE l.name = $1 AND v.version = $2`,
+		name, number).Scan(&kind, &sum, &body)
+	if err != nil {
+		return nil, fmt.Errorf("read lookup %q version %d: %w", name, number, err)
+	}
+	return Decode(name, kind, body, sum)
 }

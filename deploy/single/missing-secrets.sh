@@ -70,6 +70,24 @@ if ! have SIEM_PASSWORD_SIEM_SEARCH || ! have SIEM_API_CLICKHOUSE_PASSWORD; then
   said+=("đã thêm tài khoản ClickHouse siem_search cho câu tìm của api")
 fi
 
+# Hai tài khoản ClickHouse của bảng tra (ADR-0052), mỗi mật khẩu hai tên: migrate đặt nó, jobs dùng nó. Dòng nào đã có
+# thì giữ, dòng còn thiếu lấy đúng giá trị của dòng kia.
+# pair <tên của migrate> <tên của jobs>
+pair() {
+  local password
+  if have "$1" && have "$2"; then return 0; fi
+  password=$(sed -n "s/^$1=//p" "$file")
+  [ -n "$password" ] || password=$(sed -n "s/^$2=//p" "$file")
+  [ -n "$password" ] || password=$(hex 24)
+  have "$1" || add+=("$1=$password")
+  have "$2" || add+=("$2=$password")
+  lookup_added=1
+}
+lookup_added=0
+pair SIEM_PASSWORD_SIEM_LOOKUP_SOURCE SIEM_JOBS_LOOKUP_SOURCE_PASSWORD
+pair SIEM_PASSWORD_SIEM_LOOKUP_WRITER SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD
+[ "$lookup_added" -eq 0 ] || said+=("đã thêm hai tài khoản ClickHouse cho bảng tra")
+
 # Token tĩnh của REST đã bỏ. Dòng cũ không còn đi vào container nào; chỉ nhắc, vì tệp này không sửa dòng nào đang có.
 if have SIEM_API_TOKEN; then
   echo "missing-secrets: SIEM_API_TOKEN trong $file không còn tác dụng; tạo khoá bằng $dir/siemctl apikey create rồi xoá dòng đó"

@@ -172,6 +172,8 @@ reader=$(secret)
 app=$(secret)
 api=$(secret)
 search=$(secret)
+lookup_source=$(secret)
+lookup_writer=$(secret)
 install_key=$(openssl rand -hex 32)
 write_new secrets.env 0600 <<ENV
 # Bí mật của bản cài, do deploy/single/setup.sh sinh. Không chép đi đâu, không commit.
@@ -184,10 +186,15 @@ SIEM_PASSWORD_SIEM_READER=$reader
 SIEM_PASSWORD_SIEM_APP=$app
 SIEM_PASSWORD_SIEM_API=$api
 SIEM_PASSWORD_SIEM_SEARCH=$search
+SIEM_PASSWORD_SIEM_LOOKUP_SOURCE=$lookup_source
+SIEM_PASSWORD_SIEM_LOOKUP_WRITER=$lookup_writer
 # api đọc sự kiện cho câu tìm bằng tài khoản ClickHouse siem_search: chỉ đọc, có trần riêng (LLD 08 mục 3.2).
 SIEM_API_CLICKHOUSE_PASSWORD=$search
 SIEM_SINK_CLICKHOUSE_PASSWORD=$writer
 SIEM_JOBS_CLICKHOUSE_PASSWORD=$reader
+# jobs đưa bảng tra vào ClickHouse bằng tài khoản riêng, và viết mật khẩu tài khoản nguồn vào dictionary (ADR-0052).
+SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=$lookup_writer
+SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=$lookup_source
 SIEM_POSTGRES_DSN=postgres://siem_app:$app@127.0.0.1:$postgres/siem?sslmode=disable
 # Target api đăng nhập bằng role riêng, chỉ đọc cảnh báo và đổi trạng thái của chúng (ADR-0046).
 SIEM_API_POSTGRES_DSN=postgres://siem_api:$api@127.0.0.1:$postgres/siem?sslmode=disable

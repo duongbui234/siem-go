@@ -167,6 +167,8 @@ services:
       - {source: siem_postgres_dsn, target: SIEM_POSTGRES_DSN, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_sink_password, target: SIEM_SINK_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_jobs_password, target: SIEM_JOBS_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_lookup_writer_password, target: SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
+      - {source: siem_lookup_source_password, target: SIEM_JOBS_LOOKUP_SOURCE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_api_postgres_dsn, target: SIEM_API_POSTGRES_DSN, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_api_clickhouse_password, target: SIEM_API_CLICKHOUSE_PASSWORD, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
@@ -276,6 +278,8 @@ services:
       - {source: password_siem_app, target: SIEM_PASSWORD_SIEM_APP, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_api, target: SIEM_PASSWORD_SIEM_API, uid: "65532", gid: "65532", mode: 0400}
       - {source: password_siem_search, target: SIEM_PASSWORD_SIEM_SEARCH, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_lookup_source, target: SIEM_PASSWORD_SIEM_LOOKUP_SOURCE, uid: "65532", gid: "65532", mode: 0400}
+      - {source: password_siem_lookup_writer, target: SIEM_PASSWORD_SIEM_LOOKUP_WRITER, uid: "65532", gid: "65532", mode: 0400}
       # Khoá của người gõ `siemctl query` (compose.sh đưa vào); trống thì không có tệp.
       - {source: siem_api_key, target: SIEM_API_KEY, uid: "65532", gid: "65532", mode: 0400}
       - {source: siem_archive_secret_key, target: SIEM_ARCHIVE_SECRET_KEY, uid: "65532", gid: "65532", mode: 0400}
@@ -312,9 +316,13 @@ secrets:
   password_siem_app: {environment: SIEM_PASSWORD_SIEM_APP}
   password_siem_api: {environment: SIEM_PASSWORD_SIEM_API}
   password_siem_search: {environment: SIEM_PASSWORD_SIEM_SEARCH}
+  password_siem_lookup_source: {environment: SIEM_PASSWORD_SIEM_LOOKUP_SOURCE}
+  password_siem_lookup_writer: {environment: SIEM_PASSWORD_SIEM_LOOKUP_WRITER}
   siem_postgres_dsn: {environment: SIEM_POSTGRES_DSN}
   siem_sink_password: {environment: SIEM_SINK_CLICKHOUSE_PASSWORD}
   siem_jobs_password: {environment: SIEM_JOBS_CLICKHOUSE_PASSWORD}
+  siem_lookup_writer_password: {environment: SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD}
+  siem_lookup_source_password: {environment: SIEM_JOBS_LOOKUP_SOURCE_PASSWORD}
   siem_api_postgres_dsn: {environment: SIEM_API_POSTGRES_DSN}
   siem_api_clickhouse_password: {environment: SIEM_API_CLICKHOUSE_PASSWORD}
   # Trống khi người gõ lệnh không đặt SIEM_API_KEY.

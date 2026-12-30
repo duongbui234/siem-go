@@ -27,9 +27,10 @@ func TestSchema_MatchesMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Migration 9 thêm cột GeoIP vào events (LLD 11d), nên tệp lưu từ đây có thêm các cột đó và archive.Schema là 9. Tệp
-	// cũ nạp vào lược đồ mới thì cột thiếu lấy mặc định (LLD 05 mục 3.16). Migration 8 chỉ cấp quyền, không đổi cột nào.
-	if latest != 9 || archive.Schema != 9 {
-		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 9 và 9", latest, archive.Schema)
+	// cũ nạp vào lược đồ mới thì cột thiếu lấy mặc định (LLD 05 mục 3.16). Migration 8 chỉ cấp quyền, không đổi cột nào, và
+	// migration 10 chỉ thêm bảng lookup_rows, không vào bản lưu: PostgreSQL giữ bản gốc của bảng tra.
+	if latest != 10 || archive.Schema != 9 {
+		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 10 và 9", latest, archive.Schema)
 	}
 }
 

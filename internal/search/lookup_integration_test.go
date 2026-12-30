@@ -33,6 +33,12 @@ func (f fixedTable) Len() int { return len(f) }
 // Row trả dòng thứ i.
 func (f fixedTable) Row(i int) []string { return []string{f[i]} }
 
+// Form: khoá là địa chỉ.
+func (fixedTable) Form() query.KeyForm { return query.KeyIP }
+
+// Dictionary rỗng: bảng giả không có trong kho, nên câu chạy bằng Go.
+func (fixedTable) Dictionary() string { return "" }
+
 // Find tra một khoá.
 func (f fixedTable) Find(value string) ([]string, bool) {
 	if i := slices.Index(f, value); i >= 0 {

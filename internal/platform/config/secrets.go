@@ -140,6 +140,8 @@ func (c Config) publicSecrets() []error {
 		{"notify.heartbeat_url", c.Notify.HeartbeatURL},
 		{"sink.clickhouse_password", c.Sink.ClickHousePassword},
 		{"jobs.clickhouse_password", c.Jobs.ClickHousePassword},
+		{"jobs.lookup_clickhouse_password", c.Jobs.LookupClickHousePassword},
+		{"jobs.lookup_source_password", c.Jobs.LookupSourcePassword},
 		{"archive.access_key", c.Archive.AccessKey},
 		{"archive.secret_key", c.Archive.SecretKey},
 		{"recovery.access_key", c.Recovery.AccessKey},

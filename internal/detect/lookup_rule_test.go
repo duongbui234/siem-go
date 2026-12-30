@@ -30,6 +30,12 @@ func (b badIPs) Len() int { return len(b) }
 // Row không dùng trong các bài này: chỉ "inputlookup" đọc theo dòng.
 func (badIPs) Row(int) []string { return nil }
 
+// Form: khoá là địa chỉ.
+func (badIPs) Form() query.KeyForm { return query.KeyIP }
+
+// Dictionary rỗng: bảng giả không có trong kho.
+func (badIPs) Dictionary() string { return "" }
+
 // Find tra một địa chỉ.
 func (b badIPs) Find(value string) ([]string, bool) {
 	source, ok := b[value]

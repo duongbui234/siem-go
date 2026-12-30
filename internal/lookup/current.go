@@ -127,6 +127,9 @@ func (s *Store) Image(ctx context.Context, have Image) (Image, Revision, error) 
 		return Image{}, Revision{}, err
 	}
 	for _, i := range infos {
+		if len(i.Columns) == 0 {
+			continue // bảng người vận hành tạo mà bản đầu còn đang chờ: chưa có cột nào để gắn
+		}
 		entry := Stored{Name: i.Name, Kind: i.Kind, Version: i.Version, Columns: i.Columns}
 		if i.Version > 0 {
 			var held Stored // bản đang có của bảng này, rỗng khi chưa có

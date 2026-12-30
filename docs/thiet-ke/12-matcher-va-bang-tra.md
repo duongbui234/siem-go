@@ -1,6 +1,6 @@
 # LLD 12: `matcher`, bảng tra và danh sách tải
 
-**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3) và danh sách tải (mục 3.11) **chờ ADR-0052** trước ticket 31, vì nó thêm tài khoản ClickHouse (mục 12).
+**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3, ticket 31) làm xong theo [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md). Danh sách tải (mục 3.11, ticket 32) chưa có mã.
 **Thuộc giai đoạn:** 3B, đợt B ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.4, 3B.5).
 **Ticket:** 25 (tài liệu này), 26 tới 28 (`matcher`), 29 tới 32 (bảng tra, danh sách tải).
 
@@ -206,7 +206,7 @@ Không bắt được: nhóm nghỉ lâu tới mức Kafka xoá cả offset (m�
 
 ### 3.10 Bảng tra
 
-Ticket 29 (PostgreSQL, khớp bằng Go, lệnh `siemctl lookup`) không phụ thuộc cách đưa bảng xuống ClickHouse, nên làm trước ADR-0052. Ticket 31 (ClickHouse) chờ ADR đó.
+Ticket 29 làm PostgreSQL, khớp bằng Go và lệnh `siemctl lookup`; ticket 31 đưa bảng xuống ClickHouse (mục 3.10.3).
 
 #### 3.10.1 Một bản và PostgreSQL (ticket 29)
 
@@ -229,9 +229,9 @@ siem.lookup_versions (name text, version bigint, state text CHECK (state IN ('lo
   - Hai dòng cùng khoá sau chuẩn hoá là lỗi.
 - **Ô rỗng** được cất; lúc tra nó sẽ được coi như thiếu trường (ticket 30), vì `dictGetOrDefault(..., '')` không phân biệt được hai thứ (INV-08).
 - **Bảng đi kèm:** `content/lookups/<tên>.yaml` khai loại và cột khoá, không có dữ liệu và không có dòng nào trong PostgreSQL cho tới khi được nạp. Loại và cột khoá của chúng cố định. Ba bảng: `may_quan_trong` (`domain`, khoá `may`), `tai_khoan_quan_tri` (`text`, `tai_khoan`), `dia_chi_mien` (`ip`, `dia_chi`).
-- **Nạp:** một giao dịch: tăng `config_versions('lookups')` (khoá dòng, xếp hàng các lệnh) → kiểm loại, cột khoá, trần 50 bảng → cùng băm với bản đang chạy thì không đổi gì → thêm dòng bản mới, trỏ `lookups.version` vào nó, xoá bản cũ hơn bản liền trước đã quá một giờ. Ticket 31 chen bước ClickHouse giữa `loading` và `ready`.
-- **Quyền:** chỉ tài khoản quản trị (`siemctl`) ghi; `siem_app`, `siem_api` chỉ `SELECT`. Mỗi lần nạp một dòng kiểm toán `lookup.load` kèm số bản, số dòng, cột và băm (T-13).
-- **Lệnh:** `siemctl lookup list|show <tên>`, `lookup load <tên> <tệp>|- [-kind ...] [-allow-empty]`. Bảng mới phải nói `-kind`, nên gõ sai tên bảng không lặng lẽ tạo bảng khác. Tệp không có dòng nào cần `-allow-empty`. `siemctl.sh` đưa tệp của máy chủ vào container qua stdin.
+- **Nạp:** một giao dịch: tăng `config_versions('lookups')` (khoá dòng, xếp hàng các lệnh) → kiểm loại, cột khoá, trần 50 bảng → cùng băm với bản mới nhất chưa bị từ chối thì không đổi gì → thêm dòng bản mới ở `loading` → xoá dòng đã bị thay hay bị từ chối quá một giờ, trừ bản đang chạy. `jobs` đưa nó lên `ready` (mục 3.10.3).
+- **Quyền:** chỉ tài khoản quản trị (`siemctl`) ghi nội dung; `siem_app`, `siem_api` chỉ `SELECT`, và `siem_app` được gọi `siem.lookup_ready` (mục 3.10.3). Mỗi lần nạp một dòng kiểm toán `lookup.load` kèm số bản, số dòng, cột và băm (T-13).
+- **Lệnh:** `siemctl lookup list|show <tên>`, `lookup load <tên> <tệp>|- [-kind ...] [-allow-empty] [-wait 30s]`. Lệnh ghi bản ở trạng thái chờ rồi đợi `jobs` cho nó chạy; hết `-wait` thì nói bản đã cất mà chưa chạy, và `-wait 0` không đợi. Bảng mới phải nói `-kind`, nên gõ sai tên bảng không lặng lẽ tạo bảng khác. Tệp không có dòng nào cần `-allow-empty`. `siemctl.sh` đưa tệp của máy chủ vào container qua stdin.
 
 #### 3.10.2 Khớp bằng Go
 
@@ -239,16 +239,53 @@ siem.lookup_versions (name text, version bigint, state text CHECK (state IN ('lo
 - **Khoá chữ:** các dòng đã xếp theo khoá nên tìm nhị phân thẳng trên thân bản, không dựng `map`.
 - **Đo ngày 30/12/2026** (i7-12700H, một triệu địa chỉ IPv4, một cột giá trị): bảng giữ 67 MB, một lần tra 389 ns, không cấp bộ nhớ. Kế hoạch ước cây tiền tố 91 MB, 50 ns: cách này gọn hơn và chậm hơn. 0,4 µs là dưới 1% thời gian `matcher` khớp một sự kiện với 1.000 luật (mục 2), nên không tối ưu thêm; nếu cần thì thêm chỉ mục 16 bit đầu của IPv4.
 
-#### 3.10.3 Trong ClickHouse (ticket 31; chờ ADR-0052)
+#### 3.10.3 Trong ClickHouse (ticket 31)
 
 ```sql
-CREATE TABLE siem.lookup_rows (name LowCardinality(String), version UInt64, key String, vals Array(String))
-ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
+-- ClickHouse (0010). Một dòng là một dòng của một bản; dictionary là tên dictionary đọc nó.
+CREATE TABLE siem.lookup_rows (dictionary LowCardinality(String), key String, vals Array(String))
+ENGINE = ReplicatedMergeTree(...) ORDER BY (dictionary, key);   -- vals: mọi ô, kể cả ô khoá
+
+-- PostgreSQL (00052)
+ALTER TABLE siem.lookup_versions ADD superseded_at timestamptz;  -- lúc bản mới hơn thay nó
+CREATE FUNCTION siem.lookup_ready(name, version) RETURNS boolean SECURITY DEFINER;
 ```
 
-- Mỗi bản một dictionary `siem.lk_<tên>_v<bản>` (G3B-7): IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Câu dịch ra `dictGetOrDefault(..., tuple(cột), '')`, có chặn `cột != toIPv6('::')`; khoá chữ được chuẩn hoá trong SQL giống lúc nạp. Câu SQL không bao giờ chứa dữ liệu của bảng.
-- **Phát hành một bản:** ghi `loading` → chép vào `lookup_rows` → tạo dictionary → `dictGet` một lần rồi đếm `element_count` bằng số dòng → `ready` và tăng `config_versions('lookups')`. Hỏng ở đâu thì bản ở `loading`/`rejected` và bản cũ dùng tiếp. Giữ bản trước ít nhất một giờ và tới khi dò lùi xong, rồi `DROP DICTIONARY` và xoá dòng.
-- **Tài khoản (cần ADR):** `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`, mật khẩu nằm trong DDL); `siem_lookup_writer` cho `jobs` (quyền ở mục 2); `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `siemctl migrate up` đổi mật khẩu nguồn thì tạo lại dictionary của mọi bản `ready`.
+**Tên dictionary** là `lk_<bảng>_v<bản>_<12 ký tự hex đầu của sha256>`, **một dictionary cho mỗi bản** (G3B-7). Băm có mặt vì sau khi khôi phục PostgreSQL từ bản lưu, cùng một số bản có thể mang nội dung khác; tên chỉ có số bản thì dictionary cũ còn trong ClickHouse sẽ trả dữ liệu cũ mà không ai biết. Khoá chính là `_key` (tên cột bảng không bắt đầu bằng `_`); mỗi cột của bảng là một thuộc tính chữ. Bảng IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Bản không có dòng nào thì không có dictionary, câu dịch ra hằng `''`.
+
+**Phát hành một bản:**
+
+1. `siemctl lookup load` ghi bản ở `loading` và đánh bản `loading` trước đó của bảng này là `rejected` (mỗi bảng nhiều nhất một bản chờ); bản đang chạy **không đổi**. Nó chờ tới 30 giây cho bản lên `ready` rồi mới in kết quả, và nói rõ khi chưa.
+2. Việc `lookup-publish` của `jobs` (quyền chạy có hạn, 5 giây một lượt) lấy bản `loading` mới nhất của từng bảng, ghi dòng vào `lookup_rows` (mỗi khối một token khử trùng, nên chạy lại không nhân đôi), `DROP DICTIONARY IF EXISTS` rồi `CREATE DICTIONARY`, `dictGet` một lần và so `element_count` với số dòng.
+3. Khớp thì gọi `siem.lookup_ready`: bản lên `ready`, `lookups.version` trỏ vào nó, bản cũ mang `superseded_at`, và `config_versions('lookups')` tăng. Hàm chỉ cho đi **tới** một bản đang `loading`, nên tài khoản `siem_app` không tự ghi được nội dung nào và không quay được về bản cũ (T-13).
+4. `matcher`, `jobs`, `api` thấy bản mới qua phiên bản cấu hình; câu SQL ghi thẳng tên dictionary của bản đó.
+5. Hỏng ở bước 2 (ClickHouse chết, đếm lệch) thì bản ở `loading`, bản cũ dùng tiếp, việc `lookup-publish` báo lỗi và thử lại.
+
+**Đối chiếu mỗi lượt:** bản đang chạy mà thiếu dictionary, hay dictionary ở trạng thái `FAILED` (nâng cấp, khôi phục, ClickHouse mất dữ liệu), được tạo lại. Dictionary `lk_` không còn bản nào cần nó bị xoá: bản cần là bản `loading`, bản đang chạy, và bản bị thay chưa quá một giờ (câu đang chạy không hỏng giữa chừng; dò lùi sẽ thêm điều kiện của nó vào đây).
+
+**Quyền chạy `siemctl migrate up`** xoá mọi dictionary `lk_`: mật khẩu nguồn nằm trong DDL, đổi mật khẩu mà giữ dictionary cũ thì lần nạp sau khi ClickHouse khởi động lại sẽ hỏng (đã thử: `SYSTEM RELOAD` báo 516 nhưng giữ dữ liệu cũ; sau `DETACH`/`ATTACH` thì câu tra lỗi). `jobs` tạo lại trong vài giây; trong lúc đó câu tìm tính bằng Go.
+
+**Tài khoản** ([ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md)): `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`), `siem_lookup_writer` cho `jobs`; `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `jobs` cần cả mật khẩu của tài khoản nguồn để viết DDL; lỗi của ClickHouse không mang thông điệp máy chủ (T-17) nên mật khẩu không ra log. Chưa có quyền `ALTER DELETE`, nên dòng của bản đã bỏ còn nằm lại trong `lookup_rows` (TD-97).
+
+**Dịch câu.** Câu danh sách và phép gom đều đẩy `lookup`, và `where` đứng sau nó, xuống kho:
+
+| Thứ trong câu | SQL | Đúng hẳn như Go khi |
+|---|---|---|
+| Khoá IP từ `src_endpoint.ip`, `dst_endpoint.ip` | `if(cột != toIPv6('::'), dictGetOrDefault(d, c, tuple(cột), ''), '')` | luôn |
+| Khoá tên miền từ một cột chữ | bỏ một dấu chấm cuối (`substring` theo byte) rồi `lower` | luôn (`lower` của ClickHouse chỉ gập A–Z) |
+| Khoá băm, chữ từ một cột chữ | `lower(cột)` | luôn |
+| Khoá chữ từ cột của một `lookup` trước | như trên, trên biểu thức của cột đó | luôn |
+| `xau.c=*`, `=`, `!=`, `in` với hằng chữ, `CONTAINS`, `STARTSWITH`, `ENDSWITH` | trên biểu thức tra | luôn |
+| Khoá từ trường `unmapped`, cột `eval` hay `rex`; bảng IP tra cột chữ; bảng chữ tra địa chỉ; `<`, `>`, hằng số, ký tự đại diện, biểu thức chính quy trên cột tra | không đẩy | Go tính |
+
+- **Câu danh sách:** điều kiện chỉ **thu hẹp** phần đọc; Go vẫn chạy mọi lệnh. Chỉ lấy `lookup` và `where` đứng trước lệnh đầu tiên phụ thuộc thứ tự hay đổi giá trị (`sort`, `head`, `tail`, `dedup`, `bin`).
+- **Phép gom:** kho chỉ trả số khi trước `stats` chỉ có `lookup`, `where`, `table`, `fields`, `rename`, `bin` (sau `bin` chỉ còn `bin`, `table`, `fields`, `rename`) và mọi `where` đúng hẳn. Điều kiện tra nằm ở **tầng ngoài**, sau khi mỗi sự kiện còn một dòng, đúng thứ tự của Go.
+- **Nhóm theo cột tra:** kho xếp chữ theo byte còn Go xếp số trước theo giá trị, nên khi số nhóm vượt trần thì trả lại cho Go; `top`, `rare` không cắt trong SQL mà để Go chọn; đường của `timechart`, `chart` theo cột tra, và `sum`, `avg`, `min`, `max`, `values`, phân vị trên cột tra là của Go.
+- **Kho chưa có dictionary** (mã 36 `Dictionary ... not found`): câu đó tính bằng Go. Đường Go luôn đúng, chỉ có trần một triệu dòng đọc.
+
+**Cái mất đã biết:** ở câu danh sách, điều kiện tra trong SQL lọc **trước** khi bỏ bản trùng. Sự kiện được gửi lại đúng lúc nâng parser mà bản mới không khớp còn bản cũ khớp thì danh sách hiện bản cũ. Đây cũng là cách mọi điều kiện lọc thường đang chạy. Phép gom bằng Go không thu hẹp theo bảng tra, để nó và phép gom ở kho (tra sau khi bỏ trùng) ra cùng số; cái mất: gom bằng Go sau `lookup` vẫn đọc tối đa một triệu dòng khớp bộ lọc đứng trước `lookup`.
+
+**Đã loại:** đẩy theo dòng cả `where` của câu danh sách sau khi bỏ trùng trong SQL (phải nhớ mọi `event_id`, hết bộ nhớ); `jobs` được `GRANT UPDATE` thẳng lên hai bảng (đổi được bản đang chạy về bản cũ); tên cột `version` thay tên dictionary trong `lookup_rows` (không tách được hai nội dung cùng số bản).
 
 #### 3.10.4 Lệnh `lookup`, `inputlookup` và đường bảng tới nơi dùng (ticket 30)
 
@@ -264,7 +301,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 - Giá trị được chuẩn hoá theo loại bảng như mục 3.10.2. Cột nhiều giá trị (mảng trong `unmapped`) lấy phần tử **đầu tiên khớp**, như phép so của câu là "một phần tử bất kỳ".
 - Không khớp, hay ô rỗng, là **thiếu trường**: `xau.nguon=""` đúng, `xau.nguon=*` sai.
-- Một lệnh `lookup` đứng trước `stats` buộc đếm bằng Go, trần một triệu dòng đọc; ticket 31 gỡ.
+- Phép gom sau `lookup` chạy ở ClickHouse khi dịch đúng hẳn được (mục 3.10.3); không thì đếm bằng Go, trần một triệu dòng đọc.
 
 **Nơi dùng và bản đến tay chúng:**
 
@@ -303,8 +340,9 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `contract` (hằng của topic `alert`), `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
 | `detect` | bản chụp luật, xử lý `alert`, việc `matcher-check` | như cũ |
 | `alert` | cộng dồn số sự kiện | như cũ |
-| `lookup` (mới, ticket 29) | đọc CSV, chuẩn hoá khoá, một bản, tra, `Store` PostgreSQL | `platform`. Không gói nội bộ nào khác; nơi dùng bảng import nó |
-| `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match` | mọi gói |
+| `lookup` (mới, ticket 29) | đọc CSV, chuẩn hoá khoá, một bản, tra, `Store` PostgreSQL, máy trạng thái phát hành (`Publisher`) qua interface `Warehouse` | `platform`. Không gói nội bộ nào khác; nơi dùng bảng import nó |
+| `storage` | bảng `lookup_rows`, tạo và xoá dictionary, dịch `lookup` và `where` thành SQL | như cũ; **không** import `lookup` |
+| `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match`, nối `lookup.Warehouse` vào `storage`, việc `lookup-publish` | mọi gói |
 
 `match` nhận phép giải bản ghi từ `app` (dùng `sink/row.Decode`) thay vì import `sink`, vì `sink` kéo theo `storage`.
 
@@ -319,7 +357,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | T-76 | Dội thực thể để chạm trần tín hiệu rồi mới tấn công | Trần theo phút, khoảng hở có số đã bỏ, sự cố gấp "không phủ hết" | Tín hiệu vượt trần không thành cảnh báo |
 | T-77 | Bản ghi giả hay của bản cài khác trong `alert` | Kiểm mã bản cài, luật và phiên bản, phép kiểm sự kiện; `signal_id` tự tính | Như `events.norm`: biên là Kafka |
 | T-78 | `matcher` chết hết, luật tức thời im mà không ai biết | Sự cố `matcher-stuck` | Nhóm chưa từng commit thì chưa canh |
-| T-79 | Đọc đĩa ClickHouse lấy mật khẩu trong DDL của dictionary (ticket 31) | Tài khoản `HOST LOCAL` chỉ đọc `lookup_rows` | Người đọc được đĩa đã đọc được cả bảng |
+| T-79 | Đọc đĩa ClickHouse lấy mật khẩu trong DDL của dictionary (ticket 31) | Tài khoản `HOST LOCAL` chỉ đọc `lookup_rows` | Người đọc được đĩa đã đọc được cả bảng. `jobs` giữ cả mật khẩu này |
 | T-82 | Đọc nội dung bảng tra bằng câu tìm để tìm đường né luật | Hai lệnh đòi `rules.read`, xét lúc đặt và lúc chạy, lần từ chối vào kiểm toán (mục 3.10.4) | `analyst` đọc được mọi bảng, như mọi luật |
 
 ## 6. Trần
@@ -351,6 +389,10 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Bản chụp luật bị từ chối | Giữ bản cũ, báo động (ADR-0023) |
 | Tệp bảng tra hỏng, trùng khoá, quá trần, hay rỗng mà không nói `-allow-empty` | Không gì đổi; lệnh nêu số dòng trong tệp |
 | Lệnh nạp chết giữa giao dịch | Không gì đổi (một giao dịch) |
+| ClickHouse chết, hay không nạp được dictionary, lúc phát hành một bản | Bản ở `loading`, bản cũ dùng tiếp ở mọi nơi; `lookup-publish` báo lỗi và thử lại mỗi nhịp |
+| `jobs` chết giữa tạo dictionary và `lookup_ready` | Lượt sau ghi lại (khối trùng bị bỏ), tạo lại dictionary, rồi cho bản lên `ready` |
+| Dictionary của bản đang chạy bị mất (khôi phục, `migrate up`) | Câu tìm tính bằng Go; `lookup-publish` tạo lại trong vài giây |
+| `jobs` không chạy | Bản nạp ở `loading`; `siemctl lookup load` và `lookup list` nói rõ bản đang chờ |
 | Bảng nạp lại mất cột mà một luật tức thời đang dùng | `matcher` bỏ riêng luật đó; `jobs` báo sự cố sau 6 phút; nạp lại đủ cột thì luật chạy, quãng hỏng thành khoảng hở |
 | Bảng mất cột giữa lúc đặt câu tìm và lúc chạy | Câu `failed`, nêu bảng và cột |
 
@@ -372,7 +414,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | 3.10 | `TestFind_IP`, `TestFind_Text`, `TestFind_AgainstBruteForce` (dải lồng nhau ngẫu nhiên so với thử mọi dải), `TestReadCSV_Rejects`, `TestReadCSV_Limits_INV10`, `TestWriteCSV_ReadsBack`, `TestDecode`, `FuzzReadCSV`, `BenchmarkFind_IP`; `TestStore_Publish`, `TestStore_Ceiling_INV10`, `TestStore_ServiceRolesReadOnly_T13`; `TestSiemctl_EveryMutationAudited` |
 | INV-05 | `TestMatch_KillBeforeCommit_INV05`; `TestAlerts_KilledBeforeCommit_INV05` và `TestRealtime_DiesAfterSignals_INV05` (`jobs` chết giữa ghi tín hiệu và commit: một cảnh báo); `TestRealtime_ReplayCountsOnce_INV05`, `TestRealtime_TwoInstances_INV05` |
 | T-77 | `TestAlerts_BadRecords`: bản ghi lạ, hỏng, của bản cài khác |
-| INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow`; `TestMatcher_LookupRule_INV08` (bảng nạp lại lúc đang chạy) |
+| INV-08 | `TestLookup_ThreePlaces_INV08` (bốn loại khoá, giá trị dễ lệch: `matcher`, Go và ClickHouse cùng tập, cùng giá trị tra được); `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow`; `TestMatcher_LookupRule_INV08` (bảng nạp lại lúc đang chạy) |
+| 3.10.3 | `TestLookup_PublishFails_INV06` (kho chết, mật khẩu nguồn sai: bản cũ dùng tiếp, lỗi không mang mật khẩu, chạy lại không nhân đôi dòng), `TestLookup_PublishReconciles`, `TestLookup_SwapDuringQuery` (đổi bảng giữa câu đang chạy, giữ bản cũ một giờ, sau đó tính bằng Go), `TestLookup_OneMillion` (một triệu địa chỉ, câu SQL dưới 8 KiB; đo 30/12/2026: đưa xuống kho mất 11 giây khi chạy với `-race`) |
 | 3.10.4 | `TestRun_Lookup`, `TestRun_InputLookup`, `TestCompile_LookupErrors`, `TestPlan_Bind`, `TestPlan_Unbound`, `TestMatchRow_Lookup`, `FuzzBindRun_Lookup`; `TestStore_Current`; `TestBindRules`, `TestLookupUses`, `TestTableName_MatchesLookup`; `TestRuleFile_Lookup`, `TestBacktest_Lookup`; `TestRuleCheck_LookupTable_INV06`, `TestHealth_ForRealtime`; `TestSearch_Lookup_T82`; cả đường trên bản cài thật: `TestE2E_Lookup` |
 | INV-10 | `TestMatch_FlushLimit_INV10`, `TestBreaker_SignalCap_INV10`, `TestRealtime_Truncated_INV10`; trần số luật: `TestRules_RealtimeLimit_INV10`, `TestPlanSync_RealtimeLimit_INV10` |
 | T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả), `TestBreaker_*`, `TestRealtime_Report_T16`: luật khác vẫn khớp. Giá trị panic không vào log: `TestBreaker_PanicLogHasNoValue_T17`. "`event-sink` không chậm" **chưa đo**: nó là nhóm đọc và đường ghi riêng, nhưng vẫn chung CPU với `matcher` (và chung tiến trình ở `-target=all`) |
@@ -400,5 +443,7 @@ ddevtk chốt ngày 30/12/2026:
 3. **Cảnh báo bị cắt** (ADR-0022) sẽ được làm trước khi bật luật tức thời trên bản cài hằng ngày (TD-91).
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
+
+Chờ ddevtk: [ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md), quyền xoá dòng của bản đã bỏ trong `lookup_rows` (TD-97), cần trước ticket 32.
 
 Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86); số tín hiệu đã bỏ (`rule_gaps.dropped`) chưa hiện ở API và trang web (thêm trường là đổi hợp đồng API, cần ADR); đổi một luật từ theo lịch sang tức thời không ghi khoảng hở cho quãng từ lần chạy cuối tới lúc `matcher` nạp bản mới (dưới một chu kỳ cộng vài giây).

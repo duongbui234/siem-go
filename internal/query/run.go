@@ -98,6 +98,10 @@ type ScanPlan struct {
 	Fields  []Field // trường Run sẽ đọc, xếp theo số, không trùng; Time luôn phải có
 	// Extra là tên các trường động của câu, để Run tách từ FieldUnmapped. Kho không cần đọc nó.
 	Extra []string
+	// Lookups và Where là các lệnh lookup và where đứng đầu chuỗi lệnh. Kho được dùng chúng để đọc ít dòng hơn, cũng như
+	// Filter: rộng hơn thì được, hẹp hơn thì không. Run chạy lại mọi lệnh trên từng dòng.
+	Lookups []StoreLookup
+	Where   []Expr
 	// Order: xếp theo các khoá này trước, đúng như "sort" của Run, rồi mới theo thứ tự mặc định. Chỉ đặt khi kho cài
 	// Sorter và nhận các khoá.
 	//
@@ -114,9 +118,13 @@ type AggPlan struct {
 	Filter  Expr
 	Range   TimeRange
 	Sources Sources // tập nguồn được đọc; kho phải lọc đúng hẳn theo nó
-	// Stats là lệnh gom. Bins là các lệnh bin đứng trước nó, theo thứ tự; trước stats không còn lệnh nào đổi dòng.
-	Stats *Stats
-	Bins  []*Bin
+	// Stats là lệnh gom. Bins là các lệnh bin đứng trước nó, theo thứ tự. Lookups và Where là các lệnh lookup và where
+	// trước stats; kho phải lọc đúng hẳn theo Where, sau khi mỗi sự kiện còn một dòng. Ngoài chúng, trước stats không còn
+	// lệnh nào đổi dòng.
+	Stats   *Stats
+	Bins    []*Bin
+	Lookups []StoreLookup
+	Where   []Expr
 	// Span là độ rộng ô của timechart, 0 với lệnh khác. Zone là múi giờ cắt ô từ một ngày, không bao giờ nil; kho đọc
 	// nó qua Edges.
 	Span      time.Duration
@@ -363,13 +371,14 @@ func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sourc
 			return Table{}, err
 		}
 	}
-	if bins, ok := gatherBins(p.Pre); ok && s.Aggregator != nil {
+	if push, whole := pushdown(p.Pre); whole && s.Aggregator != nil {
 		zone := e.zone
 		if zone == nil {
 			zone = time.UTC
 		}
 		groups, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{
-			Filter: p.Filter, Range: r, Sources: src, Stats: gather, Bins: bins, Span: span, Zone: zone,
+			Filter: p.Filter, Range: r, Sources: src, Stats: gather, Bins: push.bins, Lookups: push.lookups,
+			Where: push.where, Span: span, Zone: zone,
 			MaxGroups: l.Groups, Largest: l.LargestGroups, MaxBytes: gatherFactor * l.ListBytes,
 		})
 		if err != nil {
@@ -389,21 +398,6 @@ func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sourc
 		return Table{}, err
 	}
 	return finish(p, e, g, l, PathGo)
-}
-
-// gatherBins trả các lệnh bin đứng trước stats; ok = false khi có lệnh khác đổi dòng, và khi đó chỉ Go gom được. table,
-// fields, rename chỉ đổi cột của bảng nên không tính.
-func gatherBins(stages []Stage) (bins []*Bin, ok bool) {
-	for _, s := range stages {
-		switch s := s.(type) {
-		case *Bin:
-			bins = append(bins, s)
-		case *Project, *Rename:
-		default:
-			return nil, false
-		}
-	}
-	return bins, true
 }
 
 // fromStore đổi các nhóm kho trả thành nhóm của bộ gom, kiểm rằng chúng đúng hình: sai số khoá hay số phép, hoặc có
@@ -563,7 +557,11 @@ func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sour
 		}
 	}
 	how := planRead(p, s, l.ListRows)
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Order: how.order}
+	push, _ := pushdown(p.Pre)
+	plan := ScanPlan{
+		Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Order: how.order,
+		Lookups: push.lookups, Where: push.where,
+	}
 	all := l.ScanRows + 1 // thêm một để biết còn nữa
 	k := all
 	if how.need > 0 {

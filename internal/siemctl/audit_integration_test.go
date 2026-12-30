@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/archive"
+	"github.com/duongbui234/siem-go/internal/lookup/lookuptest"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/secretbox"
@@ -245,7 +246,7 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	csv := func(text string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(text)} }
 	const bad = "ip,nguon\n192.0.2.1,tay\n"
 	b.run(t, "lookup load", csv(bad), nil, 0, fails, cmd("lookup load ip_xau -")) // bảng mới phải nói loại
-	b.run(t, "lookup load", csv(bad), nil, 0, succeeds, cmd("lookup load ip_xau - -kind ip"), "lookup.load ip_xau")
+	b.run(t, "lookup load", csv(bad), nil, 0, succeeds, cmd("lookup load ip_xau - -kind ip -wait 0"), "lookup.load ip_xau")
 	b.run(t, "lookup load", csv(bad), nil, 0, succeeds, cmd("lookup load ip_xau -")) // y hệt: không có gì để ghi
 	b.run(t, "lookup load", csv(bad), nil, 0, fails, cmd("lookup load ip_xau - -kind text"))
 	b.run(t, "lookup load", csv("ip,nguon\n"), nil, 0, fails, cmd("lookup load ip_xau -")) // tệp rỗng phải nói rõ
@@ -255,8 +256,10 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	if err := os.WriteFile(mien, []byte("dia_chi,ghi_chu\n10.0.9.0/24,máy quét\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b.run(t, "lookup load", no, nil, 0, succeeds, cmd("lookup load dia_chi_mien", mien), "lookup.load dia_chi_mien")
-	b.run(t, "lookup load", csv("ip,nguon\n"), nil, 0, succeeds, cmd("lookup load ip_xau - -allow-empty"), "lookup.load ip_xau")
+	b.run(t, "lookup load", no, nil, 0, succeeds, cmd("lookup load dia_chi_mien", mien, "-wait", "0"), "lookup.load dia_chi_mien")
+	b.run(t, "lookup load", csv("ip,nguon\n"), nil, 0, succeeds, cmd("lookup load ip_xau - -allow-empty -wait 0"), "lookup.load ip_xau")
+	// Không có jobs chạy trong bài: đưa các bản vừa nạp lên "ready" như jobs sẽ làm.
+	lookuptest.Promote(t, b.conn)
 	if out := b.run(t, "lookup list", no, nil, 0, succeeds, cmd("lookup list")); !strings.Contains(out, "dia_chi_mien") ||
 		!strings.Contains(out, "tai_khoan_quan_tri") || !strings.Contains(out, "ip_xau") {
 		t.Errorf("lookup list thiếu bảng:\n%s", out)

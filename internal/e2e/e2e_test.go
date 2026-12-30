@@ -340,6 +340,8 @@ func newInstall(t *testing.T, rules ...string) *install {
 		"SIEM_CLICKHOUSE_DATABASE=" + in.chDB,
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_API_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_INGEST_SYSLOG_TLS_ADDR=127.0.0.1:0",
 		"SIEM_INGEST_HTTP_ADDR=127.0.0.1:0",
@@ -405,7 +407,7 @@ func (in *install) migrate(t *testing.T, pg logging.Secret, rules string) {
 		"SIEM_PASSWORD_SIEM_APP=" + testkit.PostgresServicePassword.Reveal(),
 		"SIEM_PASSWORD_SIEM_API=" + testkit.PostgresServicePassword.Reveal(),
 	}
-	for _, account := range []string{"WRITER", "READER", "SEARCH"} {
+	for _, account := range []string{"WRITER", "READER", "SEARCH", "LOOKUP_SOURCE", "LOOKUP_WRITER"} {
 		env = append(env, "SIEM_PASSWORD_SIEM_"+account+"="+chtest.Password.Reveal())
 	}
 	names := kafkax.NewNames(in.prefix)

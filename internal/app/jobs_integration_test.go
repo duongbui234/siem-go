@@ -96,6 +96,8 @@ func startJobs(t *testing.T, before string, opts ...app.Option) jobsProcess {
 		"SIEM_CLICKHOUSE_ADDR=" + testkit.ClickHouseAddr()[0],
 		"SIEM_CLICKHOUSE_DATABASE=" + p.store,
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 	}
@@ -465,6 +467,8 @@ func TestJobs_WeakTopicExits(t *testing.T) {
 		// Kho của đúng bản cài này: trỏ vào database chung của lab thì jobs thoát vì mã bản cài trước khi xét topic.
 		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),
+		"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=" + chtest.Password.Reveal(),
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_KAFKA_TOPIC_PREFIX=" + prefix,
 	}, &logBuffer{}, app.WithListen(func(string) (net.Listener, error) { return l, nil }))

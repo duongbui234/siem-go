@@ -90,10 +90,13 @@ func composeEnvironment(base []string, dir string, s settings) ([]string, error)
 		"SIEM_CLICKHOUSE_ADMIN_PASSWORD", "SINGLE_POSTGRES_PASSWORD", "SIEM_INSTALL_KEY",
 		"SIEM_PASSWORD_SIEM_WRITER", "SIEM_PASSWORD_SIEM_READER", "SIEM_PASSWORD_SIEM_APP",
 		"SIEM_PASSWORD_SIEM_API", "SIEM_PASSWORD_SIEM_SEARCH",
+		"SIEM_PASSWORD_SIEM_LOOKUP_SOURCE", "SIEM_PASSWORD_SIEM_LOOKUP_WRITER",
 	} {
 		set(name, secrets[name])
 	}
-	// Ba biến của target là cùng mật khẩu với ba tài khoản, không cất bản thứ hai.
+	// Biến của target là cùng mật khẩu với tài khoản nó dùng, không cất bản thứ hai.
+	set("SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD", secrets["SIEM_PASSWORD_SIEM_LOOKUP_WRITER"])
+	set("SIEM_JOBS_LOOKUP_SOURCE_PASSWORD", secrets["SIEM_PASSWORD_SIEM_LOOKUP_SOURCE"])
 	set("SIEM_SINK_CLICKHOUSE_PASSWORD", secrets["SIEM_PASSWORD_SIEM_WRITER"])
 	set("SIEM_JOBS_CLICKHOUSE_PASSWORD", secrets["SIEM_PASSWORD_SIEM_READER"])
 	set("SIEM_API_CLICKHOUSE_PASSWORD", secrets["SIEM_PASSWORD_SIEM_SEARCH"])

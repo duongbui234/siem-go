@@ -72,6 +72,8 @@ type aggQuery struct {
 	// invalid khác nil khi điều kiện chỉ đúng hẳn trên chữ UTF-8 đúng: sau mỗi dòng, *invalid != 0 nghĩa là có sự kiện
 	// khớp mang byte hỏng và cả câu phải để Go tính.
 	invalid *uint8
+	// groups > 0: hơn chừng này nhóm thì câu phải để Go, vì thứ tự cắt của kho không phải của query (khoá là cột tra).
+	groups int
 }
 
 // need ghi nhận một cột mà tầng giữa phải có. event_id luôn có sẵn.
@@ -79,6 +81,15 @@ func (b *aggBuilder) need(f query.Field) {
 	if f != query.FieldEventID && !slices.Contains(b.cols, f) {
 		b.cols = append(b.cols, f)
 	}
+}
+
+// needExpr ghi nhận mọi cột của bảng mà điều kiện e đọc.
+func (b *aggBuilder) needExpr(e query.Expr) {
+	exprFields(e, func(f query.Field) {
+		if stored(f) {
+			b.need(f)
+		}
+	})
 }
 
 // present trả điều kiện "sự kiện có trường f", đúng như query coi một giá trị là thiếu.
@@ -109,6 +120,12 @@ func fieldColumn(f query.Field) output {
 		row := r.row()
 		return row.Values[f]
 	}}
+}
+
+// textColumn đọc một biểu thức chữ.
+func textColumn() output {
+	var v string
+	return output{dest: &v, text: func() string { return v }}
 }
 
 // timeColumn đọc một cột giờ.
@@ -151,6 +168,10 @@ func (b *aggBuilder) operand(f query.Field) (operand, bool) {
 			expr: selectExpr(f), present: present(f), read: func() output { return fieldColumn(f) },
 			numeric: plain && f.Kind() == query.KindNumber, ordered: plain,
 		}, true
+	}
+	if expr, ok := b.t.slots[f]; ok {
+		// Cột tra là chữ, có thể lẫn số: phép cộng, min, max theo thứ tự của query để Go.
+		return operand{expr: expr, present: expr + " != ''", read: textColumn}, true
 	}
 	// Hai bin trên cùng một cột ghi cùng một ô, nên lệnh ghi SAU CÙNG quyết định giá trị. Lệnh đó đọc ô của lệnh trước,
 	// không phải cột của bảng, và bin() để nó cho Go.
@@ -207,24 +228,7 @@ func (b *aggBuilder) condition(n query.Node) (string, bool) {
 	if level != exact || sql == "" {
 		return "", false
 	}
-	var fields func(query.Expr)
-	fields = func(e query.Expr) {
-		switch e := e.(type) {
-		case *query.And:
-			for _, a := range e.Args {
-				fields(a)
-			}
-		case *query.Or:
-			for _, a := range e.Args {
-				fields(a)
-			}
-		case *query.Not:
-			fields(e.X)
-		case *query.Compare:
-			b.need(e.Field)
-		}
-	}
-	fields(e)
+	b.needExpr(e)
 	return sql, true
 }
 
@@ -341,6 +345,24 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 	if level == wider {
 		return nil, false
 	}
+	// Bộ lọc đã dịch trước khi có biểu thức tra: nó chạy trên từng bản, còn where sau lookup chạy sau khi mỗi sự kiện
+	// còn một dòng, đúng thứ tự của Go. Cột mà lệnh lookup đọc phải lên tới tầng ngoài.
+	b.t.lookups(p.Lookups)
+	for _, l := range p.Lookups {
+		if stored(l.Source) {
+			b.need(l.Source)
+		}
+	}
+	var conditions []string // where sau lookup, ở tầng ngoài
+	for _, w := range p.Where {
+		cond, x := b.t.condition(w)
+		if x == wider || cond == "" {
+			return nil, false
+		}
+		level = min(level, x)
+		b.needExpr(w)
+		conditions = append(conditions, cond)
+	}
 	s := p.Stats
 	q := &aggQuery{params: &b.t.params}
 
@@ -359,8 +381,14 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 		}
 		add("b", expr, output{dest: &bucket})
 	}
+	// lookupKey: có khoá là cột tra. Kho xếp chữ theo byte còn query xếp số trước, theo giá trị, nên không để kho cắt
+	// bớt nhóm theo khoá đó.
+	lookupKey := false
 	var where string // top, rare chỉ tính sự kiện có trường chính
 	for i, f := range s.Keys() {
+		if _, ok := b.t.slots[f]; ok {
+			lookupKey = true
+		}
 		op, ok := b.operand(f)
 		if !ok {
 			return nil, false
@@ -375,7 +403,8 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 	var seriesExpr string
 	if pivot {
 		op, ok := b.operand(seriesField)
-		if !ok {
+		// Đường được chọn theo số rồi theo giá trị; với cột tra thì thứ tự giá trị của kho khác của query.
+		if _, fromLookup := b.t.slots[seriesField]; !ok || fromLookup {
 			return nil, false
 		}
 		series, seriesExpr = op.read(), op.expr
@@ -427,7 +456,10 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 
 	from := b.source(filter, level == exactUTF8)
 	if where != "" {
-		from += " WHERE " + where
+		conditions = append(conditions, where)
+	}
+	if len(conditions) > 0 {
+		from += " WHERE " + strings.Join(conditions, " AND ")
 	}
 
 	var sql strings.Builder
@@ -496,6 +528,9 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 	// theo khoá, hay nhóm lớn trước cho luật (ADR-0036).
 	limit := p.MaxGroups + 1
 	switch {
+	case top && lookupKey:
+		// Kho trả mọi nhóm, Go chọn N đầu: nhóm bằng số được xếp theo thứ tự của query.
+		sql.WriteString(" ORDER BY " + groupBy)
 	case top:
 		order := "n DESC"
 		if s.Cmd == query.GatherRare {
@@ -520,6 +555,9 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 	}
 	b.t.params.Uint("max", uint64(limit)) //nolint:gosec // G115: query kiểm trần nhóm và limit dương
 	q.sql = sql.String()
+	if lookupKey {
+		q.groups = p.MaxGroups
+	}
 
 	q.group = func() (query.StoreGroup, int) {
 		g := query.StoreGroup{
@@ -628,6 +666,9 @@ func (e *Events) Aggregate(ctx context.Context, p query.AggPlan) ([]query.StoreG
 	rows, err := e.client.Query(ctx, q.sql, q.params)
 	if err != nil {
 		cancel()
+		if len(p.Lookups) > 0 && chquery.MissingDictionary(err) {
+			return nil, false, nil // kho chưa có bản của bảng: Go gom, tra bằng bản đã gắn
+		}
 		return nil, false, readError(err)
 	}
 	defer func() {
@@ -651,7 +692,13 @@ func (e *Events) Aggregate(ctx context.Context, p query.AggPlan) ([]query.StoreG
 	}
 	// Câu bị huỷ giữa chừng mà dừng êm thì bảng thiếu nhóm; ctx.Err chặn nốt đường đó.
 	if err := cmp.Or(rows.Err(), ctx.Err()); err != nil {
+		if len(p.Lookups) > 0 && len(out) == 0 && chquery.MissingDictionary(err) {
+			return nil, false, nil
+		}
 		return nil, false, readError(err)
+	}
+	if q.groups > 0 && len(out) > q.groups {
+		return nil, false, nil
 	}
 	return out, true, nil
 }

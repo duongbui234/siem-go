@@ -41,8 +41,10 @@ export SINGLE_INGEST_KEY
 # (mục 3.10). Chưa bật thì biến vẫn phải có mặt, để trống: Compose dừng khi thiếu biến, còn trống thì nó không tạo tệp bí mật
 # nào.
 if ! grep -q '^SIEM_ARCHIVE_SECRET_KEY=' "$dir/secrets.env"; then export SIEM_ARCHIVE_SECRET_KEY=; fi
-# Bản cài cũ chưa có khoá bản cài, tài khoản siem_api hay siem_search; missing-secrets.sh thêm chúng lúc lên bản mới.
-for name in SIEM_INSTALL_KEY SIEM_PASSWORD_SIEM_API SIEM_API_POSTGRES_DSN SIEM_PASSWORD_SIEM_SEARCH SIEM_API_CLICKHOUSE_PASSWORD; do
+# Bản cài cũ chưa có khoá bản cài, tài khoản siem_api, siem_search hay hai tài khoản bảng tra; missing-secrets.sh thêm
+# chúng lúc lên bản mới.
+for name in SIEM_INSTALL_KEY SIEM_PASSWORD_SIEM_API SIEM_API_POSTGRES_DSN SIEM_PASSWORD_SIEM_SEARCH SIEM_API_CLICKHOUSE_PASSWORD \
+  SIEM_PASSWORD_SIEM_LOOKUP_SOURCE SIEM_PASSWORD_SIEM_LOOKUP_WRITER SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD SIEM_JOBS_LOOKUP_SOURCE_PASSWORD; do
   if ! grep -q "^$name=" "$dir/secrets.env"; then export "$name="; fi
 done
 # Chuông canh ở ngoài (LLD 06 mục 3.9): chỉ có khi người vận hành đã khai.

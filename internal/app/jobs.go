@@ -49,6 +49,9 @@ import (
 // Target jobs gồm các phần chạy cạnh nhau: bộ chạy luật theo lịch (detect), bộ đọc topic alert của luật tức thời, và
 // vòng việc nền (lease.Runner). app là nơi duy nhất biết chúng cùng những kho mà việc nền cần, nên chúng được ghép ở đây.
 
+// lookupSourceUser là tài khoản mà dictionary đọc bảng nguồn; tên cố định như trong accounts.sql.
+const lookupSourceUser = "siem_lookup_source"
+
 // jobsService là target jobs đã ghép.
 type jobsService struct {
 	rules  *detect.Service
@@ -106,6 +109,20 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	s.closer.add(client.Close)
 	fail := func(err error) (Service, error) { return nil, errors.Join(err, s.closer.Close()) }
 	events := storage.NewEvents(client.Reporting(s.clickhouse))
+	// Tài khoản riêng đưa bảng tra vào kho (ADR-0052). Thiếu mật khẩu thì không khởi động: chạy mà không phát hành được
+	// là danh sách mới nạp nằm chờ mãi.
+	if d.Config.Jobs.LookupClickHousePassword.Reveal() == "" || d.Config.Jobs.LookupSourcePassword.Reveal() == "" {
+		return fail(&UsageError{Err: errors.New("jobs.lookup_clickhouse_password and jobs.lookup_source_password must be set " +
+			"(siem_lookup_writer and siem_lookup_source, created by siemctl migrate up)")})
+	}
+	lookups, err := storage.OpenLookups(chquery.Config{
+		Addr: d.Config.ClickHouse.Addr, Database: d.Config.ClickHouse.Database,
+		Username: d.Config.Jobs.LookupClickHouseUser, Password: d.Config.Jobs.LookupClickHousePassword, Dial: d.ClickHouseDial,
+	}, storage.LookupSource{User: lookupSourceUser, Password: d.Config.Jobs.LookupSourcePassword})
+	if err != nil {
+		return fail(fmt.Errorf("jobs lookup copies: %w", err))
+	}
+	s.closer.add(lookups.Close)
 	// Pool riêng, để một lượt ghi hàng nghìn cảnh báo không làm việc nền hụt nhịp gia hạn.
 	pool, err := pgdb.NewPool(ctx, d.Config.Postgres.DSN, pgdb.Dialer(d.PostgresDial))
 	if err != nil {
@@ -190,7 +207,11 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, export, monitor.UDPJob(udpTotals(classes)))
+	publish, err := lookupPublishJob(pool, lookupWarehouse{lookups}, d.Logger)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates, export, publish, monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {

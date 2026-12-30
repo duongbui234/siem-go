@@ -149,6 +149,8 @@ func TestLoad_PublicSecretsRefused_T11(t *testing.T) {
 		"SIEM_NOTIFY_HEARTBEAT_URL=https://vi-du.test/lab-only-alert-api-token-0123456789",
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
 		"SIEM_JOBS_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
+		"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD=lab-only-clickhouse",
+		"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD=lab-only-clickhouse",
 		"SIEM_ARCHIVE_ACCESS_KEY=lab-only-s3-jobs",
 		"SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs",
 		"SIEM_RECOVERY_ACCESS_KEY=lab-only-s3-recovery",

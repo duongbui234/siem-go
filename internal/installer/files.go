@@ -38,6 +38,8 @@ var secretSpecs = []struct {
 	{"SIEM_PASSWORD_SIEM_APP", 24},
 	{"SIEM_PASSWORD_SIEM_API", 24},
 	{"SIEM_PASSWORD_SIEM_SEARCH", 24},
+	{"SIEM_PASSWORD_SIEM_LOOKUP_SOURCE", 24},
+	{"SIEM_PASSWORD_SIEM_LOOKUP_WRITER", 24},
 	{"SIEM_INSTALL_KEY", 32}, // secretbox đòi đúng 32 byte
 }
 

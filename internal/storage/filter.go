@@ -60,6 +60,8 @@ type translator struct {
 	n      int
 	// utf8 là các cột chữ mà một điều kiện exactUTF8 đọc: dòng có byte hỏng ở đó phải để Go xét.
 	utf8 []query.Field
+	// slots là biểu thức của những cột tra bảng dịch được (lookups), theo ô của chúng trên dòng.
+	slots map[query.Field]string
 }
 
 // str thêm một tham số chuỗi và trả chỗ giữ của nó trong SQL. Mọi hằng của người dùng đi qua đây hay
@@ -211,6 +213,9 @@ func column(f query.Field, kind query.Kind) (string, bool) {
 // has dịch "f=*". Số mà 0 không phải "thiếu" thì sự kiện nào cũng có.
 func (t *translator) has(n *query.Has) (string, precision) {
 	if n.Field >= query.FieldExtra {
+		if expr, ok := t.slots[n.Field]; ok {
+			return expr + " != ''", exact
+		}
 		return "", wider
 	}
 	col := columns[n.Field]
@@ -272,6 +277,9 @@ func (t *translator) cidr(n *query.CIDR) (string, precision) {
 // cả với byte hỏng.
 func (t *translator) substr(n *query.Substr) (string, precision) {
 	col, ok := column(n.Field, query.KindString)
+	if !ok {
+		col, ok = t.slots[n.Field]
+	}
 	if !ok {
 		return "", wider
 	}
@@ -369,7 +377,7 @@ func (t *translator) ioc(n *query.IOC) (string, precision) {
 // so thứ tự trên trường chữ.
 func (t *translator) compare(c *query.Compare) (string, precision) {
 	if c.Field >= query.FieldExtra {
-		return "", wider // trường động không có cột
+		return t.compareSlot(c)
 	}
 	col := columns[c.Field]
 	equality := c.Op == query.OpEq || c.Op == query.OpNe
@@ -410,6 +418,21 @@ func (t *translator) compare(c *query.Compare) (string, precision) {
 	default:
 		return "", wider
 	}
+	if c.Op == query.OpNe {
+		sql = "NOT (" + sql + ")"
+	}
+	return sql, exact
+}
+
+// compareSlot dịch "=" và "!=" trên một cột tra với hằng chữ. Ô thiếu là "", nên 'cột = ""' đúng khi không khớp, như Go.
+// Hằng là số thì Go so theo giá trị ("007" bằng "7") và phép so thứ tự cần số ở cả hai vế: hai thứ đó để Go. Trường động
+// khác (unmapped, eval) không có biểu thức nên cũng không đẩy.
+func (t *translator) compareSlot(c *query.Compare) (string, precision) {
+	expr, ok := t.slots[c.Field]
+	if !ok || c.Value.IsNumber || (c.Op != query.OpEq && c.Op != query.OpNe) {
+		return "", wider
+	}
+	sql := "lower(" + expr + ") = lower(" + t.str(c.Value.Text) + ")"
 	if c.Op == query.OpNe {
 		sql = "NOT (" + sql + ")"
 	}

@@ -95,7 +95,11 @@ func clientError(err error) error {
 		return nil
 	}
 	if ex, ok := errors.AsType[*clickhouse.Exception](err); ok {
-		return serverError(ex.Code)
+		e := serverError(ex.Code)
+		// Chỉ giữ lại một điều rút ra từ thông điệp, không giữ thông điệp (T-17).
+		e.missingDictionary = ex.Code == int32(proto.ErrBadArguments) &&
+			strings.Contains(ex.Message, "Dictionary (") && strings.Contains(ex.Message, "not found")
+		return e
 	}
 	// Lỗi Scan là kiểu Go không hợp kiểu cột: lỗi lập trình, đọc lại vẫn thế.
 	if op, ok := errors.AsType[*clickhouse.OpError](err); ok && op.ColumnName != "" {
@@ -158,4 +162,11 @@ func driverBug(err error) bool {
 		return true
 	}
 	return errors.Is(err, clickhouse.ErrBatchInvalid)
+}
+
+// MissingDictionary báo err là do câu gọi một dictionary mà kho không có. Người chạy câu tra bảng dùng nó để quay về
+// đường tra bằng Go: kho chưa được đưa bản đó xuống (vừa nâng cấp hay khôi phục), không phải câu sai.
+func MissingDictionary(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.missingDictionary
 }

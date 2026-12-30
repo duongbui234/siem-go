@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 31):** thêm TD-97.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 29):** thêm TD-94.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 20):** thêm TD-93.
@@ -223,3 +225,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-94 | Chưa có lệnh xoá một bảng tra do người vận hành tạo; gõ `-kind` cho một tên sai thì bảng đó ở lại và chiếm một trong 50 chỗ | Xoá bảng đang được luật dùng phải có phép kiểm "ai đang dùng". Từ ticket 30 phép đó viết được (`Plan.TableNames` của mỗi luật đang chạy), nhưng lệnh xoá chưa làm | Khi gần chạm 50 bảng, hay khi có một bảng gõ sai cần bỏ: `siemctl lookup remove` từ chối bảng còn luật dùng | Thấp | Mở |
 | TD-95 | Ô dashboard và mẫu `tests` của luật chưa dùng được `lookup`, `inputlookup`. Luật tra bảng vì vậy không bị `rule validate` đòi mẫu, nên bộ lọc sai của nó không bài nào bắt | Mẫu cần khai nội dung bảng đi kèm (khoá `lookup` của mẫu, đổi dạng tệp luật, cần ADR; ticket 19 để cho ticket 31). Ô dashboard dùng chung kết quả theo phạm vi nguồn, chưa xét `rules.read` | Cùng ticket 31 cho mẫu; dashboard khi có người cần | Vừa | Mở |
 | TD-96 | `matcher` đọc trọn các bảng tra mỗi phút và ghi lại cả bản chụp xuống đĩa mỗi lần, kể cả khi không bảng nào đổi. Thân bảng không tải lại, nhưng tệp bản chụp mang thân nén dạng base64: bảng nhỏ thì vài KB, 50 bảng sát trần thì cỡ 1 GB mỗi phút (ước tính, chưa đo) | Dùng chung `snapshot.Holder` với bản chụp luật, nơi ghi lại để giữ giờ kiểm gần nhất. Bảng cỡ thật (danh sách IP xấu vài trăm nghìn dòng) là vài MB mỗi phút | Trước khi bật danh sách tải (ticket 32): chỉ ghi khi nội dung đổi, hay để thân bảng ở tệp riêng theo băm | Vừa | Mở |
+| TD-97 | Dòng của bản bảng tra đã bỏ nằm lại trong `siem.lookup_rows` mãi: mỗi lần nạp bảng một triệu dòng thêm một triệu dòng | `jobs` chưa có quyền xoá ở kho: [ADR-0052](adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) không cấp. Cấp thêm là đổi biên tin cậy, đề xuất ở [ADR-0054](adr/0054-jobs-xoa-dong-bang-tra-da-bo.md). Nạp tay thì lớn rất chậm | **Trước ticket 32** (danh sách tải tự nạp lại mỗi ngày) | Vàng | Đang nợ |

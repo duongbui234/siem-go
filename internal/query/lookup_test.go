@@ -18,7 +18,16 @@ type fakeTable struct {
 	version int64
 	columns []string
 	rows    [][]string
+	// form, dictionary là thứ kho đọc; test nào không đẩy xuống kho thì để trống.
+	form       query.KeyForm
+	dictionary string
 }
+
+// Form thực hiện query.LookupTable.
+func (t fakeTable) Form() query.KeyForm { return t.form }
+
+// Dictionary thực hiện query.LookupTable.
+func (t fakeTable) Dictionary() string { return t.dictionary }
 
 // Version thực hiện query.LookupTable.
 func (t fakeTable) Version() int64 { return t.version }

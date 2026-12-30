@@ -5,9 +5,9 @@
 -- khoản đang trỏ tới profile cũ mất profile trong chốc lát.
 -- ${<tài khoản>_sha256} là SHA-256 hex của mật khẩu; mật khẩu rõ không bao giờ nằm trong SQL gửi đi.
 --
--- Ba tài khoản: một chỉ ghi, hai chỉ đọc (ADR-0037, LLD 08 mục 3.2). Lộ mật khẩu ghi thì không đọc được
+-- Ba tài khoản cho sự kiện: một chỉ ghi, hai chỉ đọc (ADR-0037, LLD 08 mục 3.2). Lộ mật khẩu ghi thì không đọc được
 -- log, lộ mật khẩu đọc thì không sửa được gì. Câu người dùng tìm có tài khoản và trần riêng, để nó không
--- ăn mất chỗ của câu luật.
+-- ăn mất chỗ của câu luật. Hai tài khoản nữa cho bản sao bảng tra (ADR-0052), cả hai không đọc được sự kiện.
 
 -- Ghi: đặt tường minh mọi setting quyết định ngữ nghĩa ghi, để nâng ClickHouse không âm thầm đổi
 -- hành vi. async_insert = 0: trả lời nghĩa là khối đã nằm trên đĩa. deduplicate_insert: khối gửi lại
@@ -57,3 +57,21 @@ ALTER SETTINGS PROFILE siem_search SETTINGS
 
 CREATE USER IF NOT EXISTS siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}' SETTINGS PROFILE siem_search;
 ALTER USER siem_search IDENTIFIED WITH sha256_hash BY '${siem_search_sha256}' SETTINGS PROFILE siem_search;
+
+-- Dictionary của bảng tra đọc lookup_rows bằng tài khoản này (LLD 12 mục 3.10.3, ADR-0052). Mật khẩu của nó nằm trong
+-- DDL của dictionary, nên nó chỉ đăng nhập được từ chính máy ClickHouse và chỉ đọc được lookup_rows.
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_lookup_source;
+ALTER SETTINGS PROFILE siem_lookup_source SETTINGS
+    readonly = 2 CONST;
+CREATE USER IF NOT EXISTS siem_lookup_source IDENTIFIED WITH sha256_hash BY '${siem_lookup_source_sha256}' HOST LOCAL SETTINGS PROFILE siem_lookup_source;
+ALTER USER siem_lookup_source IDENTIFIED WITH sha256_hash BY '${siem_lookup_source_sha256}' HOST LOCAL SETTINGS PROFILE siem_lookup_source;
+
+-- jobs đưa bảng tra vào kho bằng tài khoản này: ghi lookup_rows, tạo và xoá dictionary. Cùng các setting ghi như
+-- siem_writer. Hạn một câu rộng hơn vì nạp một dictionary lớn mất vài giây, lâu hơn khi máy bận.
+CREATE SETTINGS PROFILE IF NOT EXISTS siem_lookup_writer;
+ALTER SETTINGS PROFILE siem_lookup_writer SETTINGS
+    async_insert = 0 CONST,
+    deduplicate_insert = 'enable' CONST,
+    max_execution_time = 300 CONST;
+CREATE USER IF NOT EXISTS siem_lookup_writer IDENTIFIED WITH sha256_hash BY '${siem_lookup_writer_sha256}' SETTINGS PROFILE siem_lookup_writer;
+ALTER USER siem_lookup_writer IDENTIFIED WITH sha256_hash BY '${siem_lookup_writer_sha256}' SETTINGS PROFILE siem_lookup_writer;

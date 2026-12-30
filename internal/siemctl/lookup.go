@@ -21,6 +21,12 @@ import (
 // actionLookupLoad là tên việc nạp bảng tra trong nhật ký kiểm toán (LLD 12 mục 3.10, T-13).
 const actionLookupLoad = "lookup.load"
 
+// lookupWait là thời gian `lookup load` mặc định chờ jobs đưa bản mới vào dùng.
+const lookupWait = 30 * time.Second
+
+// lookupPoll là khoảng giữa hai lần hỏi trạng thái trong lúc chờ.
+const lookupPoll = 500 * time.Millisecond
+
 // runLookup chạy `siemctl lookup list|load|show`. load nhận đường dẫn tệp CSV hay "-" để đọc stdin: siemctl của bản cài
 // chạy trong container, không thấy tệp trên máy chủ. load ghi bằng tài khoản quản trị và để lại một dòng kiểm toán
 // trong cùng giao dịch. Dữ liệu ra out, lời báo ra errOut.
@@ -49,14 +55,16 @@ type loadRequest struct {
 	name, path string
 	kind       lookup.Kind // rỗng khi người gõ không nói
 	allowEmpty bool
+	wait       time.Duration // chờ jobs tối đa chừng này; 0: không chờ
 }
 
-// parseLoad đọc "<name> <file> [-kind k] [-allow-empty]". Tên và tệp đứng trước cờ, như các lệnh khác của siemctl.
+// parseLoad đọc "<name> <file> [-kind k] [-allow-empty] [-wait 30s]". Tên và tệp đứng trước cờ, như các lệnh khác của siemctl.
 func parseLoad(args []string) (loadRequest, error) {
 	req := loadRequest{name: args[0], path: args[1]}
 	flags := newFlags("siemctl lookup load")
 	kind := flags.String("kind", "", "kind of keys of a new table: ip, domain, hash or text")
 	flags.BoolVar(&req.allowEmpty, "allow-empty", false, "publish a version with no rows")
+	flags.DurationVar(&req.wait, "wait", lookupWait, "how long to wait for jobs to put the version into use")
 	if err := parseFlags(flags, args[2:], 0); err != nil {
 		return req, err
 	}
@@ -73,7 +81,7 @@ func parseLoad(args []string) (loadRequest, error) {
 	return req, nil
 }
 
-// loadLookup đọc tệp, dựng một bản và cho nó chạy. Tệp được đọc và kiểm xong trước khi mở giao dịch ghi, nên tệp hỏng
+// loadLookup đọc tệp, dựng một bản, ghi nó ở trạng thái chờ rồi đợi jobs cho nó chạy. Tệp được đọc và kiểm xong trước khi mở giao dịch ghi, nên tệp hỏng
 // không khoá gì. Nạp lại đúng nội dung đang chạy thì không đổi gì và không thêm dòng kiểm toán.
 func loadLookup(ctx context.Context, env []string, definitions []lookup.Definition, args []string, in Stdin, errOut io.Writer) error {
 	req, err := parseLoad(args)
@@ -111,12 +119,12 @@ func loadLookup(ctx context.Context, env []string, definitions []lookup.Definiti
 	if table.Len() == 0 && !req.allowEmpty {
 		return &UsageError{Err: errors.New("the file has no rows; if you mean to empty the table, add -allow-empty")}
 	}
-	return publishLookup(ctx, conn, env, definitions, table, errOut)
+	return publishLookup(ctx, conn, env, definitions, table, req.wait, errOut)
 }
 
 // publishLookup ghi bản cùng dòng kiểm toán, ghi số dòng và băm để sau này đối được bản đang chạy với tệp đã duyệt.
 func publishLookup(ctx context.Context, conn *pgx.Conn, env []string, definitions []lookup.Definition, table *lookup.Table,
-	errOut io.Writer,
+	wait time.Duration, errOut io.Writer,
 ) error {
 	var published lookup.Published
 	unchanged := false
@@ -143,12 +151,42 @@ func publishLookup(ctx context.Context, conn *pgx.Conn, env []string, definition
 		_, _ = fmt.Fprintln(errOut, "lookup unchanged")
 		return nil
 	}
-	_, _ = fmt.Fprintf(errOut, "lookup %s is version %d with %d rows\n", published.Name, published.Version, published.Rows)
 	if len(published.Removed) > 0 {
 		_, _ = fmt.Fprintf(errOut, "note: the version before had columns this one does not: %s. Rules that read them stop matching.\n",
 			strings.Join(published.Removed, ", "))
 	}
-	return nil
+	return awaitLookup(ctx, lookup.NewStore(conn, definitions), published, wait, errOut)
+}
+
+// awaitLookup đợi tới wait cho jobs đưa bản vừa nạp vào kho sự kiện và cho nó chạy, rồi nói kết quả. Bản đã ghi bền
+// trong PostgreSQL, nên hết giờ không phải lỗi của lệnh: lời báo nói rõ bản chưa chạy và bản cũ còn được dùng.
+func awaitLookup(ctx context.Context, store *lookup.Store, published lookup.Published, wait time.Duration, errOut io.Writer) error {
+	deadline := time.Now().Add(wait)
+	for {
+		state, err := store.State(ctx, published.Name, published.Version)
+		if err != nil {
+			return err
+		}
+		switch {
+		case state == "ready":
+			_, _ = fmt.Fprintf(errOut, "lookup %s is version %d with %d rows\n", published.Name, published.Version, published.Rows)
+			return nil
+		case state == "rejected":
+			_, _ = fmt.Fprintf(errOut, "lookup %s version %d was replaced by a newer load before it started running\n",
+				published.Name, published.Version)
+			return nil
+		case time.Now().After(deadline):
+			_, _ = fmt.Fprintf(errOut, "lookup %s version %d with %d rows is stored but not running yet: the version before stays in use "+
+				"until jobs has put this one into the event store. Check with `siemctl lookup list` and that jobs is up.\n",
+				published.Name, published.Version, published.Rows)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lookupPoll):
+		}
+	}
 }
 
 // openLookupFile mở tệp CSV ở path, hay stdin khi path là "-". Gõ "-" ở terminal thì từ chối, để lệnh không đứng chờ
@@ -184,6 +222,9 @@ func listLookups(ctx context.Context, env []string, definitions []lookup.Definit
 		version, updated := "-", "-"
 		if t.Version > 0 {
 			version, updated = fmt.Sprint(t.Version), t.UpdatedAt.UTC().Format(time.RFC3339)
+		}
+		if t.Pending > 0 {
+			version += fmt.Sprintf(" (%d pending)", t.Pending)
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", t.Name, t.Kind, version, t.Rows, updated, strings.Join(t.Columns, ","))
 	}

@@ -73,7 +73,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl parser add [<file> [<samples>]]
        siemctl parser update [<file> [<samples>]]
        siemctl lookup list
-       siemctl lookup load <name> <file>|- [-kind ip|domain|hash|text] [-allow-empty]
+       siemctl lookup load <name> <file>|- [-kind ip|domain|hash|text] [-allow-empty] [-wait 30s]
        siemctl lookup show <name>
        siemctl source address add|remove <name> -channel udp|tcp -cidr <address-or-range>
        siemctl source address list

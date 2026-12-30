@@ -29,7 +29,7 @@ func TestLoad(t *testing.T) {
 		ShutdownTimeout: 30 * time.Second,
 		Ingest:          config.Ingest{HTTPAddr: "127.0.0.1:8444", SyslogTLSAddr: "127.0.0.1:6514", QueueBytes: 8 << 20, TotalQueueBytes: 64 << 20},
 		API:             config.API{ListenAddr: "127.0.0.1:8086", ClickHouseUser: "siem_search"},
-		Jobs:            config.Jobs{RulesDir: "content/rules", ClickHouseUser: "siem_reader"},
+		Jobs:            config.Jobs{RulesDir: "content/rules", ClickHouseUser: "siem_reader", LookupClickHouseUser: "siem_lookup_writer"},
 		ClickHouse:      config.ClickHouse{Database: "siem"},
 		Sink:            config.Sink{ClickHouseUser: "siem_writer"},
 		// OIDC tắt (không có issuer), nhưng hai trường có mặc định vẫn mang giá trị.

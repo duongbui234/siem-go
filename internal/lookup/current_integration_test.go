@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/duongbui234/siem-go/internal/lookup"
+	"github.com/duongbui234/siem-go/internal/lookup/lookuptest"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
 
@@ -27,7 +28,8 @@ func TestStore_Current(t *testing.T) {
 	t.Parallel()
 	admin := testkit.MigratedPostgres(t)
 	testkit.InstallPostgres(t, admin)
-	writer := newStore(t, connect(t, admin))
+	owner := connect(t, admin)
+	writer := newStore(t, owner)
 	ctx := t.Context()
 	app := newStore(t, connect(t, testkit.PostgresDSNAs(t, admin, "siem_app", testkit.PostgresServicePassword)))
 	cache := lookup.NewCache(newStore(t, connect(t, testkit.PostgresDSNAs(t, admin, "siem_api", testkit.PostgresServicePassword))))
@@ -52,12 +54,14 @@ func TestStore_Current(t *testing.T) {
 		if _, err := writer.Publish(ctx, load(t, "dia_chi_mien", lookup.KindIP, csv)); err != nil {
 			t.Fatal(err)
 		}
+		lookuptest.Promote(t, owner)
 	}
 	image, after, err := app.Image(ctx, image)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Version != rev.Version+2 || after.Install != rev.Install {
+	// Mỗi bản tăng số phiên bản cấu hình hai lần: lúc nạp và lúc lên "ready".
+	if after.Version != rev.Version+4 || after.Install != rev.Install {
 		t.Errorf("phiên bản %+v sau hai lần nạp, trước là %+v", after, rev)
 	}
 	current := stored(t, image, "dia_chi_mien")

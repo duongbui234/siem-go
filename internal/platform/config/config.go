@@ -367,6 +367,13 @@ type Jobs struct {
 	ClickHouseUser string `koanf:"clickhouse_user"`
 	// ClickHousePassword không có mặc định; sai thì luật không chạy được và mốc đứng yên.
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
+	// LookupClickHouseUser là tài khoản đưa bảng tra vào ClickHouse, mặc định siem_lookup_writer: chỉ ghi lookup_rows và
+	// tạo, xoá, đọc dictionary (ADR-0052).
+	LookupClickHouseUser string `koanf:"lookup_clickhouse_user"`
+	// LookupClickHousePassword và LookupSourcePassword không có mặc định; thiếu thì target jobs không khởi động.
+	// LookupSourcePassword là mật khẩu của siem_lookup_source, ghi vào DDL của dictionary.
+	LookupClickHousePassword logging.Secret `koanf:"lookup_clickhouse_password"`
+	LookupSourcePassword     logging.Secret `koanf:"lookup_source_password"`
 }
 
 // Archive cấu hình bản lưu ngoài máy: một bucket S3 (LLD 05 mục 3.10). jobs xuất vào đó, siemctl kiểm nó.
@@ -526,7 +533,7 @@ func UnknownEnv(env []string) []string {
 
 // envKeys ánh xạ biến môi trường sang khoá cấu hình. Bảng tường minh thay vì suy từ dấu "_",
 // vì "shutdown_timeout" và "admin.addr" không phân biệt được bằng quy tắc thay ký tự.
-var envKeys = map[string]string{
+var envKeys = map[string]string{ //nolint:gosec // G101: tên biến môi trường và khoá cấu hình, không phải bí mật
 	"SIEM_INSTALL_ID":               "install.id",
 	"SIEM_INSTALL_PROFILE":          "install.profile",
 	"SIEM_INSTALL_DESIGN_EPS":       "install.design_eps",
@@ -570,6 +577,10 @@ var envKeys = map[string]string{
 	"SIEM_JOBS_RULES_DIR":           "jobs.rules_dir",
 	"SIEM_JOBS_CLICKHOUSE_USER":     "jobs.clickhouse_user",
 	"SIEM_JOBS_CLICKHOUSE_PASSWORD": "jobs.clickhouse_password",
+
+	"SIEM_JOBS_LOOKUP_CLICKHOUSE_USER":     "jobs.lookup_clickhouse_user",
+	"SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD": "jobs.lookup_clickhouse_password",
+	"SIEM_JOBS_LOOKUP_SOURCE_PASSWORD":     "jobs.lookup_source_password",
 
 	"SIEM_SINK_CLICKHOUSE_USER":     "sink.clickhouse_user",
 	"SIEM_SINK_CLICKHOUSE_PASSWORD": "sink.clickhouse_password",
@@ -627,6 +638,8 @@ var defaults = map[string]any{
 	"api.clickhouse_user":  "siem_search",
 	"jobs.rules_dir":       "content/rules",
 	"jobs.clickhouse_user": "siem_reader",
+
+	"jobs.lookup_clickhouse_user": "siem_lookup_writer",
 
 	"clickhouse.database":  "siem",
 	"sink.clickhouse_user": "siem_writer",
@@ -830,6 +843,9 @@ func (c Config) validate() error {
 	if c.Jobs.ClickHouseUser == "" {
 		// Cùng lý do: luật đọc bằng tài khoản default là đọc không trần nào.
 		errs = append(errs, errors.New("jobs.clickhouse_user: must not be empty"))
+	}
+	if c.Jobs.LookupClickHouseUser == "" {
+		errs = append(errs, errors.New("jobs.lookup_clickhouse_user: must not be empty"))
 	}
 	return errors.Join(errs...)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/app"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lookup"
+	"github.com/duongbui234/siem-go/internal/lookup/lookuptest"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 )
@@ -191,6 +192,8 @@ func TestMatcher_LookupRule_INV08(t *testing.T) {
 			if _, err := store.Publish(t.Context(), table); err != nil {
 				t.Fatalf("nạp bảng: %v", err)
 			}
+			// Bài không chạy jobs: đưa bản lên "ready" như jobs sẽ làm, rồi matcher mới thấy nó.
+			lookuptest.Promote(t, m.conn)
 		}
 		publish("dc-01,miền\n")
 		m.create(t, []byte(`id: may-quan-trong

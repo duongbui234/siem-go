@@ -238,6 +238,7 @@ LAB_MIGRATE_ENV = \
 	SIEM_POSTGRES_ADMIN_DSN='postgres://siem_lab:lab-only-postgres@localhost:5433/siem?sslmode=disable' \
 	SIEM_PASSWORD_SIEM_WRITER=lab-only-clickhouse SIEM_PASSWORD_SIEM_READER=lab-only-clickhouse \
 	SIEM_PASSWORD_SIEM_SEARCH=lab-only-clickhouse \
+	SIEM_PASSWORD_SIEM_LOOKUP_SOURCE=lab-only-clickhouse SIEM_PASSWORD_SIEM_LOOKUP_WRITER=lab-only-clickhouse \
 	SIEM_PASSWORD_SIEM_APP=lab-only-postgres SIEM_PASSWORD_SIEM_API=lab-only-postgres \
 	SIEM_ARCHIVE_SECRET_KEY=lab-only-s3-jobs \
 	SIEM_INSTALL_KEY=$(LAB_INSTALL_KEY)
@@ -262,6 +263,8 @@ LAB_CERTS = deploy/lab/certs
 LAB_RUN_ENV = \
 	SIEM_SINK_CLICKHOUSE_PASSWORD="$${SIEM_SINK_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_JOBS_CLICKHOUSE_PASSWORD="$${SIEM_JOBS_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
+	SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD="$${SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
+	SIEM_JOBS_LOOKUP_SOURCE_PASSWORD="$${SIEM_JOBS_LOOKUP_SOURCE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_API_CLICKHOUSE_PASSWORD="$${SIEM_API_CLICKHOUSE_PASSWORD:-lab-only-clickhouse}" \
 	SIEM_POSTGRES_DSN="$${SIEM_POSTGRES_DSN:-postgres://siem_app:lab-only-postgres@localhost:5433/siem?sslmode=disable}" \
 	SIEM_ARCHIVE_SECRET_KEY="$${SIEM_ARCHIVE_SECRET_KEY:-lab-only-s3-jobs}" \
@@ -278,8 +281,8 @@ run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up
 # Bốn bài đi qua cửa người dùng gọi (tag e2e), trên lab đang chạy. Lab chưa dựng thì bài tự in
 # "KHÔNG CHẠY" và thoát lỗi. E2E_DOWNTIME=10m dừng mỗi hệ 10 phút như lượt đêm (mặc định 1 phút).
 .PHONY: e2e
-e2e: ## Bốn bài qua HTTP và REST, dừng từng kho, /metrics khi Kafka chết, và quét đầu ra tìm bí mật (cần `make lab-up`)
-	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate|MetricsWhileKafkaDown)|TestOutputs_|TestScanner_)' ./internal/e2e/
+e2e: ## Bốn bài qua HTTP và REST, bảng tra trên bản cài thật, dừng từng kho, /metrics khi Kafka chết, và quét đầu ra tìm bí mật (cần `make lab-up`)
+	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate|MetricsWhileKafkaDown|Lookup)|TestOutputs_|TestScanner_)' ./internal/e2e/
 
 # Bốn collector thật gửi qua đúng tệp mẫu ở deploy/collectors, Kafka của bản cài bị cắt 5 phút (bài thoát 8, ticket
 # 59). Khoảng 8 phút, nên tách khỏi `make e2e` và có job CI riêng. E2E_COLLECTORS_DOWNTIME=30s cho vòng sửa mẫu.

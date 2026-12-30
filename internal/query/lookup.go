@@ -51,6 +51,31 @@ type LookupTable interface {
 	Len() int
 	// Row trả mọi ô của dòng thứ i, từ 0 tới Len()-1.
 	Row(i int) []string
+	// Form nói giá trị của sự kiện được đưa về dạng nào trước khi so với khoá, để kho viết đúng như Find làm.
+	Form() KeyForm
+	// Dictionary là tên bản này trong kho sự kiện, "" khi bản không có dòng nào. Kho dùng nó để tra ngay trong câu.
+	Dictionary() string
+}
+
+// KeyForm là cách Find đưa một giá trị về dạng khoá của bảng.
+type KeyForm uint8
+
+// Ba dạng khoá. Giá trị 0 không dạng nào, để một LookupTable quên khai không được đẩy xuống kho.
+const (
+	// KeyIP: giá trị là địa chỉ, khớp dải hẹp nhất chứa nó.
+	KeyIP KeyForm = iota + 1
+	// KeyDomain: hạ A–Z và bỏ một dấu chấm cuối.
+	KeyDomain
+	// KeyFold: hạ A–Z.
+	KeyFold
+)
+
+// StoreLookup là một lệnh lookup đã gắn, ở dạng kho dịch được thành câu của nó.
+type StoreLookup struct {
+	Source     Field
+	Form       KeyForm
+	Dictionary string         // "": bản không có dòng nào, mọi cột đều thiếu
+	Columns    []LookupColumn // cột câu dùng: tên trong bảng và ô của nó trên dòng
 }
 
 // TableUse là bản của một bảng mà một câu đã gắn: thứ ghi cạnh kết quả và tín hiệu để biết chúng tính bằng bản nào.
@@ -455,4 +480,65 @@ func (s tableScanner) Scan(ctx context.Context, plan ScanPlan) iter.Seq2[Row, er
 			}
 		}
 	}
+}
+
+// pushed trả l ở dạng kho dịch được. l phải đã gắn.
+func (l *Lookup) pushed() StoreLookup {
+	return StoreLookup{Source: l.Source, Form: l.data.Form(), Dictionary: l.data.Dictionary(), Columns: l.Cols}
+}
+
+// storeSteps là những lệnh đứng trước stats mà kho làm hộ được.
+type storeSteps struct {
+	bins    []*Bin
+	lookups []StoreLookup
+	where   []Expr
+}
+
+// pushdown đọc các lệnh trên từng dòng đứng trước stats và trả phần kho làm hộ được.
+//
+// lookups và where là phần đầu của chuỗi lệnh, chưa gặp lệnh nào phụ thuộc thứ tự dòng (sort, head, tail, dedup) hay đổi
+// giá trị (bin, hay một lệnh ghi đè ô của cột tra): lọc sớm theo chúng không đổi kết quả, nên câu quét được dùng để
+// đọc ít dòng hơn. eval và rex chỉ thêm cột, nên đi qua; điều kiện gọi tới cột của chúng thì kho không dịch được và bỏ.
+//
+// whole báo kho gom được thay Go: mọi lệnh đều là lookup, where, table, fields, rename hay bin, và sau bin chỉ còn bin,
+// table, fields, rename (lookup hay where đứng sau bin sẽ đọc giá trị đã chia ô, mà kho lọc trên giá trị gốc).
+func pushdown(stages []Stage) (steps storeSteps, whole bool) {
+	whole = true
+	prefix := true // còn đang ở phần đầu mà lọc sớm không đổi kết quả
+	taken := map[Field]bool{}
+	for _, s := range stages {
+		switch s := s.(type) {
+		case *Lookup:
+			if len(steps.bins) > 0 {
+				return steps, false
+			}
+			if prefix {
+				steps.lookups = append(steps.lookups, s.pushed())
+				for _, c := range s.Cols {
+					taken[c.Field] = true
+				}
+			}
+		case *Where:
+			if len(steps.bins) > 0 {
+				return steps, false
+			}
+			if prefix {
+				steps.where = append(steps.where, s.Cond)
+			}
+		case *Project, *Rename:
+		case *Bin:
+			steps.bins = append(steps.bins, s)
+			prefix = false
+		case *Eval:
+			whole = false
+			// Gán đè lên một cột tra thì các where sau nó đọc giá trị mới, không phải giá trị tra được.
+			prefix = prefix && !slices.ContainsFunc(s.Assigns, func(a Assign) bool { return taken[a.Field] })
+		case *Rex:
+			whole = false
+			prefix = prefix && !slices.ContainsFunc(s.Columns, func(c RexColumn) bool { return taken[c.Field] })
+		default:
+			return steps, false
+		}
+	}
+	return steps, whole
 }

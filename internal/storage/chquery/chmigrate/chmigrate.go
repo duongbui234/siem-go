@@ -36,7 +36,7 @@ const accountsFile = "accounts.sql"
 
 // Accounts là mọi tài khoản mà accounts.sql tạo; Up đòi mật khẩu của từng tài khoản. Người gọi duyệt danh sách này,
 // nên thêm tài khoản chỉ phải thêm ở đây và ở accounts.sql.
-var Accounts = []string{"siem_writer", "siem_reader", "siem_search"}
+var Accounts = []string{"siem_writer", "siem_reader", "siem_search", "siem_lookup_source", "siem_lookup_writer"}
 
 // searchLimits là trần của tài khoản siem_search theo kiểu cài (LLD 08 mục 3.2): giá trị của các chỗ giữ
 // ${search_…} trong accounts.sql. max_threads = 0 nghĩa là để ClickHouse tự chọn.
@@ -129,7 +129,44 @@ func (m *Migrator) Up(ctx context.Context) ([]int, error) {
 		m.log.InfoContext(ctx, "clickhouse migration applied", logging.KeyFile, files.up[v])
 		done = append(done, v)
 	}
+	if err := m.dropLookups(ctx); err != nil {
+		return done, err
+	}
 	return done, nil
+}
+
+// dropLookups xoá mọi dictionary bảng tra của database, là bước cuối của Up. Mật khẩu của siem_lookup_source nằm trong
+// DDL của dictionary: Up vừa đặt lại tài khoản đó, nên dictionary tạo bằng mật khẩu cũ còn giữ dữ liệu trong bộ nhớ mà
+// sẽ hỏng ở lần nạp sau, sau khi ClickHouse khởi động lại, lúc không ai đang để mắt. jobs tạo lại chúng từ PostgreSQL ở
+// lượt sau; trong lúc đó câu tìm tính bằng Go (LLD 12 mục 3.10.3). Chỉ đụng tên bắt đầu bằng lk_. Chạy lại được.
+func (m *Migrator) dropLookups(ctx context.Context) error {
+	qctx := clickhouse.Context(ctx, clickhouse.WithParameters(clickhouse.Parameters{"db": m.db}))
+	rows, err := m.conn.Query(qctx, "SELECT name FROM system.dictionaries WHERE database = {db:String} AND startsWith(name, 'lk_') ORDER BY name")
+	if err != nil {
+		return fmt.Errorf("list the lookup dictionaries: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("list the lookup dictionaries: %w", err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list the lookup dictionaries: %w", err)
+	}
+	for _, name := range names {
+		// Tên được ghép vào DDL: thứ không phải định danh đơn giản không phải của siem-go.
+		if !identRe.MatchString(name) {
+			continue
+		}
+		if err := m.conn.Exec(ctx, "DROP DICTIONARY IF EXISTS "+m.db+"."+name); err != nil {
+			return fmt.Errorf("drop lookup dictionary %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // Down gỡ phiên bản mới nhất đã áp và trả phiên bản đó; 0 khi không còn gì để gỡ.
