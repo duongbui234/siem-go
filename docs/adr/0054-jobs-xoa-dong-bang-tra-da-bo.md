@@ -1,6 +1,6 @@
 # ADR-0054. `jobs` được xoá dòng của bản bảng tra đã bỏ trong ClickHouse
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0052

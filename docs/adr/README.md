@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (5):** ADR-0054, 0055 và 0056 chuyển sang Chấp nhận (ddevtk).
+
 **Thay đổi 30/12/2026 (4):** thêm ADR-0056 (Đề xuất), cho ticket 32 của giai đoạn 3B.
 
 **Thay đổi 30/12/2026 (3):** thêm ADR-0054 (Đề xuất), từ ticket 31, và ADR-0055 (Đề xuất), cho TD-91.
@@ -126,9 +128,9 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0051](0051-normalizer-tu-tai-tep-geoip.md) | Mỗi `normalizer` tự tải tệp GeoIP của mình | Chấp nhận (ddevtk, 30/12/2026) | INV-15, T-37; bổ sung 0032 |
 | [0052](0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) | Hai tài khoản ClickHouse riêng cho bảng tra | Chấp nhận (ddevtk, 30/12/2026) | T-05; bổ sung 0046 |
 | [0053](0053-hop-dong-cua-luat-tuc-thoi.md) | Hợp đồng mới của luật tức thời: tệp luật, API, topic `alert`, hai cột | Chấp nhận (ddevtk, 30/12/2026) | INV-05, 10; bổ sung 0022, 0034 |
-| [0054](0054-jobs-xoa-dong-bang-tra-da-bo.md) | `jobs` được xoá dòng của bản bảng tra đã bỏ trong ClickHouse | Đề xuất | TD-97; bổ sung 0052 |
-| [0055](0055-canh-bao-mang-dau-dem-thieu.md) | Cảnh báo của luật chạm trần tín hiệu mang dấu "đếm thiếu" | Đề xuất | INV-06, 10; TD-91; bổ sung 0022, 0053 |
-| [0056](0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) | Danh sách tải: `jobs` ghi bảng tra qua một hàm hẹp, cảnh báo chép dòng đã khớp | Đề xuất | T-13, 36, 37; làm rõ 0032 |
+| [0054](0054-jobs-xoa-dong-bang-tra-da-bo.md) | `jobs` được xoá dòng của bản bảng tra đã bỏ trong ClickHouse | Chấp nhận (ddevtk, 30/12/2026) | TD-97; bổ sung 0052 |
+| [0055](0055-canh-bao-mang-dau-dem-thieu.md) | Cảnh báo của luật chạm trần tín hiệu mang dấu "đếm thiếu" | Chấp nhận (ddevtk, 30/12/2026) | INV-06, 10; TD-91; bổ sung 0022, 0053 |
+| [0056](0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) | Danh sách tải: `jobs` ghi bảng tra qua một hàm hẹp, cảnh báo chép dòng đã khớp | Chấp nhận (ddevtk, 30/12/2026) | T-13, 36, 37; làm rõ 0032 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

@@ -329,7 +329,7 @@ CREATE FUNCTION siem.lookup_ready(name, version) RETURNS boolean SECURITY DEFINE
 
 ### 3.11 Danh sách tải (ticket 32)
 
-Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Mục 3.11.1 đã có mã; mục 3.11.2 chờ [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md).
+Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Mục 3.11.1 đã có mã; mục 3.11.2 theo [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) (chấp nhận 30/12/2026), chưa có mã.
 
 #### 3.11.1 Tải và kiểm một tệp (`lookup.Feed.Fetch`)
 
@@ -340,7 +340,7 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 - **`/24` cho IPv6:** bản trước của mục này ghi `/32`. Tệp DROP IPv6 thật ngày 30/12/2026 có 19 dải `/29` trong 91, nên `/32` làm danh sách đó không bao giờ được nhận.
 - **Lý do từ chối** là một mã cố định (`fetch`, `too-large`, `bad-line`, `truncated`, `empty`, `too-many-rows`, `range-too-wide`, `internal-range`, `shrunk`), để việc nền, sự cố và trang web nói cùng một thứ.
 
-#### 3.11.2 Phát hành, bật và cảnh báo (chờ ADR-0056)
+#### 3.11.2 Phát hành, bật và cảnh báo (ADR-0056)
 
 - **Việc `feed-download` ở `jobs`**, nhịp một phút: danh sách đang bật mà lần kiểm cuối đã quá `every` (lần trước hỏng thì sau một giờ).
 - **Ghép:** bản được nhận của mỗi danh sách cất ở `siem.feeds`. Bảng đích là ghép của mọi danh sách đang bật: khoá trùng gộp `nguon`; `ngay_them` chép từ bản bảng đang chạy khi khoá đã có, không thì ngày hôm nay (UTC). Ghi bằng `siem.lookup_load_feed`; từ đó đi đúng đường `lookup-publish` của mọi bảng.

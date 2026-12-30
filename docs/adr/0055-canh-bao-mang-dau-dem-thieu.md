@@ -1,6 +1,6 @@
 # ADR-0055. Cảnh báo của luật chạm trần tín hiệu mang dấu "đếm thiếu"
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0022, ADR-0053

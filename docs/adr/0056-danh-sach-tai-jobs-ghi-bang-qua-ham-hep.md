@@ -1,6 +1,6 @@
 # ADR-0056. Danh sách tải: `jobs` ghi bảng tra qua một hàm hẹp, cảnh báo chép dòng đã khớp
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Làm rõ [ADR-0032](0032-cai-xong-la-dung-duoc.md)
