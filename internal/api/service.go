@@ -96,6 +96,8 @@ type Config struct {
 	// Pages chứa các trang dashboard đi kèm dưới thư mục dashboards/ (content.Dashboards). nil là không trang nào. Một
 	// tệp sai làm New lỗi.
 	Pages fs.FS
+	// Profiles chứa ba trang hồ sơ dưới thư mục profiles/ (content.Profiles). nil là không trang hồ sơ nào.
+	Profiles fs.FS
 	// Samples chạy mẫu của một luật lúc người dùng lưu nó (rulesample.Runner()), cho cả REST lẫn trang; rỗng thì chỉ
 	// kiểm dạng của mẫu.
 	Samples detect.Runner
@@ -215,6 +217,12 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			return nil, err
 		}
 	}
+	var profiles []dashboard.Page
+	if cfg.Profiles != nil {
+		if profiles, err = dashboard.Load(cfg.Profiles, "profiles"); err != nil {
+			return nil, err
+		}
+	}
 	cursorKey, err := secretbox.Derive(cfg.InstallKey, cursorPurpose)
 	if err != nil {
 		return nil, fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)
@@ -305,7 +313,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		return coverage.Read(ctx, pool)
 	}, attack, log)
 	s.dashboards, err = dashboard.New(dashboard.Config{
-		Pages: pages, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
+		Pages: pages, Profiles: profiles, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
 		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
 		Lane: max(1, limits.Running-1), Log: log, Metrics: reg,
 	})

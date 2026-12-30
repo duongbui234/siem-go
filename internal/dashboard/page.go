@@ -58,11 +58,12 @@ type Page struct {
 }
 
 // Var là một biến chọn ở đầu trang. Label là chữ trang dùng khi biến trống ("mọi máy"); Field là trường mà giá trị phải
-// hợp lệ.
+// hợp lệ. Required: biến trống thì không ô nào chạy, thay vì nghĩa là "mọi" (trang hồ sơ, ADR-0059).
 type Var struct {
-	Name  string
-	Label string
-	Field query.Field
+	Name     string
+	Label    string
+	Field    query.Field
+	Required bool
 }
 
 // PanelSpec là một ô như tệp khai: câu, cách vẽ, và chỗ nó chiếm trên lưới 12 cột.
@@ -89,9 +90,10 @@ type pageFile struct {
 
 // varFile là một mục của vars.
 type varFile struct {
-	Name  string `yaml:"name"`
-	Label string `yaml:"label"`
-	Field string `yaml:"field"`
+	Name     string `yaml:"name"`
+	Label    string `yaml:"label"`
+	Field    string `yaml:"field"`
+	Required bool   `yaml:"required"`
 }
 
 // panelFile là một mục của panels.
@@ -221,8 +223,9 @@ func build(f pageFile) (Page, error) {
 	if len(f.Panels) == 0 || len(f.Panels) > maxPanels {
 		return Page{}, fmt.Errorf("a page has 1 to %d panels", maxPanels)
 	}
+	required := p.RequiredVars()
 	for i, pf := range f.Panels {
-		spec, err := buildPanel(pf, empty)
+		spec, err := buildPanel(pf, empty, required)
 		if err != nil {
 			return Page{}, fmt.Errorf("panel %d: %w", i+1, err)
 		}
@@ -246,11 +249,25 @@ func buildVar(v varFile) (Var, error) {
 	if err := label("label", v.Label); err != nil {
 		return Var{}, err
 	}
-	return Var{Name: v.Name, Label: v.Label, Field: field}, nil
+	return Var{Name: v.Name, Label: v.Label, Field: field, Required: v.Required}, nil
 }
 
-// buildPanel kiểm một ô. vars là mọi biến của trang với giá trị rỗng, để CompileWith kiểm được chỗ đặt "$".
-func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
+// RequiredVars trả tên các biến bắt buộc của trang, theo thứ tự khai; query cho chúng đứng cả dưới OR. Mọi chỗ biên dịch
+// câu của một trang (nạp tệp, xem trang, tìm trang đọc một trường) phải đưa danh sách này cho query.CompileWith, không thì
+// câu có biến dưới OR bị từ chối.
+func (p Page) RequiredVars() []string {
+	var out []string
+	for _, v := range p.Vars {
+		if v.Required {
+			out = append(out, v.Name)
+		}
+	}
+	return out
+}
+
+// buildPanel kiểm một ô. vars là mọi biến của trang với giá trị rỗng, để CompileWith kiểm được chỗ đặt "$"; required là
+// những biến trong đó được đứng bất cứ đâu.
+func buildPanel(f panelFile, vars map[string]string, required []string) (PanelSpec, error) {
 	if err := label("title", f.Title); err != nil {
 		return PanelSpec{}, err
 	}
@@ -271,7 +288,7 @@ func buildPanel(f panelFile, vars map[string]string) (PanelSpec, error) {
 		}
 		return PanelSpec{Title: f.Title, Viz: viz, Width: f.Size.W, Height: f.Size.H}, nil
 	}
-	plan, err := query.CompileWith(q, vars)
+	plan, err := query.CompileWith(q, vars, required...)
 	if err != nil {
 		return PanelSpec{}, fmt.Errorf("query: %w", err)
 	}

@@ -527,6 +527,73 @@ panels:
 	}
 }
 
+// TestDashboard_Profile giữ ba lời hứa của trang hồ sơ: số tính theo quyền người xem và chỉ về đúng thực thể, thiếu thực
+// thể thì không đọc kho, và trang hồ sơ với trang bảng số là hai không gian mã riêng.
+func TestDashboard_Profile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		profile := mustPage(t, `id: nguoi
+name: Hồ sơ người
+vars: [{name: v, field: user.name, required: true}]
+panels:
+  - {title: A, viz: number, query: 'user.name=$v OR device.hostname=$v | stats count()', size: {w: 3, h: 2}}
+`)
+		store := &eventStore{}
+		store.add(2, "a", "web1", "an")
+		store.add(3, "b", "web2", "an")
+		store.add(7, "b", "web2", "binh")
+		records := &book{}
+		svc, err := dashboard.New(dashboard.Config{
+			Pages: []dashboard.Page{mustPage(t, page)}, Profiles: []dashboard.Page{profile},
+			Reader: search.Reader{Store: query.Store{Scanner: store}, Limits: search.DefaultLimits(install.Single)},
+			Audit:  records, Lane: 2, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
+		})
+		if err != nil {
+			t.Fatalf("dashboard.New: %v", err)
+		}
+		defer svc.Close()
+		open := func(by auth.Principal, req dashboard.Request) (dashboard.Result, error) {
+			return svc.View(t.Context(), by, req, dashboard.Origin{})
+		}
+		ask := dashboard.Request{Page: "nguoi", Profile: true, Vars: map[string]string{"v": "an"}}
+
+		for _, c := range []struct {
+			by   auth.Principal
+			want int
+		}{{analyst(), 5}, {person("a", []string{"events.search"}, []string{"a"}), 2}} {
+			res, err := open(c.by, ask)
+			if err != nil {
+				t.Fatalf("View: %v", err)
+			}
+			if got := count(t, res); got != c.want {
+				t.Errorf("số sự kiện của an = %d, muốn %d", got, c.want)
+			}
+		}
+		if got := records.entries[0].Object; got != "profiles/nguoi" {
+			t.Errorf("kiểm toán ghi %q, muốn profiles/nguoi", got)
+		}
+
+		scans := store.scans.Load()
+		for _, vars := range []map[string]string{nil, {"v": ""}} {
+			_, err := open(analyst(), dashboard.Request{Page: "nguoi", Profile: true, Vars: vars})
+			var in *dashboard.InputError
+			if !errors.As(err, &in) || in.Param != "var.v" {
+				t.Errorf("thiếu thực thể (%v): %v", vars, err)
+			}
+		}
+		for _, req := range []dashboard.Request{{Page: "nguoi"}, {Page: "thu", Profile: true}} {
+			if _, err := open(analyst(), req); !errors.Is(err, dashboard.ErrNoPage) {
+				t.Errorf("mở %+v: %v, muốn ErrNoPage", req, err)
+			}
+		}
+		if got := store.scans.Load(); got != scans {
+			t.Errorf("yêu cầu bị từ chối vẫn đọc kho %d lần", got-scans)
+		}
+		if pages := svc.Pages(); len(pages) != 1 || pages[0].ID != "thu" {
+			t.Errorf("Pages() = %+v, trang hồ sơ không được lẫn vào danh sách", pages)
+		}
+	})
+}
+
 // TestDashboard_Close: Close huỷ câu đang chạy, chờ nó xong, và từ đó không tính thêm gì.
 func TestDashboard_Close(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

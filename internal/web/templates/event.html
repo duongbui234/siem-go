@@ -1,5 +1,6 @@
 {{define "value" -}}
 {{- if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end -}}
+{{- with .Profile}} · <a href="{{.}}">hồ sơ</a>{{end -}}
 {{- end}}
 {{define "fields" -}}
 <dl>

@@ -89,8 +89,10 @@ type tabLink struct {
 
 // listRow là một dòng cảnh báo, mọi ô đã thành chữ. Chữ do người gửi log đặt được: html/template thoát nó.
 type listRow struct {
-	ID                                         string // cho đường tới trang của cảnh báo
-	Severity, At, Rule, Entity, Count, Sources string
+	ID                                 string // cho đường tới trang của cảnh báo
+	Severity, At, Rule, Count, Sources string
+	Entity                             []entityRef
+	Truncated                          bool // một giá trị thực thể đã bị cắt lúc lưu
 }
 
 // readList đọc số đếm và một trang cảnh báo trong phạm vi của who. Hỏi dư một dòng để biết còn trang sau mà không cần
@@ -131,21 +133,34 @@ func (s *Site) readList(ctx context.Context, who auth.Principal, q listQuery) (l
 		data.Older = path + "&after=" + strconv.FormatInt(last.CreatedAt.UnixMicro(), 10) + "." + last.ID
 	}
 	for _, a := range alerts {
-		data.Rows = append(data.Rows, toRow(a, zone))
+		data.Rows = append(data.Rows, toRow(a, zone, who.Allows(auth.EventsSearch)))
 	}
 	return data, nil
 }
 
-// toRow đổi một cảnh báo thành chữ của một dòng bảng, giờ theo múi zone.
-func toRow(a alert.Alert, zone *time.Location) listRow {
-	text := strings.Join(entities(a), ", ")
-	if a.EntityTruncated {
-		text += " … (đã cắt)"
-	}
+// toRow đổi một cảnh báo thành chữ của một dòng bảng, giờ theo múi zone. profiles: người xem được mở hồ sơ.
+func toRow(a alert.Alert, zone *time.Location, profiles bool) listRow {
 	return listRow{
 		ID: a.ID, Severity: severityLabel(a.Severity), At: localtime.Format(a.CreatedAt, zone), Rule: a.RuleName,
-		Entity: text, Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
+		Entity: entityRefs(a, profiles), Truncated: a.EntityTruncated,
+		Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
 	}
+}
+
+// entityRef là một trường thực thể của cảnh báo trên trang: tên, giá trị, và đường tới hồ sơ khi có.
+type entityRef struct{ Name, Value, Href string }
+
+// entityRefs đổi thực thể của a thành dạng trang hiện được bấm. Giá trị có thể đã bị cắt lúc lưu thì không có liên kết:
+// hồ sơ của phần đầu một chuỗi là hồ sơ của một thứ khác.
+func entityRefs(a alert.Alert, profiles bool) []entityRef {
+	out := make([]entityRef, len(a.Entity))
+	for i, e := range a.Entity {
+		out[i] = entityRef{Name: e.Name, Value: e.Value}
+		if profiles && (!a.EntityTruncated || !alert.MayBeCut(e.Value)) {
+			out[i].Href = profileLink(e.Name, e.Value)
+		}
+	}
+	return out
 }
 
 // entities viết mỗi trường thực thể của a thành "tên = giá trị".

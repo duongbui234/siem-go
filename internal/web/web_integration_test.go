@@ -23,11 +23,13 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"golang.org/x/net/html"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/contract"
+	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	installpkg "github.com/duongbui234/siem-go/internal/platform/install"
@@ -91,8 +93,21 @@ func newStack(t *testing.T) stack {
 	if err != nil {
 		t.Fatal(err)
 	}
+	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Chỉ có trang hồ sơ, chạy thật trên kho giả: /dashboards/… vẫn không có trang nào.
+	boards, err := dashboard.New(dashboard.Config{
+		Profiles: profiles, Reader: search.Reader{Store: query.Store{Scanner: threeEvents{}}, Limits: limits},
+		Audit: &auditLog{}, Lane: 1, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(boards.Close)
 	site, err := web.New(web.Config{
-		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
+		Dashboards: boards, Coverage: noCoverage(),
 		Auth: keys, Alerts: alert.NewStore(pool), Triage: api.NewTriage(pool), History: audit.NewReader(pool),
 		Searches: searches, Rules: api.NewRuleDesk(api.NewRules(pool), searches, noDenials{}),
 		Exceptions: api.NewExceptionDesk(api.NewExceptions(pool), api.NewRules(pool), alert.NewStore(pool), noDenials{}),
@@ -558,7 +573,9 @@ func TestWeb_WorksWithoutScript(t *testing.T) {
 	var link string
 	for _, body := range elements(list, "tbody") {
 		for _, a := range elements(body, "a") {
-			link = attr(a, "href")
+			if href := attr(a, "href"); strings.HasPrefix(href, "/alerts/") { // dòng còn có liên kết tới hồ sơ
+				link = href
+			}
 		}
 	}
 	if link != "/alerts/"+id {
@@ -567,6 +584,15 @@ func TestWeb_WorksWithoutScript(t *testing.T) {
 	page := visit(link, nil)
 	if got := forms(page); !slices.Equal(got, []string{"/search", link + "/ack", link + "/close"}) {
 		t.Fatalf("form = %q", got)
+	}
+	// Bấm vào địa chỉ trong cảnh báo ra hồ sơ của nó, có lại chính cảnh báo này.
+	const profile = "/profiles/ip?v=45.9.1.2"
+	if !slices.ContainsFunc(elements(page, "a"), func(a *html.Node) bool { return attr(a, "href") == profile }) {
+		t.Fatalf("trang cảnh báo không có liên kết %s", profile)
+	}
+	entity := visit(profile, nil)
+	if !slices.ContainsFunc(elements(entity, "a"), func(a *html.Node) bool { return attr(a, "href") == link }) {
+		t.Fatalf("hồ sơ không nêu cảnh báo %s: %s", id, mainText(entity))
 	}
 	// Nút "Xem sự kiện" cũng là form thường: không JavaScript vẫn đặt được câu và tới trang của nó.
 	if shown := mainText(visit("/search", url.Values{"alert": {id}})); !strings.Contains(shown, "Trang tìm kiếm") {

@@ -403,9 +403,17 @@ luật L3: unmapped.Channel="…PowerShell/Operational" …              → kh�
 
 ### 3.7 Hồ sơ máy, người, IP (ticket 47)
 
-Ba tệp `content/profiles/{may,nguoi,ip}.yaml`, đúng định dạng trang, thêm `required: true` cho biến: biến trống thì không chạy ô nào (trang thường coi trống là "mọi máy"). Đường `GET /profiles/{loại}?v=…`. Giá trị đi vào câu như một hằng (biến `$` sẵn có), và phải hợp kiểu của trường: `ip` nhận địa chỉ, sai thì 400.
+Ba tệp `content/profiles/{may,nguoi,ip}.yaml`, đúng định dạng trang, thêm `required: true` cho biến (ADR-0059): biến trống thì không chạy ô nào (trang thường coi trống là "mọi máy"). Đường `GET /profiles/{loại}?v=…&earliest=…&latest=…`, và `GET /profiles/{loại}/panels` cho lượt tự làm mới. Cả hai đòi `events.search` và đi qua `api.Dashboards` như trang bảng số, nên phạm vi nguồn, làn chạy câu, bộ đệm theo dấu quyền và kiểm toán (đối tượng `profiles/<loại>`) không viết lại. Không thêm API REST.
 
-Ô: dòng thời gian, danh sách sự kiện, thứ hay đi cùng (`stats count() by … | sort -count | head 10`), và bảng cảnh báo có thực thể bằng giá trị đó, lọc theo nguồn người xem được phép. IP xét cả `src_endpoint.ip` lẫn `dst_endpoint.ip`. "Lần đầu thấy" làm ở ticket 55. Mọi chỗ hiện máy, người, IP (bảng sự kiện, cảnh báo, dashboard) thành liên kết tới đây.
+**Biến bắt buộc.** `query.CompileWith(câu, biến, bắt buộc...)`: biến trong danh sách không bao giờ bị bỏ khỏi câu nên được đứng cả dưới `OR` và `NOT` (`src_endpoint.ip=$v OR dst_endpoint.ip=$v`). Giá trị vẫn đi vào cây như một hằng, không đọc lại như câu. Sau `stats`, `eval` vẫn bị từ chối. Kế hoạch biên dịch với giá trị rỗng chỉ để kiểm tệp, không được chạy: `=` với rỗng nghĩa là "thiếu trường đó"; `dashboard.checkVars` từ chối trước.
+
+**Giá trị.** `ip` nhận đúng một địa chỉ (dải CIDR thì 400). `may` và `nguoi` so như phép `=` của ô tìm: gập hoa thường A–Z. Tên tham số lạ hay lặp là 400.
+
+**Ô.** Sự kiện theo giờ, thứ hay đi cùng (`stats count() by … | sort -count | head 10`), 50 sự kiện gần nhất kèm dòng gốc. IP xét cả `src_endpoint.ip` lẫn `dst_endpoint.ip`. "Lần đầu thấy" làm ở ticket 55.
+
+**Cảnh báo.** `alert.Store.ByEntityValue`: 20 cảnh báo mới nhất có thực thể bằng giá trị đó ở đúng trường (`device.hostname`, `user.name`, hay cả hai trường địa chỉ), trong phạm vi nguồn của người xem, chỉ hiện khi có `alerts.read`. Không lọc theo khoảng giờ của trang. Không có chỉ mục theo thực thể (TD-119).
+
+**Liên kết.** Máy, người, IP ở kết quả tìm, chi tiết sự kiện, danh sách và chi tiết cảnh báo, ô bảng và nhãn cột của trang bảng số đều mở hồ sơ; chỗ trước đây bấm để lọc ô tìm thì giữ (ô bảng thêm liên kết "lọc", chi tiết sự kiện thêm "hồ sơ"), để không mất một thao tác đang dùng. Không có liên kết khi giá trị có ký tự giấu mặt hay byte hỏng, dài quá 1 KiB, không đọc được thành IP, hay là giá trị thực thể có thể đã bị cắt lúc lưu. Chú giải của biểu đồ đường chưa là liên kết.
 
 ### 3.8 `siemctl upgrade` và tiếp quản (ticket 48)
 
@@ -641,7 +649,10 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 | Quyền, phạm vi nguồn, "chưa đo", thoát chữ | `TestCoverageDesk`, `TestCoverage_REST`, `TestCoverage_Page`, `TestDashboard_AttackPanel` | 46 |
 | Sáu trang chạy trên dữ liệu `loggen` | `TestBuiltinDashboards` (integration) | 46 |
 | Khoá lạ không làm phình bảng | `TestFieldSeen_Caps_T86` | 46 |
-| Giá trị độc; quyền | `TestProfile_VarIsLiteral`, `TestRoutes_EveryRouteDenied` | 47 |
+| Giá trị độc; quyền | `TestProfile_VarIsLiteral`, `TestProfile_ViewerScope`, `TestProfile_BadAddress`, `TestRoutes_EveryRouteDenied` | 47 |
+| Biến bắt buộc; không chạy khi thiếu thực thể | `TestCompileWith_Required`, `TestDashboard_Profile` | 47 |
+| Cảnh báo theo thực thể | `TestStore_ByEntityValue` (integration) | 47 |
+| Ba trang hồ sơ chạy trên dữ liệu `loggen`; câu báo đổi định dạng thấy chúng | `TestBuiltinDashboards`, `TestPageReads_Profiles` | 47 |
 | Hỏng ở từng bước 1 tới 6; mất điện; tín hiệu | `TestUpgrade_SmokeFail_Rollback`, `TestUpgrade_ResumeFromState` với `Docker` giả | 48 |
 | Chỉ thêm | `TestMigrations_UpOnlyAdds` | 48 |
 | Tiếp quản giữ bí mật, mã, CA, cổng | `TestInstall_AdoptsScriptInstall` | 48 |

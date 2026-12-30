@@ -251,7 +251,7 @@ func TestWeb_AlertPage(t *testing.T) {
 				hrefs = append(hrefs, attr(link, "href"))
 			}
 		}
-		if want := []string{"/alerts/" + a.ID}; !slices.Equal(hrefs, want) {
+		if want := []string{"/alerts/" + a.ID, "/profiles/ip?v=45.9.1.2"}; !slices.Equal(hrefs, want) {
 			t.Errorf("đường trong bảng = %q, muốn %q", hrefs, want)
 		}
 	})
@@ -581,7 +581,7 @@ func evilAlert(value string) alert.Alert {
 func TestWeb_EvilStrings_Detail_T04(t *testing.T) {
 	t.Parallel()
 	for i, value := range evil {
-		dirty, clean := newDetail(t, evilAlert(value), analyst()), newDetail(t, evilAlert("lanh"), analyst())
+		dirty, clean := newDetail(t, evilAlert(value), analyst()), newDetail(t, evilAlert(benign(value)), analyst())
 		dirty.history.actor, clean.history.actor = value, "lanh"
 		code, doc, body := page(t, dirty.h, "/alerts/"+dirty.id)
 		if code != http.StatusOK {

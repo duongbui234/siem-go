@@ -339,7 +339,8 @@ type resultData struct {
 	Form searchForm // để sửa rồi chạy lại
 }
 
-// resultCell là một ô của bảng kết quả; Href khác rỗng ở ô giờ của một sự kiện, dẫn tới trang của nó.
+// resultCell là một ô của bảng kết quả; Href khác rỗng ở ô giờ của một sự kiện (dẫn tới trang của nó) và ở ô máy,
+// người, địa chỉ (dẫn tới hồ sơ).
 type resultCell struct{ Text, Href string }
 
 // flagRow là một cờ "chưa đủ": tên trần và nghĩa của nó.
@@ -474,9 +475,10 @@ func linksEvents(q string) bool {
 	return err == nil && plan.ListsEvents()
 }
 
-// resultRows đổi các dòng kết quả thành ô của bảng. Cột "time" in theo múi giờ zone: kết quả cất giờ ở UTC (REST và
-// siemctl đọc đúng chuỗi đó), chỉ trang đổi. Khi linkEvents và bảng có cả cột "event_id" thì ô giờ dẫn tới trang của sự
-// kiện, địa chỉ mang đúng chuỗi giờ đã cất. Ô không đọc được thành giờ thì giữ nguyên và không có liên kết.
+// resultRows đổi các dòng kết quả thành ô của bảng. Ô của cột có hồ sơ thì dẫn tới hồ sơ. Cột "time" in theo múi giờ
+// zone: kết quả cất giờ ở UTC (REST và siemctl đọc đúng chuỗi đó), chỉ trang đổi. Khi linkEvents và bảng có cả cột
+// "event_id" thì ô giờ dẫn tới trang của sự kiện, địa chỉ mang đúng chuỗi giờ đã cất. Ô không đọc được thành giờ thì giữ
+// nguyên và không có liên kết.
 func resultRows(columns []string, rows [][]string, zone *time.Location, linkEvents bool) [][]resultCell {
 	at, id := slices.Index(columns, "time"), slices.Index(columns, "event_id")
 	if !linkEvents {
@@ -487,6 +489,9 @@ func resultRows(columns []string, rows [][]string, zone *time.Location, linkEven
 		out[i] = make([]resultCell, len(row))
 		for j, v := range row {
 			out[i][j].Text = v
+			if j < len(columns) {
+				out[i][j].Href = profileLink(columns[j], v)
+			}
 		}
 		if at < 0 || at >= len(row) {
 			continue

@@ -15,6 +15,11 @@ var Parsers embed.FS
 //go:embed dashboards
 var Dashboards embed.FS
 
+// Profiles là ba trang hồ sơ (máy, người, IP), dưới thư mục profiles/: cùng định dạng trang, với một biến bắt buộc.
+//
+//go:embed profiles
+var Profiles embed.FS
+
 // Lookups là tệp khai các bảng tra đi kèm, dưới thư mục lookups/. Tệp chỉ khai tên, loại khoá và cột, không chứa dữ
 // liệu; bảng trống cho tới khi được nạp.
 //

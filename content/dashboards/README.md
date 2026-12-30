@@ -19,7 +19,7 @@ panels:
 
 `TestBuiltinDashboards` chạy mọi ô trên dữ liệu `loggen` và đòi ô nào cũng có số, nên thêm trang hay ô mới thì chạy bài đó. Câu gom có nhiều nhóm thì kết thúc bằng `head`, không thì bảng quá 1.000 dòng và ô báo "chưa đủ".
 
-`$tên` chỉ được đứng một mình ở vế phải của `=`, là một điều kiện AND của bộ lọc. Biến để trống thì điều kiện đó bỏ.
+`$tên` chỉ được đứng một mình ở vế phải của `=`, là một điều kiện AND của bộ lọc. Biến để trống thì điều kiện đó bỏ. Biến khai `required: true` (dùng cho [trang hồ sơ](../profiles/README.md)) thì ngược lại: không bao giờ bị bỏ, thiếu nó thì không ô nào chạy, và được đứng cả dưới `OR`.
 
 ## Sáu kiểu vẽ
 
@@ -36,3 +36,5 @@ panels:
 Tỉ lệ nào cũng phải kèm cỡ mẫu: dùng `of`, đừng chia sẵn trong `eval`.
 
 Bấm vào một cột, một nước hay một ô nhóm của bảng mở ô tìm kiếm với đúng câu đã lọc, khi câu gom theo trường (`stats ... by`, `top`, `rare`) và không có lệnh nào đứng trước lệnh gom. Với `bar` và `map`, còn phải gom theo đúng một trường và con số là `count()` thường.
+
+Riêng máy, người, IP (`device.hostname`, `user.name`, `src_endpoint.ip`, `dst_endpoint.ip`): nhãn cột và chữ trong ô bảng mở [hồ sơ](../profiles/README.md) của giá trị đó; ô bảng có thêm liên kết "lọc" cho phép mở ô tìm ở trên.

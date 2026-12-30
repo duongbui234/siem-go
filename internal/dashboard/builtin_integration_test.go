@@ -2,8 +2,9 @@
 
 package dashboard_test
 
-// Bài thử của nội dung đi kèm (ticket 23, 46): sáu trang trong content/dashboards chạy trên dữ liệu của loggen, đã qua parser
-// đi kèm và nằm trong ClickHouse thật, qua đúng đường đọc mà api dùng. Một câu gõ sai trường, một phép gom kho không
+// Bài thử của nội dung đi kèm (ticket 23, 46, 47): sáu trang trong content/dashboards và ba trang hồ sơ trong
+// content/profiles chạy trên dữ liệu của loggen, đã qua parser đi kèm và nằm trong ClickHouse thật, qua đúng đường đọc mà
+// api dùng. Một câu gõ sai trường, một phép gom kho không
 // làm được, hay một parser đổi tên trường đều lộ ở đây chứ không phải lúc người trực mở trang.
 
 import (
@@ -13,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math/rand/v2"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -200,6 +202,22 @@ func hasNumbers(p dashboard.Panel) bool {
 	return false
 }
 
+// connection trả địa chỉ nguồn và địa chỉ đích của dòng đầu tiên có đủ cả hai. loggen rút địa chỉ ngẫu nhiên, nên lấy
+// từ chính dữ liệu thay vì ghi cứng: nguồn thì chắc chắn "nối tới" một nơi, đích thì chắc chắn được một nơi "nối tới".
+func connection(t *testing.T, rows []row.Row) (src, dst string) {
+	t.Helper()
+	for _, r := range rows {
+		cols := r.Event().GetColumns()
+		from, fromOK := netip.AddrFromSlice(cols.GetSrcIp())
+		to, toOK := netip.AddrFromSlice(cols.GetDstIp())
+		if fromOK && toOK {
+			return from.Unmap().String(), to.Unmap().String()
+		}
+	}
+	t.Fatal("dữ liệu loggen không còn dòng nào có cả địa chỉ nguồn lẫn đích")
+	return "", ""
+}
+
 // mayBeEmpty là những ô mà trên dữ liệu này không có số là đúng, kèm vì sao. Ô ngoài danh sách phải có số (hasNumbers):
 // nhờ vậy một câu lặng lẽ không khớp gì làm bài đỏ.
 var mayBeEmpty = map[string]string{
@@ -210,7 +228,8 @@ var mayBeEmpty = map[string]string{
 }
 
 // TestBuiltinDashboards: mỗi ô của sáu trang đi kèm chạy xong trên dữ liệu loggen, không lỗi, và có số trừ những ô nêu
-// trong mayBeEmpty; điền biến thì trang vẫn chạy.
+// trong mayBeEmpty; điền biến thì trang vẫn chạy. Ba trang hồ sơ chạy cho vài thực thể có trong dữ liệu: ô nào cũng phải
+// xong, và phải có số ở ít nhất một thực thể, để một câu gõ sai không trốn được sau một thực thể vắng việc.
 func TestBuiltinDashboards(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
@@ -244,8 +263,12 @@ func TestBuiltinDashboards(t *testing.T) {
 	if want := []string{"dang-nhap", "mang", "may-chu-web", "nguon-log", "tong-quan", "windows"}; !slices.Equal(ids, want) {
 		t.Fatalf("trang đi kèm = %v, muốn %v", ids, want)
 	}
+	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc, err := dashboard.New(dashboard.Config{
-		Pages:  pages,
+		Pages: pages, Profiles: profiles,
 		Reader: search.Reader{Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(nil)}, Limits: limits},
 		Audit:  noAudit{}, Lane: max(1, limits.Running-1),
 		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
@@ -256,11 +279,11 @@ func TestBuiltinDashboards(t *testing.T) {
 	t.Cleanup(svc.Close)
 	who := auth.UserPrincipal(auth.User{Login: "truc-1"}, auth.NewRole(auth.RoleAnalyst, nil, nil, true))
 
-	// open mở trang cho tới khi không ô nào còn "đang tính".
-	open := func(t *testing.T, page string, vars map[string]string) dashboard.Result {
+	// ask mở trang cho tới khi không ô nào còn "đang tính"; open mở một trang bảng số.
+	ask := func(t *testing.T, req dashboard.Request) dashboard.Result {
 		t.Helper()
 		for {
-			res, err := svc.View(t.Context(), who, dashboard.Request{Page: page, Vars: vars}, dashboard.Origin{})
+			res, err := svc.View(t.Context(), who, req, dashboard.Origin{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,6 +291,10 @@ func TestBuiltinDashboards(t *testing.T) {
 				return res
 			}
 		}
+	}
+	open := func(t *testing.T, page string, vars map[string]string) dashboard.Result {
+		t.Helper()
+		return ask(t, dashboard.Request{Page: page, Vars: vars})
 	}
 
 	unused := map[string]bool{}
@@ -307,6 +334,38 @@ func TestBuiltinDashboards(t *testing.T) {
 		for _, panel := range open(t, page, vars).Panels {
 			if panel.State != dashboard.StateDone {
 				t.Errorf("%s với %v, ô %q: %s %s %s", page, vars, panel.Spec.Title, panel.State, panel.ErrorCode, panel.ErrorText)
+			}
+		}
+	}
+
+	src, dst := connection(t, rows)
+	entities := map[string][]string{
+		"may":   {bastion, web, win},
+		"nguoi": {"root", "linh"},
+		"ip":    {src, dst},
+	}
+	for _, p := range profiles {
+		values, ok := entities[p.ID]
+		if !ok {
+			t.Fatalf("trang hồ sơ %q chưa có thực thể để thử", p.ID)
+		}
+		filled := map[string]bool{}
+		for _, value := range values {
+			res := ask(t, dashboard.Request{Page: p.ID, Profile: true, Vars: map[string]string{"v": value}})
+			for _, panel := range res.Panels {
+				if panel.State != dashboard.StateDone || len(panel.Partial) > 0 {
+					t.Errorf("hồ sơ %s của %s, ô %q: %s %s %s, cờ %v",
+						p.ID, value, panel.Spec.Title, panel.State, panel.ErrorCode, panel.ErrorText, panel.Partial)
+					continue
+				}
+				if hasNumbers(panel) {
+					filled[panel.Spec.Title] = true
+				}
+			}
+		}
+		for _, panel := range p.Panels {
+			if !filled[panel.Title] {
+				t.Errorf("hồ sơ %s: ô %q không có số ở thực thể nào trong %v", p.ID, panel.Title, values)
 			}
 		}
 	}

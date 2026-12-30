@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 47):** thêm TD-119.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 46):** thêm TD-118; TD-110 nay thấy được trên trang độ phủ.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 41):** thêm TD-114 tới TD-116.
@@ -276,3 +278,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-116 | Nội dung đi kèm chưa dùng dữ liệu DNS mới: luật `dns-du-lieu-qua-ten-mien` chỉ đọc Sysmon (`unmapped.QueryName`), còn luật Sigma `category: dns` dùng `record_type`, `answer` vẫn không dịch được dù BIND, dnsmasq đã ghi `unmapped.query_type`, `unmapped.answer` | Đổi luật và bảng nguồn log là đổi phát hiện, ngoài ticket parser | Việc nội dung kế tiếp: đổi luật sang `query.hostname`, thêm hai trường vào mục `dns` | Vừa | Mở |
 | TD-117 | `split_array` chỉ nhận chuỗi bộ đọc `[json]` và `[syslog, json]`, hẹp hơn [ADR-0057](adr/0057-hop-dong-parser-dot-c.md) ("khi bộ đọc cuối là `json`"): mảng JSON nằm trong một trường mà bộ đọc khác đọc ra (`kv`, `csv`, `cef`, một khoá JSON chứa chuỗi JSON) thì không tách được, tệp parser khai vậy bị từ chối | Sự kiện con giữ đúng byte của phần tử trong dòng làm `raw_data`; giá trị đã qua một bộ đọc khác là chuỗi đã giải mã, không còn là đoạn byte của dòng (`splitKey`, LLD 13 mục 3.1) | Khi một nguồn thật gửi mảng lồng như vậy: quyết con giữ byte đã giải mã làm `raw_data` hay ghi lại JSON; cả hai đều đổi ADR-0057 | Thấp | Mở |
 | TD-118 | Hành động của tường lửa (cho qua hay chặn) chưa có trường chung: `cef` để ở `unmapped.act`, các parser khác ở `unmapped.action`, và trang `mang` phải đọc cả hai. Điều kiện trên `unmapped` không đẩy xuống ClickHouse được, nên khi kết nối trong khoảng đang xem quá trần dòng đọc thì ba ô của trang báo "chưa đủ" | Thêm một trường chung (`action_id` hay `disposition` của OCSF) là đổi lược đồ, cột và parser, cần ADR | Khi nối tường lửa thật hay khi ô của trang `mang` báo "chưa đủ" | Vừa | Mở |
+| TD-119 | Cảnh báo theo thực thể (trang hồ sơ) không có chỉ mục: câu đi theo thời gian tạo tới khi đủ 20 dòng, nên giá trị ít hay không có cảnh báo làm đọc cả `siem.alerts` mỗi lần mở trang | Bảng cảnh báo nhỏ hơn kho sự kiện nhiều bậc; chỉ mục trên mảng cần thêm cột hay bảng phụ và chưa có số đo nào đòi | Khi bảng cảnh báo lớn hơn vài trăm nghìn dòng hay trang hồ sơ mở chậm | Thấp | Mở |

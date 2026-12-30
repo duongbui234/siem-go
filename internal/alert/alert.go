@@ -474,6 +474,27 @@ ORDER BY created_at DESC, alert_id DESC LIMIT $6`, scoped(scope, ruleID, since, 
 	return alerts, nil
 }
 
+// ByEntityValue trả tối đa limit cảnh báo mà scope được xem và có một trường thực thể trong fields mang giá trị value,
+// mới tạo trước; trang hồ sơ máy, người, IP dùng nó. So như phép "=" của câu tìm: gập hoa thường A–Z (lower dưới bảng
+// chữ "C"), không gập chữ ngoài ASCII. Giá trị bị cắt lúc lưu (quá maxValueLen) thì không khớp.
+//
+// Không có chỉ mục theo thực thể: câu đi theo chỉ mục thời gian tạo tới khi đủ limit, nên giá trị hiếm đọc cả bảng. Bảng
+// cảnh báo nhỏ hơn kho sự kiện nhiều bậc và trang này có người bấm mới chạy.
+func (s *Store) ByEntityValue(ctx context.Context, scope contract.Scope, fields []string, value string, limit int) ([]Alert, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+columns+` FROM siem.alerts
+WHERE EXISTS (SELECT 1 FROM unnest(entity_fields, entity_values) AS e(field, value)
+    WHERE e.field = ANY ($4::text[]) AND lower(e.value COLLATE "C") = lower($5::text COLLATE "C")) AND `+inScope+`
+ORDER BY created_at DESC, alert_id DESC LIMIT $6`, scoped(scope, fields, value, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list the alerts of an entity: %w", err)
+	}
+	alerts, err := pgx.CollectRows(rows, scanAlert)
+	if err != nil {
+		return nil, fmt.Errorf("list the alerts of an entity: %w", err)
+	}
+	return alerts, nil
+}
+
 // List trả tối đa limit cảnh báo mà scope được xem, đứng sau vị trí after, mới tạo trước. status rỗng là mọi trạng
 // thái.
 func (s *Store) List(ctx context.Context, scope contract.Scope, status Status, after Position, limit int) ([]Alert, error) {

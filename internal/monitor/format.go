@@ -107,7 +107,7 @@ type FormatSource struct {
 // FormatUses là những gì đang đọc một trong các trường được hỏi.
 type FormatUses struct {
 	Rules []string // id của luật đang chạy
-	Pages []string // id của trang dashboard
+	Pages []string // id của trang đi kèm: dashboard, hay "profiles/<loại>" cho trang hồ sơ
 }
 
 // FormatConfig là những gì việc format-check cần; mọi trường bắt buộc.

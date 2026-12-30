@@ -15,17 +15,20 @@ import (
 // đi vào cây như một mẩu chuỗi đã tách sẵn. Không có lúc nào chữ của người xem bị đọc lại như câu, nên không cách viết
 // nào đổi được nghĩa câu (ADR-0032), và không cần hàm thoát ngoặc nào đúng.
 
-// varSlot là một chỗ "trường=$tên" đã đọc: nút của nó trong cây, có phải bỏ đi vì biến trống không, và vị trí của "$".
+// varSlot là một chỗ "trường=$tên" đã đọc: nút của nó trong cây, có phải bỏ đi vì biến trống không, có được đứng bất cứ
+// đâu không (biến bắt buộc), và vị trí của "$".
 type varSlot struct {
-	node Expr
-	drop bool
-	pos  int
+	node     Expr
+	drop     bool
+	anywhere bool
+	pos      int
 }
 
 // variables là phần của parser chỉ có khi biên dịch có biến.
 type variables struct {
-	values map[string]string // tên biến → giá trị; rỗng là bỏ điều kiện
-	slots  []varSlot
+	values   map[string]string // tên biến → giá trị; rỗng là bỏ điều kiện
+	required []string          // biến mà nơi gọi bảo đảm có giá trị khi chạy câu
+	slots    []varSlot
 	// seen là vị trí của mọi "$tên" bộ tách từ đã trả. Chỗ nào không thành một varSlot là "$" đặt sai chỗ. Kiểm như vậy
 	// thì không phải dặn từng lệnh một từ chối mẩu biến: quên một lệnh cũng không thành lỗ hổng.
 	seen map[int]bool
@@ -37,8 +40,14 @@ type variables struct {
 // "trường=$tên" chỉ được đứng làm một toán hạng AND của bộ lọc sự kiện (trước "|" đầu tiên, hay "where" gộp được vào
 // đó): dưới OR, NOT hay sau stats thì "bỏ điều kiện" đổi nghĩa câu, nên bị từ chối. Biến không có trong vars, "$" ở chỗ
 // khác, hay giá trị sai kiểu đều là *SyntaxError. Không sửa vars.
-func CompileWith(src string, vars map[string]string) (*Plan, error) {
-	return compile(src, &variables{values: vars, seen: map[int]bool{}})
+//
+// required là những biến mà nơi gọi bảo đảm có giá trị trước khi chạy câu (biến "required" của trang hồ sơ). Chúng không
+// bao giờ bị bỏ, nên được đứng bất cứ đâu một phép so đứng được, kể cả dưới OR: "src_endpoint.ip=$v OR
+// dst_endpoint.ip=$v". Giá trị rỗng của chúng chỉ dùng để kiểm câu lúc nạp tệp: kế hoạch dựng với giá trị rỗng KHÔNG
+// được đem chạy, vì "=" với rỗng nghĩa là "sự kiện thiếu trường đó", không phải "không sự kiện nào". Nơi chạy câu phải tự
+// từ chối trước (dashboard.checkVars).
+func CompileWith(src string, vars map[string]string, required ...string) (*Plan, error) {
+	return compile(src, &variables{values: vars, required: required, seen: map[int]bool{}})
 }
 
 // varName lấy tên đứng sau "$" ở src[i] và vị trí sau nó. Tên theo luật tên cột (chữ thường, số, "_"), và phải dừng ở
@@ -94,9 +103,10 @@ func (p *parser) variable(ft, opTok token, field Field, op Op) (Expr, error) {
 	if !ok {
 		return nil, errorf(vt.pos, "unknown variable $%s", vt.text).withHint("declare it under vars in the page file")
 	}
+	anywhere := slices.Contains(p.vars.required, vt.text)
 	if value == "" {
 		node := &Compare{Field: field, Op: OpEq}
-		p.vars.slots = append(p.vars.slots, varSlot{node: node, drop: true, pos: vt.pos})
+		p.vars.slots = append(p.vars.slots, varSlot{node: node, drop: !anywhere, anywhere: anywhere, pos: vt.pos})
 		return node, nil
 	}
 	// Mẩu chuỗi tự dựng: từ đây giá trị đi đúng đường của một hằng viết trong ngoặc kép ("*" là chữ thường, dải CIDR của
@@ -116,7 +126,7 @@ func (p *parser) variable(ft, opTok token, field Field, op Op) (Expr, error) {
 		}
 		node = &Compare{Field: field, Op: OpEq, Value: v}
 	}
-	p.vars.slots = append(p.vars.slots, varSlot{node: node, pos: vt.pos})
+	p.vars.slots = append(p.vars.slots, varSlot{node: node, anywhere: anywhere, pos: vt.pos})
 	return node, nil
 }
 
@@ -133,7 +143,7 @@ func (p *parser) placeVariables(plan *Plan) error {
 	}
 	drop := map[Expr]bool{}
 	for _, s := range p.vars.slots {
-		if !slices.Contains(top, s.node) {
+		if !s.anywhere && !slices.Contains(top, s.node) {
 			return errorf(s.pos, "a variable must be its own condition, joined by AND before the first |").
 				withHint("not under OR or NOT, not after eval, rex or stats")
 		}

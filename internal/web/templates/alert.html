@@ -45,7 +45,7 @@
 <dd><a href="{{.Reference}}" rel="noreferrer">{{.Reference}}</a></dd>
 {{- end}}
 <dt>Ai / cái gì</dt>
-<dd>{{range .Entity}}<div>{{.}}</div>{{end}}{{if .Truncated}}<div>(giá trị đã bị cắt)</div>{{end}}</dd>
+<dd>{{range .Entity}}<div>{{template "entity" .}}</div>{{end}}{{if .Truncated}}<div>(giá trị đã bị cắt)</div>{{end}}</dd>
 <dt>Số sự kiện</dt>
 <dd>{{.Count}}{{if .Incomplete}}<div><strong>Số sự kiện có thể thiếu: luật chạm trần tín hiệu.</strong></div>{{end}}</dd>
 <dt>Sự kiện đầu và cuối</dt>

@@ -31,30 +31,3 @@
 <script src="/static/app.js" defer></script>
 {{- end}}
 {{- end}}
-{{define "panels" -}}
-<div class="grid" data-next="{{.Next}}">
-{{- range .Panels}}
-<section class="panel w{{.Width}} h{{.Height}}">
-<h2>{{.Title}}</h2>
-{{- with .Error}}
-<p class="bad">{{.}}</p>
-{{- end}}
-{{- if .Pending}}
-<p>Đang tính…</p>
-{{- end}}
-{{- with .Chart}}
-{{template "chart" .}}
-{{- end}}
-{{- with .Attack}}
-{{template "attackgrid" .}}
-{{- end}}
-{{- range .Partial}}
-<p class="notice">Chưa đủ ({{.Name}}): {{.Why}}.</p>
-{{- end}}
-{{- with .Note}}
-<p class="asof">{{.}}</p>
-{{- end}}
-</section>
-{{- end}}
-</div>
-{{- end}}

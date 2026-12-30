@@ -25,7 +25,7 @@
 <td data-label="Mức">{{.Severity}}</td>
 <td data-label="Lúc">{{.At}}</td>
 <td data-label="Luật"><a href="/alerts/{{.ID}}">{{.Rule}}</a></td>
-<td data-label="Ai / cái gì">{{.Entity}}</td>
+<td data-label="Ai / cái gì">{{range $i, $e := .Entity}}{{if $i}}, {{end}}{{template "entity" $e}}{{end}}{{if .Truncated}} … (đã cắt){{end}}</td>
 <td data-label="Số">{{.Count}}</td>
 <td data-label="Nguồn">{{.Sources}}</td>
 </tr>

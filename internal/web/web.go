@@ -95,6 +95,8 @@ type Alerts interface {
 	Counts(ctx context.Context, scope contract.Scope, limit int) (alert.Counts, error)
 	// Get trả cảnh báo mã id, hay alert.ErrNotFound khi không có hay scope không được xem.
 	Get(ctx context.Context, scope contract.Scope, id string) (alert.Alert, error)
+	// ByEntityValue trả tối đa limit cảnh báo mà scope được xem, có một trường thực thể trong fields bằng value.
+	ByEntityValue(ctx context.Context, scope contract.Scope, fields []string, value string, limit int) ([]alert.Alert, error)
 }
 
 // Searches là phần câu tìm mà trang cần: đúng các việc của REST, thêm danh sách câu gần đây. *search.Service cài nó.
@@ -353,6 +355,8 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /dashboards/{id}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.dashboardPage},
 		{Pattern: "GET /dashboards/{id}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.dashboardPanels},
 		{Pattern: "GET /coverage", Perm: auth.EventsSearch, Handler: s.coverage},
+		{Pattern: "GET /profiles/{kind}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.profilePage},
+		{Pattern: "GET /profiles/{kind}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.profilePanels},
 		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
 		{Pattern: "GET /admin", Perm: auth.UsersWrite, Handler: s.admin},
 		{Pattern: "POST /admin/users", Perm: auth.UsersWrite, Action: auth.ActionUserCreate, Handler: s.createUser},

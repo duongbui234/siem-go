@@ -1,0 +1,49 @@
+{{define "content" -}}
+<form class="filters" method="get" action="/profiles/{{.Kind}}">
+<label>{{.Label}}
+<input type="text" name="v" value="{{.Value}}" required></label>
+<label>Khoảng giờ
+<select name="earliest">
+{{- range .Ranges}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></label>
+{{- with .Latest}}
+<input type="hidden" name="latest" value="{{.}}">
+{{- end}}
+<button type="submit">Xem</button>
+</form>
+{{- if .CanAlerts}}
+<h2>Cảnh báo</h2>
+{{- if .Alerts}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Mức</th><th>Lúc</th><th>Luật</th><th>Trạng thái</th><th>Số</th></tr></thead>
+<tbody>
+{{- range .Alerts}}
+<tr><td>{{.Severity}}</td><td>{{.At}}</td><td><a href="/alerts/{{.ID}}">{{.Rule}}</a></td><td>{{.Status}}</td><td>{{.Count}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- if .MoreAlerts}}
+<p class="asof">Chỉ hiện những cảnh báo mới nhất.</p>
+{{- end}}
+{{- else}}
+<p>Không có cảnh báo nào của {{.Label}} này trong những nguồn bạn được xem.</p>
+{{- end}}
+{{- end}}
+<h2>Sự kiện</h2>
+{{- if .Refresh}}
+<p id="stale" class="notice" role="status" hidden>Không cập nhật được. Số có thể đã cũ; thử tải lại trang.</p>
+{{- end}}
+<div id="rows"{{with .Refresh}} data-refresh="{{.}}"{{end}}>
+{{template "panels" .Panels}}
+</div>
+{{- if .Geo}}
+{{template "geocredit"}}
+{{- end}}
+{{- if .Refresh}}
+<script src="/static/app.js" defer></script>
+{{- end}}
+{{- end}}

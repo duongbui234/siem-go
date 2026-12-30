@@ -26,7 +26,7 @@ import (
 // formatCheck dựng việc báo nguồn đổi định dạng hay lệch giờ. db là pool siem_app của jobs, dùng cho cả trạng thái, bảng
 // parser người dùng và bảng luật. Lỗi khi một trang đi kèm không đọc được, tức bản phát hành hỏng.
 func formatCheck(db formatDB, events *storage.Events, sources *source.Store) (lease.Job, error) {
-	pages, err := dashboard.Load(content.Dashboards, "dashboards")
+	pages, err := shippedPages()
 	if err != nil {
 		return lease.Job{}, err
 	}
@@ -34,6 +34,25 @@ func formatCheck(db formatDB, events *storage.Events, sources *source.Store) (le
 		DB: db, Now: events.Now, Count: formatCounts(events),
 		Sources: formatSources(sources, db), Uses: formatUses(db, pages),
 	}), nil
+}
+
+// shippedPages trả mọi trang đi kèm binary: dashboard và trang hồ sơ, cho câu báo "trang nào đang đọc trường này". Trang
+// hồ sơ mang tiền tố "profiles/" để không lẫn với dashboard cùng id, và để người đọc câu báo biết tìm nó ở đâu. Lỗi khi
+// một tệp không đọc được, tức bản phát hành hỏng.
+func shippedPages() ([]dashboard.Page, error) {
+	pages, err := dashboard.Load(content.Dashboards, "dashboards")
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range profiles {
+		p.ID = "profiles/" + p.ID
+		pages = append(pages, p)
+	}
+	return pages, nil
 }
 
 // formatDB là phần của pool mà việc format-check và những hàm nó được đưa cần.
@@ -163,8 +182,9 @@ func pageReads(p dashboard.Page, wanted func(string) bool) bool {
 		}
 		vars[v.Name] = ""
 	}
+	required := p.RequiredVars()
 	return slices.ContainsFunc(p.Panels, func(panel dashboard.PanelSpec) bool {
-		plan, err := query.CompileWith(panel.Query, vars)
+		plan, err := query.CompileWith(panel.Query, vars, required...)
 		return err == nil && (slices.ContainsFunc(plan.Reads(), wanted) || slices.ContainsFunc(plan.Grouped(), wanted))
 	})
 }

@@ -1,0 +1,34 @@
+# Hồ sơ một địa chỉ IP: mọi sự kiện có nó ở đầu nguồn hay đầu đích (LLD 13 mục 3.7). Một địa chỉ cấp phát động có thể là
+# nhiều máy trong khoảng đang xem.
+id: ip
+name: Hồ sơ địa chỉ
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: v, label: địa chỉ, field: src_endpoint.ip, required: true}
+panels:
+  - title: Sự kiện theo giờ
+    viz: line
+    query: 'src_endpoint.ip=$v OR dst_endpoint.ip=$v | timechart count() by parser limit=7'
+    size: {w: 12, h: 3}
+  - title: Người hay đi cùng
+    viz: table
+    query: '(src_endpoint.ip=$v OR dst_endpoint.ip=$v) user.name=* | stats count() by user.name | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Máy hay đi cùng
+    viz: table
+    query: '(src_endpoint.ip=$v OR dst_endpoint.ip=$v) device.hostname=* | stats count() by device.hostname | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Địa chỉ này nối tới
+    viz: table
+    query: 'src_endpoint.ip=$v dst_endpoint.ip=* | stats count() by dst_endpoint.ip, dst_endpoint.port | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Địa chỉ nối tới nó
+    viz: table
+    query: 'dst_endpoint.ip=$v src_endpoint.ip=* | stats count() by src_endpoint.ip | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Sự kiện gần nhất
+    viz: table
+    query: 'src_endpoint.ip=$v OR dst_endpoint.ip=$v | sort 50 -time | table time, parser, device.hostname, user.name, src_endpoint.ip, dst_endpoint.ip, raw_data, event_id'
+    size: {w: 12, h: 4}

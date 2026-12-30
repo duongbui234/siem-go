@@ -1,0 +1,34 @@
+# Hồ sơ một người: đăng nhập vào đâu, từ đâu, chạy gì (LLD 13 mục 3.7). Tên so không phân biệt hoa thường A–Z, như phép "="
+# của ô tìm. Cùng một người mang hai tên ("an" và "CONG-TY\an") là hai hồ sơ.
+id: nguoi
+name: Hồ sơ người
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: v, label: người, field: user.name, required: true}
+panels:
+  - title: Sự kiện theo giờ
+    viz: line
+    query: 'user.name=$v | timechart count() by parser limit=7'
+    size: {w: 12, h: 3}
+  - title: Đăng nhập theo máy
+    viz: table
+    query: 'user.name=$v class_uid=3002 | stats count(eval(status_id=1)) as duoc, count(eval(status_id=2)) as hong by device.hostname | sort -hong | head 20'
+    size: {w: 6, h: 3}
+  - title: Máy hay đi cùng
+    viz: table
+    query: 'user.name=$v device.hostname=* | stats count() by device.hostname | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Địa chỉ nguồn hay đi cùng
+    viz: table
+    query: 'user.name=$v src_endpoint.ip=* | stats count() by src_endpoint.ip | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Tiến trình hay chạy
+    viz: bar
+    query: 'user.name=$v process.name=* | stats count() by process.name | sort -count | head 10'
+    size: {w: 6, h: 3}
+  - title: Sự kiện gần nhất
+    viz: table
+    query: 'user.name=$v | sort 50 -time | table time, parser, device.hostname, src_endpoint.ip, dst_endpoint.ip, process.name, raw_data, event_id'
+    size: {w: 12, h: 4}

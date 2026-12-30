@@ -104,10 +104,11 @@ type barChart struct {
 	More                  int
 }
 
-// bar là một cột: Label đã cắt để vừa chỗ, Full đủ chữ cho <title>, Path là đường vẽ (rỗng khi cột dài 0).
+// bar là một cột: Label đã cắt để vừa chỗ, Full đủ chữ cho <title>, Path là đường vẽ (rỗng khi cột dài 0). Href mở ô tìm
+// với đúng những sự kiện của cột; Profile khác rỗng khi nhãn là máy, người, địa chỉ, và khi đó riêng nhãn dẫn tới hồ sơ.
 type bar struct {
-	TextY, Width, ValueX           int
-	Path, Label, Full, Value, Href string
+	TextY, Width, ValueX                    int
+	Path, Label, Full, Value, Href, Profile string
 }
 
 // lineChart là các đường theo giờ. Trục đứng từ 0 tới Max. Legend chỉ bật khi từ hai đường; Twin là cùng số dạng bảng,
@@ -142,8 +143,9 @@ type tableChart struct {
 	More    int
 }
 
-// tableCell là một ô bảng; Href khác rỗng ở ô nhóm bấm được.
-type tableCell struct{ Text, Href string }
+// tableCell là một ô bảng; Href khác rỗng ở ô bấm được. Filter khác rỗng khi chữ đã dẫn tới hồ sơ mà ô vẫn lọc được ở
+// ô tìm: nó thành liên kết "lọc" đứng cạnh.
+type tableCell struct{ Text, Href, Filter string }
 
 // mapChart là bản đồ tô màu. Other là số của những mã không có trên bản đồ, gồm nhóm không rõ nước; Twin là cùng số dạng
 // bảng.
@@ -273,7 +275,7 @@ func drawBars(p api.DashboardPanel, zone *time.Location) chart {
 		b.Bars = append(b.Bars, bar{
 			TextY: i*barRow + 13, Width: w, ValueX: labelW + w + 6, Path: barPath(labelW, i*barRow, w),
 			Label: clip(label, max(8, labelW/charWidth-1)), Full: label, Value: value,
-			Href: drill(p, row[0], true, zone),
+			Href: drill(p, row[0], true, zone), Profile: profileLink(p.Columns[0], row[0]),
 		})
 	}
 	b.Height = max(barRow, len(rows)*barRow)
@@ -316,34 +318,47 @@ func drill(p api.DashboardPanel, value string, counted bool, zone *time.Location
 }
 
 // drawTable vẽ bảng, maxTableRows dòng đầu. Cột "percent" của top và rare bị bỏ: bảng không mang tổng, mà tỉ lệ nào cũng
-// phải kèm cỡ mẫu.
+// phải kèm cỡ mẫu. Ô nhóm đầu dòng dẫn tới ô tìm kiếm; ô máy, người, IP dẫn tới hồ sơ và giữ việc lọc thành liên kết
+// "lọc". Bảng là danh sách sự kiện (có "time" và "event_id") thì ô giờ in theo múi người xem và dẫn tới trang sự kiện, còn cột event_id bị
+// giấu: nó chỉ để dựng liên kết.
 func drawTable(p api.DashboardPanel, zone *time.Location) chart {
 	if len(p.Rows) == 0 {
 		return chart{Empty: noMatch}
 	}
 	skip := -1
 	if p.Plan != nil && p.Plan.Stats != nil && (p.Plan.Stats.Cmd == query.GatherTop || p.Plan.Stats.Cmd == query.GatherRare) {
-		for i, c := range p.Columns {
-			if c == "percent" {
-				skip = i
-			}
-		}
+		skip = slices.Index(p.Columns, "percent")
+	}
+	at, id := -1, -1
+	if p.Plan != nil && p.Plan.ListsEvents() {
+		at, id = slices.Index(p.Columns, "time"), slices.Index(p.Columns, "event_id")
+	}
+	if at < 0 || id < 0 {
+		at, id = -1, -1
 	}
 	t := &tableChart{More: max(0, len(p.Rows)-maxTableRows)}
 	for i, c := range p.Columns {
-		if i != skip {
+		if i != skip && i != id {
 			t.Columns = append(t.Columns, c)
 		}
 	}
 	for _, row := range p.Rows[:min(len(p.Rows), maxTableRows)] {
 		var cells []tableCell
 		for i, v := range row {
-			if i == skip {
+			if i == skip || i == id {
 				continue
 			}
 			c := tableCell{Text: v}
-			if i == 0 {
+			switch i {
+			case at:
+				if when, err := time.Parse(time.RFC3339Nano, v); err == nil {
+					c = tableCell{Text: when.In(zone).Format(eventTime), Href: eventLink(row[id], v)}
+				}
+			case 0:
 				c.Href = drill(p, v, false, zone)
+			}
+			if profile := profileLink(p.Columns[i], v); profile != "" {
+				c.Href, c.Filter = profile, c.Href
 			}
 			cells = append(cells, c)
 		}

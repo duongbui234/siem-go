@@ -1,0 +1,34 @@
+# Hồ sơ một máy: nó gửi gì, ai dùng nó, nó nói chuyện với đâu (LLD 13 mục 3.7). Biến bắt buộc: để trống thì không ô nào
+# chạy, vì "mọi máy" không phải hồ sơ của máy nào.
+id: may
+name: Hồ sơ máy
+author: siem-go
+license: MIT
+refresh: 60s
+vars:
+  - {name: v, label: máy, field: device.hostname, required: true}
+panels:
+  - title: Sự kiện theo giờ
+    viz: line
+    query: 'device.hostname=$v | timechart count() by parser limit=7'
+    size: {w: 12, h: 3}
+  - title: Người hay đi cùng
+    viz: table
+    query: 'device.hostname=$v user.name=* | stats count() by user.name | sort -count | head 10'
+    size: {w: 4, h: 3}
+  - title: Địa chỉ nguồn hay đi cùng
+    viz: table
+    query: 'device.hostname=$v src_endpoint.ip=* | stats count() by src_endpoint.ip | sort -count | head 10'
+    size: {w: 4, h: 3}
+  - title: Địa chỉ đích hay đi cùng
+    viz: table
+    query: 'device.hostname=$v dst_endpoint.ip=* | stats count() by dst_endpoint.ip | sort -count | head 10'
+    size: {w: 4, h: 3}
+  - title: Tiến trình hay chạy
+    viz: bar
+    query: 'device.hostname=$v process.name=* | stats count() by process.name | sort -count | head 10'
+    size: {w: 12, h: 3}
+  - title: Sự kiện gần nhất
+    viz: table
+    query: 'device.hostname=$v | sort 50 -time | table time, parser, user.name, src_endpoint.ip, dst_endpoint.ip, process.name, raw_data, event_id'
+    size: {w: 12, h: 4}

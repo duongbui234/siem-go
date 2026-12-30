@@ -32,7 +32,7 @@ type pages struct {
 	sources, source, token, health                                 *template.Template
 	admin, audit, secret, channels, feeds                          *template.Template
 	code, totp                                                     *template.Template
-	dashboards, dashboard, coverage                                *template.Template
+	dashboards, dashboard, coverage, profile                       *template.Template
 	parsers, parser                                                *template.Template
 }
 
@@ -92,7 +92,7 @@ func parsePages() (pages, error) {
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
 		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels, "feeds": &p.feeds,
 		"code": &p.code, "totp": &p.totp,
-		"dashboards": &p.dashboards, "dashboard": &p.dashboard, "coverage": &p.coverage,
+		"dashboards": &p.dashboards, "dashboard": &p.dashboard, "coverage": &p.coverage, "profile": &p.profile,
 		"parsers": &p.parsers, "parser": &p.parser,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}
@@ -105,10 +105,10 @@ func parsePages() (pages, error) {
 		if name == "sources" || name == "source" {
 			parts = append(parts, "templates/sourceform.html") // tạo và sửa dùng chung một form
 		}
-		if name == "dashboard" {
-			parts = append(parts, "templates/chart.html") // hình của mỗi ô
+		if name == "dashboard" || name == "profile" {
+			parts = append(parts, "templates/chart.html", "templates/panels.html") // hình và khung của mỗi ô
 		}
-		if name == "coverage" || name == "dashboard" {
+		if name == "coverage" || name == "dashboard" || name == "profile" {
 			parts = append(parts, "templates/coveragegrid.html") // lưới ATT&CK
 		}
 		if name == "source" || name == "token" {

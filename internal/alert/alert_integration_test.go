@@ -426,6 +426,62 @@ func TestAlert_CloseConcurrent(t *testing.T) {
 	}
 }
 
+// TestStore_ByEntityValue giữ câu của trang hồ sơ: chỉ cảnh báo có đúng giá trị ở đúng trường, gập hoa thường A–Z như ô
+// tìm (không gập chữ ngoài ASCII), trong phạm vi nguồn của người xem, mới tạo trước và có trần.
+func TestStore_ByEntityValue(t *testing.T) {
+	t.Parallel()
+	s, _, admin := openStore(t)
+	var made []string
+	for i, c := range []struct {
+		field, value string
+		sources      []string
+	}{
+		{"user.name", "An", []string{"bastion"}},
+		{"device.hostname", "an", []string{"bastion"}}, // cùng giá trị, khác trường
+		{"user.name", "an", []string{"bastion", "web"}},
+		{"user.name", "anh", []string{"bastion"}},
+		{"user.name", "Ân", []string{"bastion"}},
+		{"dst_endpoint.ip", "10.0.0.5", []string{"bastion"}},
+		{"src_endpoint.ip", "10.0.0.5", []string{"bastion"}},
+	} {
+		f := firing(12, c.sources...)
+		f.Entity = []ids.EntityField{{Name: c.field, Value: c.value}}
+		f.WindowStart = window.Add(time.Duration(i) * time.Hour)
+		f.WindowEnd = f.WindowStart.Add(time.Minute)
+		id, _ := record(t, s, f)
+		made = append(made, id.String())
+	}
+	api := triageStore(t, admin)
+	got := func(scope contract.Scope, value string, limit int, fields ...string) []string {
+		alerts, err := api.ByEntityValue(t.Context(), scope, fields, value, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, a := range alerts {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	onlyBastion := contract.OnlySources([]string{"bastion"})
+	for _, c := range []struct {
+		name      string
+		got, want []string
+	}{
+		{"gập hoa thường A–Z", got(all, "AN", 10, "user.name"), []string{made[2], made[0]}},
+		{"không gập chữ ngoài ASCII", got(all, "ân", 10, "user.name"), nil},
+		{"đúng chữ ngoài ASCII", got(all, "ÂN", 10, "user.name"), []string{made[4]}},
+		{"hai đầu của địa chỉ", got(all, "10.0.0.5", 10, "src_endpoint.ip", "dst_endpoint.ip"), []string{made[6], made[5]}},
+		{"có trần", got(all, "an", 1, "user.name"), []string{made[2]}},
+		{"thiếu một nguồn thì không thấy", got(onlyBastion, "an", 10, "user.name"), []string{made[0]}},
+		{"ký tự của LIKE là chữ thường", got(all, "a%", 10, "user.name"), nil},
+	} {
+		if diff := cmp.Diff(c.want, c.got); diff != "" {
+			t.Errorf("%s (-muốn +nhận):\n%s", c.name, diff)
+		}
+	}
+}
+
 // TestAlerts_AllSourcesRequired_Nano16: ai chỉ được xem một phần nguồn của một cảnh báo thì không thấy nó ở đâu cả:
 // danh sách, chi tiết, theo mã, theo luật, cảnh báo còn mở, nhận, đóng. Người xem mọi nguồn mà không có audit.read thì
 // không thấy cảnh báo góp từ nhật ký kiểm toán. Câu SQL phải nói đúng điều contract.Scope.Covers nói.

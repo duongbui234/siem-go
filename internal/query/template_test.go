@@ -71,6 +71,48 @@ func TestCompileWith(t *testing.T) {
 	}
 }
 
+// TestCompileWith_Required giữ luật riêng của biến bắt buộc (trang hồ sơ, ADR-0059): đứng được dưới OR và NOT, không bao
+// giờ bị bỏ khỏi câu, và chỉ biến được khai là bắt buộc mới được nới. Giá trị của nó vẫn là hằng, không thành cú pháp.
+func TestCompileWith_Required(t *testing.T) {
+	cases := []struct {
+		name, src, value, want, wantErr string
+	}{
+		{name: "hai đầu", src: `src_endpoint.ip=$v OR dst_endpoint.ip=$v`, value: "10.0.0.5", want: `src_endpoint.ip=10.0.0.5 OR dst_endpoint.ip=10.0.0.5`},
+		{name: "OR cùng điều kiện khác", src: `(src_endpoint.ip=$v OR dst_endpoint.ip=$v) user.name=*`, value: "10.0.0.5", want: `(src_endpoint.ip=10.0.0.5 OR dst_endpoint.ip=10.0.0.5) user.name=*`},
+		{name: "dưới NOT", src: `NOT src_endpoint.ip=$v`, value: "10.0.0.5", want: `NOT src_endpoint.ip=10.0.0.5`},
+		{name: "giá trị độc vẫn là một chuỗi", src: `user.name=$v OR device.hostname=$v`, value: `a" OR "1"="1`, want: `user.name="a\" OR \"1\"=\"1" OR device.hostname="a\" OR \"1\"=\"1"`},
+		{name: "biến khác không được nới", src: `src_endpoint.ip=$v OR user.name=$may`, value: "10.0.0.5", wantErr: "its own condition"},
+		{name: "sau stats vẫn bị từ chối", src: `* | stats count() by user.name | where user.name=$v`, value: "an", wantErr: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			plan, err := query.CompileWith(c.src, map[string]string{"v": c.value, "may": "web1"}, "v")
+			if c.want == "" {
+				var se *query.SyntaxError
+				if c.wantErr != "" && (!errors.As(err, &se) || !strings.Contains(se.Error(), c.wantErr)) {
+					t.Fatalf("CompileWith(%q) = %v, muốn lỗi chứa %q", c.src, err, c.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CompileWith(%q): %v", c.src, err)
+			}
+			if got := plan.String(); got != c.want {
+				t.Errorf("CompileWith(%q) = %q, muốn %q", c.src, got, c.want)
+			}
+		})
+	}
+	t.Run("rỗng vẫn giữ điều kiện", func(t *testing.T) {
+		plan, err := query.CompileWith(`class_uid=3002 user.name=$v`, map[string]string{"v": ""}, "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if and, ok := plan.Filter.(*query.And); !ok || len(and.Args) != 2 {
+			t.Errorf("bộ lọc = %q, điều kiện của biến bắt buộc đã bị bỏ", plan.String())
+		}
+	})
+}
+
 // TestCompile_NoVariables giữ cú pháp của người dùng không đổi: ô tìm kiếm, luật và siemctl gọi Compile, nên "$" vẫn là
 // ký tự lạ như trước khi có biến.
 func TestCompile_NoVariables(t *testing.T) {

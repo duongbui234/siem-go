@@ -472,7 +472,7 @@ func TestWeb_EveryRouteSignedOut(t *testing.T) {
 		}
 		private++
 		method, path, _ := strings.Cut(route.Pattern, " ")
-		target := strings.NewReplacer("{$}", "", "{id}", "1", "{search}", "2").Replace(path)
+		target := strings.NewReplacer("{$}", "", "{id}", "1", "{search}", "2", "{kind}", "may").Replace(path)
 		var form url.Values
 		if method == http.MethodPost {
 			form = url.Values{}

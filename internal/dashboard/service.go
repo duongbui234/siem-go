@@ -82,11 +82,14 @@ type Recorder interface {
 	Record(ctx context.Context, e audit.Entry) error
 }
 
-// Config là thứ Service cần; mọi trường bắt buộc trừ Pages.
+// Config là thứ Service cần; mọi trường bắt buộc trừ Pages và Profiles.
 type Config struct {
-	Pages  []Page
-	Reader Reader
-	Audit  Recorder
+	Pages []Page
+	// Profiles là trang hồ sơ (máy, người, IP): chạy y như trang thường nhưng không nằm trong danh sách trang, và chỉ
+	// xem được qua Request.Profile (LLD 13 mục 3.7).
+	Profiles []Page
+	Reader   Reader
+	Audit    Recorder
 	// Lane là số câu của dashboard chạy trên kho cùng lúc ở tiến trình này: làn nền, để trang không chiếm hết số câu
 	// của tài khoản tìm (NFR-17).
 	Lane    int
@@ -96,9 +99,10 @@ type Config struct {
 
 // Service chạy ô cho một tiến trình api. An toàn khi dùng đồng thời. Người dựng gọi Close trước khi đóng kho.
 type Service struct {
-	cfg   Config
-	pages map[string]Page
-	m     metrics
+	cfg      Config
+	pages    map[string]Page
+	profiles map[string]Page
+	m        metrics
 
 	// base là context của mọi lần tính. Việc tính không dùng context của yêu cầu: người xem đóng tab thì câu vẫn chạy
 	// tiếp cho những người đang chờ chung và cho lượt sau (LLD 11b mục 2.5).
@@ -144,18 +148,31 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Reader == nil || cfg.Audit == nil || cfg.Lane < 1 || cfg.Log == nil || cfg.Metrics == nil {
 		return nil, errors.New("dashboard: Reader, Audit, Lane, Log and Metrics are required")
 	}
-	s := &Service{cfg: cfg, pages: map[string]Page{}, lane: make(chan struct{}, cfg.Lane), cache: map[string]*slot{}}
-	for _, p := range cfg.Pages {
-		if _, dup := s.pages[p.ID]; dup {
-			return nil, fmt.Errorf("dashboard: page %q is given twice", p.ID)
-		}
-		s.pages[p.ID] = p
+	s := &Service{cfg: cfg, lane: make(chan struct{}, cfg.Lane), cache: map[string]*slot{}}
+	var err error
+	if s.pages, err = byID(cfg.Pages); err != nil {
+		return nil, err
+	}
+	if s.profiles, err = byID(cfg.Profiles); err != nil {
+		return nil, err
 	}
 	if err := s.m.register(cfg.Metrics); err != nil {
 		return nil, err
 	}
 	s.base, s.stop = context.WithCancel(context.Background())
 	return s, nil
+}
+
+// byID xếp các trang theo mã, hay lỗi khi hai trang trùng mã.
+func byID(pages []Page) (map[string]Page, error) {
+	out := make(map[string]Page, len(pages))
+	for _, p := range pages {
+		if _, dup := out[p.ID]; dup {
+			return nil, fmt.Errorf("dashboard: page %q is given twice", p.ID)
+		}
+		out[p.ID] = p
+	}
+	return out, nil
 }
 
 // Close huỷ mọi lần tính đang chạy và chờ chúng xong. Sau Close, View chỉ còn trả kết quả đã cất. Gọi nhiều lần được.
@@ -178,9 +195,10 @@ func (s *Service) Pages() []Page {
 }
 
 // Request là một lượt xem trang. Earliest rỗng là "-24h", Latest rỗng là "now"; Vars là giá trị người xem chọn, biến
-// vắng mặt là trống. Auto: trang tự hỏi lại theo đồng hồ, không phải người bấm.
+// vắng mặt là trống. Auto: trang tự hỏi lại theo đồng hồ, không phải người bấm. Profile: Page là mã một trang hồ sơ.
 type Request struct {
 	Page             string
+	Profile          bool
 	Earliest, Latest string
 	Vars             map[string]string
 	Auto             bool
@@ -245,7 +263,12 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 	if !by.Allows(auth.EventsSearch) {
 		return Result{}, ErrForbidden
 	}
-	page, ok := s.pages[req.Page]
+	pages, object := s.pages, req.Page
+	if req.Profile {
+		// Kiểm toán ghi "profiles/<loại>" để không lẫn với một trang bảng số trùng mã.
+		pages, object = s.profiles, "profiles/"+req.Page
+	}
+	page, ok := pages[req.Page]
 	if !ok {
 		return Result{}, ErrNoPage
 	}
@@ -268,7 +291,7 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 			out.Panels[i].State = StateDone
 			continue
 		}
-		plan, err := query.CompileWith(spec.Query, vars)
+		plan, err := query.CompileWith(spec.Query, vars, page.RequiredVars()...)
 		if err != nil {
 			// Tệp đã qua Load với biến trống, nên chỉ còn giá trị không hợp với trường mà ô này so.
 			out.Panels[i].State, out.Panels[i].ErrorCode = StateFailed, CodeBadVariable
@@ -279,7 +302,7 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 		queries[i] = out.Panels[i].Query
 	}
 
-	if err := s.record(ctx, by, page.ID, req, earliest, latest, vars, queries, from); err != nil {
+	if err := s.record(ctx, by, object, req, earliest, latest, vars, queries, from); err != nil {
 		return Result{}, fmt.Errorf("record the dashboard view: %w", err)
 	}
 
@@ -359,13 +382,16 @@ func parseBounds(earliest, latest string, now time.Time) (timeBounds, error) {
 	return timeBounds{earliest: from, latest: to}, nil
 }
 
-// checkVars trả mọi biến của trang kèm giá trị người xem chọn, sau khi kiểm: chỉ biến đã khai, UTF-8 không ký tự điều
-// khiển, không quá maxValue, và đọc được thành hằng của trường biến khai. Kiểm ở đây để người xem nhận 400 rõ ràng
+// checkVars trả mọi biến của trang kèm giá trị người xem chọn, sau khi kiểm: chỉ biến đã khai, biến bắt buộc phải có
+// giá trị, UTF-8 không ký tự điều khiển, không quá maxValue, và đọc được thành hằng của trường biến khai. Kiểm ở đây để người xem nhận 400 rõ ràng
 // thay vì cả loạt ô hỏng.
 func checkVars(page Page, given map[string]string) (map[string]string, error) {
 	out := make(map[string]string, len(page.Vars))
 	for _, v := range page.Vars {
 		value := given[v.Name]
+		if value == "" && v.Required {
+			return nil, &InputError{Param: "var." + v.Name, Msg: "is required"}
+		}
 		if value != "" {
 			switch {
 			case len(value) > maxValue:

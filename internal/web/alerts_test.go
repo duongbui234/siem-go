@@ -74,6 +74,23 @@ func (f *fakeAlerts) Get(_ context.Context, scope contract.Scope, id string) (al
 	return alert.Alert{}, cmp.Or(f.err, alert.ErrNotFound)
 }
 
+// ByEntityValue cài web.Alerts như kho thật: cảnh báo trong rows mà scope được xem và có trường thực thể trong fields
+// bằng value, không phân biệt hoa thường.
+func (f *fakeAlerts) ByEntityValue(_ context.Context, scope contract.Scope, fields []string, value string, limit int) ([]alert.Alert, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []alert.Alert
+	for _, a := range f.rows {
+		match := slices.ContainsFunc(a.Entity, func(e ids.EntityField) bool {
+			return slices.Contains(fields, e.Name) && strings.EqualFold(e.Value, value)
+		})
+		if match && scope.Covers(a.SourceIDs) && len(out) < limit {
+			out = append(out, a)
+		}
+	}
+	return out, f.err
+}
+
 // lastList trả lần gọi List gần nhất, dừng bài khi chưa có lần nào.
 func (f *fakeAlerts) lastList(t *testing.T) listCall {
 	t.Helper()
@@ -416,6 +433,15 @@ var evil = []string{
 	"</td></tr></table><h1>giả</h1>",
 }
 
+// benign trả chữ lành để so hình trang với value: chữ có ký tự giấu mặt thì trang không dựng liên kết hồ sơ cho nó, nên
+// chữ lành tương ứng cũng phải là chữ không được dựng liên kết.
+func benign(value string) string {
+	if strings.IndexFunc(value, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) >= 0 {
+		return "lanh\u202e"
+	}
+	return "lanh"
+}
+
 // wantInert đọc lại trang: hình của nó phải đúng như trang dựng từ chữ lành, không thuộc tính sự kiện, không địa chỉ
 // javascript:, không ký tự giấu mặt nào, và chữ độc vẫn đọc được như chữ.
 func wantInert(t *testing.T, doc, plain *html.Node, body string) {
@@ -459,7 +485,7 @@ func TestWeb_EvilStrings_T04(t *testing.T) {
 	}
 	who := principal("truc-1", auth.RoleAnalyst)
 	dirty, _ := alertsHandler(t, &fakeAlerts{rows: alerts(func(i int) string { return evil[i] })}, who)
-	clean, _ := alertsHandler(t, &fakeAlerts{rows: alerts(func(int) string { return "lanh" })}, who)
+	clean, _ := alertsHandler(t, &fakeAlerts{rows: alerts(func(i int) string { return benign(evil[i]) })}, who)
 	for _, target := range []string{"/alerts", "/alerts/rows?status=new"} {
 		code, doc, body := page(t, dirty, target)
 		if code != http.StatusOK {

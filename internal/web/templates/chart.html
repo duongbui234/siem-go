@@ -16,20 +16,25 @@
 {{- with .Bars}}
 <div class="scroll"><svg class="chart wide" viewBox="0 0 {{.Width}} {{.Height}}">
 {{- range .Bars}}
+<g>
+<title>{{.Full}}: {{.Value}}</title>
+{{- if .Profile}}
+<a href="{{.Profile}}"><text x="0" y="{{.TextY}}">{{.Label}}</text></a>
+{{- end}}
 {{- if .Href}}
 <a href="{{.Href}}">
 {{- end}}
-<g>
-<title>{{.Full}}: {{.Value}}</title>
+{{- if not .Profile}}
 <text x="0" y="{{.TextY}}">{{.Label}}</text>
+{{- end}}
 {{- with .Path}}
 <path class="bar" d="{{.}}"></path>
 {{- end}}
 <text x="{{.ValueX}}" y="{{.TextY}}">{{.Value}}</text>
-</g>
 {{- if .Href}}
 </a>
 {{- end}}
+</g>
 {{- end}}
 </svg></div>
 {{- with .More}}
@@ -71,7 +76,7 @@
 <thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
 {{- range .Rows}}
-<tr>{{range .}}<td>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>{{end}}</tr>
+<tr>{{range .}}<td>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Filter}} · <a href="{{.}}">lọc</a>{{end}}</td>{{end}}</tr>
 {{- end}}
 </tbody>
 </table></div>

@@ -63,7 +63,7 @@ type detailData struct {
 	Author, Reference        string // tác giả và bản gốc của luật; rỗng khi luật không ghi
 	Weak, WeakUnknown        string // nguồn nhận danh tính yếu; WeakUnknown khác rỗng là không hỏi được
 	Version                  int32
-	Entity                   []string
+	Entity                   []entityRef
 	Truncated                bool
 	Incomplete               bool // số sự kiện có thể thiếu vì luật chạm trần tín hiệu (ADR-0055)
 	First, Last, Created     string
@@ -188,7 +188,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Severity: severityLabel(a.Severity), Reason: a.ReasonIn(zone),
 		Rule: a.RuleName, Version: a.RuleVersion, Sources: strings.Join(a.SourceIDs, ", "),
 		Author: a.RuleAuthor, Reference: a.RuleReference,
-		Count: strconv.FormatInt(a.EventCount, 10), Entity: entities(a), Truncated: a.EntityTruncated, Incomplete: a.CountIncomplete,
+		Count: strconv.FormatInt(a.EventCount, 10), Entity: entityRefs(a, who.Allows(auth.EventsSearch)), Truncated: a.EntityTruncated, Incomplete: a.CountIncomplete,
 		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,

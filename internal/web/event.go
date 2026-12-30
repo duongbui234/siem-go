@@ -145,8 +145,9 @@ type eventField struct {
 	Values []eventValue
 }
 
-// eventValue là một giá trị: chữ để xem, và liên kết lọc theo nó khi viết được.
-type eventValue struct{ Text, Href string }
+// eventValue là một giá trị: chữ để xem, liên kết lọc theo nó khi viết được, và đường tới hồ sơ khi nó là máy, người hay
+// địa chỉ.
+type eventValue struct{ Text, Href, Profile string }
 
 // eventPage là GET /events/{id}?time=…. Địa chỉ phải mang giờ của sự kiện để kho không quét mọi ngày; thiếu hay sai là
 // 400. Không có, sai dạng mã hay ngoài phạm vi là cùng một trang 404.
@@ -190,7 +191,9 @@ func eventDetail(rec query.Record, zone *time.Location) eventData {
 			v := showValue(f.String(), values[f])
 			d.Raw = &v
 		default:
-			d.Fields = append(d.Fields, oneValue(f.String(), showValue(f.String(), values[f])))
+			v := showValue(f.String(), values[f])
+			v.Profile = profileLink(f.String(), values[f])
+			d.Fields = append(d.Fields, oneValue(f.String(), v))
 		}
 	}
 	for _, t := range []struct {

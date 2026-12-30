@@ -90,15 +90,7 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 	// Kế hoạch của ô là câu đã thế biến, nên biến lọc theo nước chỉ tính khi người xem điền nó. Ô không có kế hoạch là ô
 	// hỏng vì giá trị biến, không hiện số nào.
 	data.Geo = slices.ContainsFunc(res.Panels, func(p api.DashboardPanel) bool { return p.Plan != nil && p.Plan.ReadsGeo() })
-	found := false
-	for _, span := range dashboardSpans {
-		data.Ranges = append(data.Ranges, rangeOption{Value: span.value, Name: span.name, Selected: span.value == res.Earliest})
-		found = found || span.value == res.Earliest
-	}
-	if !found {
-		// Mốc đầu do người viết địa chỉ đặt: giữ thành một mục riêng để form không lặng lẽ đổi khoảng.
-		data.Ranges = append(data.Ranges, rangeOption{Value: res.Earliest, Name: "Từ " + res.Earliest, Selected: true})
-	}
+	data.Ranges = rangeOptions(res.Earliest)
 	if res.Latest != "now" {
 		data.Latest = res.Latest
 	}
@@ -117,6 +109,21 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 		data.Refresh = "/dashboards/" + res.Page.ID + "/panels?" + viewQuery(res)
 	}
 	s.render(w, r, http.StatusOK, s.pages.dashboard, view{Title: res.Page.Name, Who: who, Data: data}, echoes...)
+}
+
+// rangeOptions là các khoảng giờ của form, với earliest đang chọn. Mốc đầu do người viết địa chỉ đặt thì thành một mục
+// riêng, để form không lặng lẽ đổi khoảng.
+func rangeOptions(earliest string) []rangeOption {
+	var out []rangeOption
+	found := false
+	for _, span := range dashboardSpans {
+		out = append(out, rangeOption{Value: span.value, Name: span.name, Selected: span.value == earliest})
+		found = found || span.value == earliest
+	}
+	if !found {
+		out = append(out, rangeOption{Value: earliest, Name: "Từ " + earliest, Selected: true})
+	}
+	return out
 }
 
 // dashboardPanels là GET /dashboards/{id}/panels: riêng phần các ô, cho JavaScript thay vào trang. Đường Passive: không
@@ -174,6 +181,13 @@ func (s *Site) viewDashboard(w http.ResponseWriter, r *http.Request, who auth.Pr
 		return none, false
 	}
 	req.Auto = auto
+	return s.askDashboard(w, r, who, req)
+}
+
+// askDashboard hỏi số của req thay cho who và trả lời mọi lỗi; trang bảng số và trang hồ sơ dùng chung. ok = false là đã
+// trả lời xong.
+func (s *Site) askDashboard(w http.ResponseWriter, r *http.Request, who auth.Principal, req api.DashboardRequest) (api.DashboardResult, bool) {
+	var none api.DashboardResult
 	from := origin(w, r)
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout+queryTimeout)
 	defer cancel()
