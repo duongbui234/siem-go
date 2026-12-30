@@ -80,6 +80,8 @@ const (
 	KeyGeoIP       = "geoip_db"  // loại tệp GeoIP: city hay asn
 	KeyLookup      = "lookup"    // tên bảng tra; không bao giờ khoá hay ô của nó
 	KeyFeed        = "feed"      // tên danh sách tải; không bao giờ URL hay khoá của nó
+	KeyRelease     = "release"   // bản của kho luật đi kèm
+	KeySkipped     = "skipped"   // số mục bị bỏ qua, như luật không dịch được
 )
 
 const redacted = "[redacted]"

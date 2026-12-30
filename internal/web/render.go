@@ -27,6 +27,7 @@ var files embed.FS
 type pages struct {
 	alert, alerts, event, help, login, me, message, search, result *template.Template
 	rules, rule, newRule, ruleTest                                 *template.Template
+	library, libraryRule                                           *template.Template
 	exceptions, newException                                       *template.Template
 	sources, source, token, health                                 *template.Template
 	admin, audit, secret, channels, feeds                          *template.Template
@@ -86,6 +87,7 @@ func parsePages() (pages, error) {
 		"alert": &p.alert, "alerts": &p.alerts, "event": &p.event, "login": &p.login, "me": &p.me,
 		"message": &p.message, "search": &p.search, "result": &p.result, "help": &p.help,
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
+		"library": &p.library, "libraryrule": &p.libraryRule,
 		"exceptions": &p.exceptions, "newexception": &p.newException,
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
 		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels, "feeds": &p.feeds,

@@ -31,6 +31,9 @@ type Message struct {
 	Payload []byte    // nguyên payload của outbox, cho webhook; nil ở tin gom
 	Subject string
 	Body    string
+	// Credit là tác giả của luật ở tin cảnh báo, rỗng ở tin khác. Tin gom chỉ chép tiêu đề của từng tin, nên nó cần
+	// trường này để vẫn ghi công (DRL 1.1).
+	Credit string
 }
 
 // severities là tên của các mức cảnh báo, theo số.
@@ -52,6 +55,7 @@ func compose(id uuid.UUID, kind string, payload []byte, at time.Time, clk clock)
 		var a Alert
 		if json.Unmarshal(payload, &a) == nil && a.ID != "" && len(a.Fields) == len(a.Values) {
 			m.Subject, m.Body = alertText(a, clk)
+			m.Credit = inline(a.Author)
 		}
 	case "test":
 		m.Subject = "[siem-go] Tin thử"
@@ -75,6 +79,9 @@ func digest(all []Message, clk clock) Message {
 	fmt.Fprintf(&b, "Kênh này còn nợ %d tin, từ %s. Chúng được gom vào đây thay vì gửi từng cái.\n", len(all), clk.full(oldest.At))
 	for _, m := range lines[:min(len(lines), digestLines)] {
 		fmt.Fprintf(&b, "\n%s  %s\n  %s", clk.brief(m.At), strings.TrimPrefix(m.Subject, "[siem-go] "), m.ID)
+		if m.Credit != "" {
+			fmt.Fprintf(&b, "\n  Tác giả luật: %s", m.Credit)
+		}
 	}
 	if more := len(lines) - digestLines; more > 0 {
 		fmt.Fprintf(&b, "\n\n… và %d tin nữa.", more)
@@ -153,13 +160,31 @@ func alertText(a Alert, clk clock) (subject, body string) {
 	if a.CountIncomplete {
 		b.WriteString("Số sự kiện có thể thiếu: luật chạm trần tín hiệu.\n")
 	}
-	fmt.Fprintf(&b, "Nguồn: %s\n\nLuật: %s\nMã cảnh báo: %s", strings.Join(a.Sources, ", "), a.RuleID, a.ID)
+	fmt.Fprintf(&b, "Nguồn: %s\n\nLuật: %s\n", strings.Join(a.Sources, ", "), a.RuleID)
+	if a.Author != "" {
+		fmt.Fprintf(&b, "Tác giả luật: %s\n", inline(a.Author))
+	}
+	if a.Reference != "" {
+		fmt.Fprintf(&b, "Bản gốc của luật: %s\n", inline(a.Reference))
+	}
+	fmt.Fprintf(&b, "Mã cảnh báo: %s", a.ID)
 	return fmt.Sprintf("[siem-go] %s: %s (%s)", head, a.Rule, strings.Join(who, ", ")), b.String()
 }
 
 // unsafe báo một ký tự điều khiển: xuống dòng, thoát terminal, hay ký tự vô hình đổi chiều chữ (T-04).
 func unsafe(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+}
+
+// inline đổi mọi ký tự điều khiển và vô hình của s thành dấu cách mà không cắt: dùng cho chữ phải giữ đủ, như tên tác
+// giả luật, khi nó đứng trên một dòng của tin.
+func inline(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unsafe(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // oneLine biến s thành đúng một dòng không quá maxSubject ký tự.

@@ -47,6 +47,7 @@ type RuleDesk struct {
 	denials  Denials
 	shipped  map[string]bool // mã luật đi kèm binary; chỉ đọc sau khi tạo
 	samples  detect.Runner   // rỗng: lưu luật không chạy mẫu dòng thô và mẫu tra bảng, chỉ kiểm dạng
+	library  Library         // nil: không có kho luật đi kèm
 }
 
 // RuleDeskOption chỉnh một RuleDesk lúc tạo.
@@ -208,6 +209,8 @@ type RuleDetail struct {
 	Versions []VersionInfo `json:"versions"`
 	// NextSource là Source với version đã cộng một, cho ô sửa của trang; bằng Source khi không sửa tại chỗ được.
 	NextSource string `json:"-"`
+	// Upstream khác nil khi luật lấy từ kho và câu của kho đã khác câu lúc thêm. Chỉ trang dùng.
+	Upstream *UpstreamChange `json:"-"`
 }
 
 // VersionInfo là một phiên bản đã lưu.
@@ -287,6 +290,7 @@ func (d *RuleDesk) Get(ctx context.Context, id string) (RuleDetail, error) {
 	out := RuleDetail{
 		RuleInfo: d.describe(rule, health), Source: rule.Source, Versions: make([]VersionInfo, len(versions)),
 		NextSource: detect.NextVersion(rule.Source, rule.Version+1),
+		Upstream:   d.upstreamChange(id, versions),
 	}
 	for i, v := range versions {
 		out.Versions[i] = VersionInfo{Version: v.Version, Author: v.Author, CreatedAt: v.CreatedAt.UTC(), Source: v.Source}
@@ -306,6 +310,10 @@ func (d *RuleDesk) Create(ctx context.Context, by Caller, source []byte) (RuleCh
 		}
 		if no := d.checkSamples("rule.yaml", rule); no != nil {
 			return RuleChange{}, no
+		}
+		// Luật mới ở chế độ ghi nhận là rời nháp ngay từ đầu, nên qua cùng cổng với đổi chế độ.
+		if rule.Mode != detect.ModeDraft && d.unprovenSigma("rule.yaml", rule) {
+			return RuleChange{}, refused(unproven("The rule was not created"))
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -342,6 +350,8 @@ func (d *RuleDesk) Copy(ctx context.Context, by Caller, id string, source []byte
 //
 // Luật đang canh đòi rules.publish. Chế độ đọc trước khi ghi có thể đã đổi lúc ghi, nhưng đổi chế độ cũng là một phiên
 // bản mới, nên lần ghi đó ra 409 chứ không lọt qua bằng quyền cũ.
+//
+// Ở đây không có cổng rời nháp của luật Sigma: một lần sửa không đổi được chế độ (detect.Save từ chối).
 func (d *RuleDesk) Update(ctx context.Context, by Caller, id string, source []byte) (RuleChange, error) {
 	if !detect.ValidID(id) {
 		return RuleChange{}, refused(noRule())
@@ -392,6 +402,22 @@ func (d *RuleDesk) SetMode(ctx context.Context, by Caller, id, to string, expect
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
+	if strings.HasPrefix(id, sigmaPrefix) && detect.ModeDraft.CanBecome(mode) {
+		current, _, err := d.rules.Get(ctx, id)
+		if err != nil {
+			return RuleModeChange{}, refused(ruleProblem(err))
+		}
+		if detect.Mode(current.Mode) == detect.ModeDraft {
+			if expect != 0 && expect != current.Version {
+				return RuleModeChange{}, refused(ruleProblem(&detect.VersionError{Current: current.Version}))
+			}
+			if d.unprovenSigma(id+".yaml", current.Rule()) {
+				return RuleModeChange{}, refused(unproven("The mode was not changed"))
+			}
+			// Đổi đúng bản vừa xét: ai đó sửa luật giữa chừng thì ra 409 thay vì bật một tệp chưa qua cổng.
+			expect = current.Version
+		}
+	}
 	sw, err := d.rules.SetMode(ctx, by, id, mode, expect)
 	if err != nil {
 		return RuleModeChange{}, refused(ruleProblem(err))

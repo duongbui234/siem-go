@@ -46,6 +46,13 @@ if [ -z "$host" ]; then
           "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2"
         exit
       fi ;;
+    "content import")
+      # Thư mục nội dung nằm trên máy chủ: gắn nó chỉ đọc vào container và thay đường dẫn bằng chỗ container thấy.
+      if [ $# -eq 3 ]; then
+        if [ ! -d "$3" ]; then echo "siemctl: không có thư mục $3" >&2; exit 1; fi
+        src=$(cd -- "$3" && pwd -P)
+        exec "$here/compose.sh" "$dir" --progress quiet run --rm -T -v "$src:/import:ro" siemctl content import /import
+      fi ;;
     "lookup load")
       # Cùng lý do: tệp CSV nằm trên máy chủ. "lookup load <tên> <tệp> [cờ…]" đưa tệp qua stdin và thay đường dẫn bằng "-".
       if [ $# -ge 4 ] && [ "$4" != - ]; then

@@ -15,6 +15,15 @@
 {{- with .Origin}}
 <p class="notice">{{.}}</p>
 {{- end}}
+{{- with .Upstream}}
+<div class="notice" role="status">
+<p>Bản gốc đã đổi: câu của luật này trong kho đi kèm khác câu lúc nó được thêm. Luật của bạn không bị đụng; muốn theo bản mới thì sửa ô dưới. <a href="/library/{{$.ID}}">Xem bản trong kho →</a></p>
+<p>Câu lúc thêm:</p>
+<pre class="copy">{{.Added}}</pre>
+<p>Câu trong kho:</p>
+<pre class="copy">{{.Library}}</pre>
+</div>
+{{- end}}
 {{- with .Broken}}
 <p class="notice" role="alert">Bản đang lưu không còn đọc được, nên luật không chạy: {{.}}</p>
 {{- end}}

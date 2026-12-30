@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -29,6 +31,7 @@ func TestContainerCall(t *testing.T) {
 		args  []string
 		want  []string
 		input string
+		mount string
 		fails bool
 	}{
 		{name: "lệnh thường", args: []string{"source", "list"}, want: []string{"source", "list"}},
@@ -43,6 +46,9 @@ func TestContainerCall(t *testing.T) {
 		{name: "parser đọc từ stdin", args: []string{"parser", "add"}, want: []string{"parser", "add"}},
 		{name: "bảng tra", args: []string{"lookup", "load", "ips", "ips.csv", "-kind", "ip"}, want: []string{"lookup", "load", "ips", "-", "-kind", "ip"}, input: "1.2.3.4\n"},
 		{name: "bảng tra không có tệp", args: []string{"lookup", "load", "ips", "khong.csv"}, fails: true},
+		{name: "content import", args: []string{"content", "import", "noi-dung"}, want: []string{"content", "import", "/import"}, mount: "noi-dung"},
+		{name: "content import thiếu thư mục", args: []string{"content", "import"}, want: []string{"content", "import"}},
+		{name: "content import một cờ", args: []string{"content", "import", "-h"}, want: []string{"content", "import", "-h"}},
 		{name: "một từ", args: []string{"issues"}, want: []string{"issues"}},
 		{name: "nửa khám trong mạng", args: []string{"doctor", "-inside"}, want: []string{"doctor", "-config", cfg, "-inside"}},
 	} {
@@ -55,8 +61,52 @@ func TestContainerCall(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !slices.Equal(got.args, tt.want) || string(got.input) != tt.input {
-				t.Errorf("= %q, %q, %v; muốn %q, %q", got.args, got.input, err, tt.want, tt.input)
+			if err != nil || !slices.Equal(got.args, tt.want) || string(got.input) != tt.input || got.mount != tt.mount {
+				t.Errorf("= %q, %q, %q, %v; muốn %q, %q, %q", got.args, got.input, got.mount, err, tt.want, tt.input, tt.mount)
+			}
+		})
+	}
+}
+
+// TestReadOnlyMount: thư mục của content import được gắn chỉ đọc theo đường dẫn thật, và mọi thứ Docker sẽ hiểu sai
+// (không có, không phải thư mục, có dấu ":") bị từ chối trước khi gọi Docker (T-85).
+func TestReadOnlyMount(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, file, colon, link := filepath.Join(base, "noi-dung"), filepath.Join(base, "tep"), filepath.Join(base, "a:b"),
+		filepath.Join(base, "lien-ket")
+	for _, dir := range []string{content, colon} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(content, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, dir, want string
+	}{
+		{name: "thư mục", dir: content, want: content + ":/import:ro"},
+		{name: "liên kết được giải", dir: link, want: content + ":/import:ro"},
+		{name: "không có", dir: filepath.Join(base, "khong-co")},
+		{name: "là tệp", dir: file},
+		{name: "có dấu hai chấm", dir: colon},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readOnlyMount(tt.dir, "/import")
+			if got != tt.want || (err == nil) != (tt.want != "") {
+				t.Errorf("= %q, %v; muốn %q", got, err, tt.want)
+			}
+			var usage *UsageError
+			if err != nil && !errors.As(err, &usage) {
+				t.Errorf("lỗi %v không phải UsageError", err)
 			}
 		})
 	}

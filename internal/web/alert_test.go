@@ -157,6 +157,24 @@ func TestWeb_AlertPageCountIncomplete_INV10(t *testing.T) {
 	}
 }
 
+// TestWeb_AlertPageRuleCredit: cảnh báo mang tên tác giả và bản gốc của luật thì trang hiện cả hai (DRL 1.1,
+// ADR-0058); không mang thì không có mục trống. Tên tác giả là chữ của tệp luật nên được escape.
+func TestWeb_AlertPageRuleCredit(t *testing.T) {
+	t.Parallel()
+	a := bruteForce()
+	a.RuleAuthor, a.RuleReference = "Florian Roth <Nextron>", "https://example.org/luat/a.yml"
+	code, doc, body := page(t, newDetail(t, a, analyst()).h, "/alerts/"+a.ID)
+	if code != http.StatusOK || !strings.Contains(mainText(doc), "Tác giả luật Florian Roth <Nextron>") ||
+		strings.Contains(body, "<Nextron>") || !slices.Contains(hrefs(doc), a.RuleReference) {
+		t.Errorf("= %d, liên kết %v: %s", code, hrefs(doc), mainText(doc))
+	}
+	a.RuleAuthor, a.RuleReference = "", ""
+	_, doc, _ = page(t, newDetail(t, a, analyst()).h, "/alerts/"+a.ID)
+	if shown := mainText(doc); strings.Contains(shown, "Tác giả luật") || strings.Contains(shown, "Bản gốc") {
+		t.Errorf("không có tác giả mà vẫn có mục: %s", shown)
+	}
+}
+
 // TestWeb_AlertPage: trang nói vì sao cảnh báo kêu, số liệu của nó, câu truy vấn và khoảng giờ để chép, và đúng những
 // thao tác mà trạng thái cho phép.
 func TestWeb_AlertPage(t *testing.T) {

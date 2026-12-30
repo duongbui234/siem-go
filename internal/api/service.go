@@ -35,6 +35,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
+	"github.com/duongbui234/siem-go/internal/sigma"
 )
 
 const (
@@ -272,6 +273,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if err != nil {
 		return nil, err
 	}
+	// Kho luật SigmaHQ: một bản chung cho REST và trang, dịch khi có người mở lần đầu.
+	library := builtinLibrary(log)
 	events, err := cfg.Events(s.reportEvents, pool)
 	if err != nil {
 		return nil, fmt.Errorf("api event store: %w", err)
@@ -310,7 +313,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Web != nil {
 		deps := WebDeps{
 			DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches,
-			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules), SampleRunner(cfg.Samples)),
+			Rules: NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules), SampleRunner(cfg.Samples),
+				SigmaLibrary(library)),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
 			Parsers:    parsers,
@@ -324,13 +328,35 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
-		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Samples: cfg.Samples, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Samples: cfg.Samples, Library: library, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Sources: sources, Dashboards: s.dashboards, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// builtinLibrary trả kho luật đi kèm binary, dịch ở lần gọi đầu rồi nhớ. Một tiến trình chỉ dựng một cái, chung cho
+// REST và trang. Dịch xong log một dòng số đo (LLD 13 mục 7); không log nội dung luật.
+func builtinLibrary(log *slog.Logger) Library {
+	return sync.OnceValues(func() (*sigma.Catalog, error) {
+		started := time.Now()
+		sources, err := sigma.Builtin()
+		if err != nil {
+			log.Error("cannot read the log source table of the rule library", logging.KeyError, err)
+			return nil, err
+		}
+		c, err := sigma.Load(content.Sigma, sources)
+		if err != nil {
+			log.Error("cannot read the rule library", logging.KeyError, err)
+			return nil, err
+		}
+		r := c.Report()
+		log.Info("loaded the rule library", logging.KeyRelease, r.Release, logging.KeyCount, r.Translated,
+			logging.KeySkipped, r.Files-r.Translated, logging.KeyDuration, time.Since(started))
+		return c, nil
+	})
 }
 
 // shippedRuleIDs trả mã các luật nhúng trong binary (content.Rules). Lỗi nghĩa là bản build hỏng.

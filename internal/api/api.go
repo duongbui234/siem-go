@@ -115,6 +115,8 @@ type HandlerConfig struct {
 	ShippedRules []string
 	// Samples chạy mẫu của một luật lúc lưu (rulesample.Runner()); rỗng thì chỉ kiểm dạng của mẫu.
 	Samples detect.Runner
+	// Library trả kho luật đi kèm; nil thì cổng không có đường /v1/library.
+	Library Library
 	// Exceptions đọc và sửa ngoại lệ của luật; nil thì cổng không có đường /v1/exceptions.
 	Exceptions Exceptions
 	// Sources làm việc trên nguồn, chung với trang; nil thì cổng không có đường /v1/sources.
@@ -221,17 +223,18 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		searches:   cfg.Searches,
 		dashboards: cfg.Dashboards,
 		rules:      cfg.Rules,
-		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules), SampleRunner(cfg.Samples)),
-		triage:     cfg.Triage,
-		denials:    cfg.Denials,
-		session:    cfg.Session,
-		web:        cfg.Web,
-		origins:    http.NewCrossOriginProtection(),
-		log:        cfg.Log,
-		seconds:    cfg.Seconds,
-		cursors:    cursorCodec{key: cfg.CursorKey},
-		ready:      cfg.Ready,
-		storeUp:    cfg.StoreUp,
+		desk: NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules), SampleRunner(cfg.Samples),
+			SigmaLibrary(cfg.Library)),
+		triage:  cfg.Triage,
+		denials: cfg.Denials,
+		session: cfg.Session,
+		web:     cfg.Web,
+		origins: http.NewCrossOriginProtection(),
+		log:     cfg.Log,
+		seconds: cfg.Seconds,
+		cursors: cursorCodec{key: cfg.CursorKey},
+		ready:   cfg.Ready,
+		storeUp: cfg.StoreUp,
 
 		certCovers: cfg.CertCovers,
 	}
@@ -311,6 +314,9 @@ func (h *Handler) table() []Route {
 	}
 	if h.rules != nil {
 		routes = append(routes, h.ruleRoutes()...)
+		if h.desk.library != nil {
+			routes = append(routes, h.libraryRoutes()...)
+		}
 	}
 	if h.sourceDesk != nil {
 		routes = append(routes, h.sourceRoutes()...)
@@ -921,10 +927,14 @@ type alertsResponse struct {
 }
 
 type alertJSON struct {
-	AlertID         string         `json:"alert_id"`
-	RuleID          string         `json:"rule_id"`
-	RuleVersion     int32          `json:"rule_version"`
-	RuleName        string         `json:"rule_name"`
+	AlertID     string `json:"alert_id"`
+	RuleID      string `json:"rule_id"`
+	RuleVersion int32  `json:"rule_version"`
+	RuleName    string `json:"rule_name"`
+	// RuleAuthor, RuleReference ghi công tác giả của luật lúc cảnh báo được tạo (ADR-0058); rỗng ở luật không khai và ở
+	// cảnh báo có từ trước.
+	RuleAuthor      string         `json:"rule_author"`
+	RuleReference   string         `json:"rule_reference"`
 	Severity        string         `json:"severity"`
 	Status          alert.Status   `json:"status"`
 	Verdict         *alert.Verdict `json:"verdict"` // null khi chưa đóng
@@ -977,6 +987,7 @@ func toJSON(a alert.Alert) alertJSON {
 	}
 	return alertJSON{
 		AlertID: a.ID, RuleID: a.RuleID, RuleVersion: a.RuleVersion, RuleName: a.RuleName,
+		RuleAuthor: a.RuleAuthor, RuleReference: a.RuleReference,
 		Severity: a.Severity.String(), Status: a.Status, Verdict: verdict, Note: a.Note,
 		Entity: entity, EntityTruncated: a.EntityTruncated,
 		WindowStart: at(a.WindowStart), WindowEnd: at(a.WindowEnd),

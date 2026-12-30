@@ -12,6 +12,8 @@
 
 **Thay đổi 30/12/2026 (ticket 44):** mục 3.4 viết lại theo mã.
 
+**Thay đổi 30/12/2026 (ticket 45):** mục 3.5 viết lại theo mã; dòng zip hỏng ở mục 6.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -305,15 +307,45 @@ Câu được phép viết: "dịch được N trên M, SigmaHQ r2026-07-01".
 
 Phần này theo [ADR-0058](../adr/0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md).
 
-**Kho nằm trong binary, không trong bảng.** `siem.rules` chỉ có luật ai đó đã chọn. Trang `/rules/library` lọc theo loại log, kỹ thuật, mức; mỗi trang 50 dòng; trang của một luật hiện tệp siem-go, tác giả, liên kết, DRL 1.1, `Notes`. Nút **Thêm vào luật** thêm **một** luật (mã `sigma-<uuid của Sigma>`, chế độ `draft`); không có đường thêm hàng loạt.
+**Kho nằm trong binary, không trong bảng.** `siem.rules` chỉ có luật ai đó đã chọn. `api` dịch kho ở lần dùng đầu rồi giữ trong bộ nhớ.
 
-**Rời nháp** (ADR-0034): luật mã `sigma-…` chỉ đổi từ `draft` sang `record` hay `alert` khi mã nằm trong `verified.yaml`, **hoặc** tệp của nó có ít nhất một mẫu `match` dạng dòng thô chạy đạt. Chưa đủ thì 409 kèm câu nói cần gì. Kiểm ở `api.RuleDesk`, chỗ chung của web và REST, trên cả `Create`, `Update` và `SetMode` (tệp luật cũng mang `mode`). `siemctl rule sync` và `content import` là đường của quản trị với tệp của chính họ, không bị chặn.
+| Đường | Quyền | Việc |
+|---|---|---|
+| Trang `/library`, `GET /v1/library` | `rules.read` | Danh sách, lọc theo `log_source`, `technique` (mã cha khớp cả kỹ thuật con), `level`; xếp theo tên; 50 dòng một trang (REST: `limit` tới 200, `cursor` là mã luật cuối trang trước; mức, con trỏ hay tham số lạ là 400) |
+| Trang `/library/{id}`, `GET /v1/library/{id}` | `rules.read` | Tệp siem-go, tác giả, liên kết bản gốc, DRL 1.1, `Notes`, đã kêu trên mẫu hay chưa, tên trường có được kiểm không |
+| `POST /library/{id}`, `POST /v1/library/{id}` | như tạo một luật nháp (`rules.draft`) | Thêm **một** luật, qua đúng đường tạo luật nên có cùng kiểm toán (`rule.create`), trần số luật và lời từ chối |
 
-**Bản gốc đã đổi:** trang luật so câu của phiên bản 1 với câu trong kho của cùng mã; khác thì hiện dải báo và hai câu. Bản của người dùng không bị đụng.
+Đường của trang không nằm dưới `/rules` vì `library` là một mã luật hợp lệ, cùng lý do đã có `/new-rule`. Không có đường thêm nhiều luật.
 
-**Tác giả đi theo cảnh báo.** Tệp luật thêm khoá `reference` (URL `https`, tối đa 500 ký tự). Khi tạo cảnh báo, chép `author`, `reference` vào hai cột mới `rule_author`, `rule_reference`, cùng chỗ đang chép `rule_name`. REST và trang cảnh báo hiện chúng; tin báo và webhook thêm `rule_author`, `rule_reference`, và một dòng "Tác giả luật: …". Cảnh báo cũ để trống.
+**Rời nháp** (ADR-0034): luật mã `sigma-…` chỉ đổi từ `draft` sang chế độ khác khi mã nằm trong `verified.yaml`, **hoặc** tệp của nó có ít nhất một mẫu `match` dạng dòng thô chạy đạt. Chưa đủ thì 409 kèm câu nói cần gì. Kiểm ở `api.RuleDesk`, chỗ chung của web và REST, trên `Create` (tệp luật cũng mang `mode`, và `Copy` đi qua `Create`) và `SetMode`. `Update` không cần cổng: `detect.Save` từ chối mọi lần đổi chế độ qua đường sửa. `SetMode` đổi đúng phiên bản vừa xét, nên một lần sửa chen giữa ra 409. Không đọc được kho thì cổng đóng. `siemctl rule sync` và `content import` là đường của quản trị với tệp của chính họ, không bị chặn.
 
-**`siemctl content import <thư mục>`**: đọc `rules/*.yaml`, `parsers/*.yaml` cùng `parsers/samples/`, `lookups/*.csv`. Bước một kiểm **mọi** tệp bằng đúng phép của `rule sync`, `parser add`, `lookup load`; một tệp sai thì không ghi gì. Bước hai ghi luật và parser trong một giao dịch, rồi nạp từng bảng tra (mỗi bảng một giao dịch, như `lookup load`; hỏng giữa chừng thì in bảng nào đã vào). Mỗi mục một dòng kiểm toán mang SHA-256 (T-13). Chỉ tài khoản quản trị. `dashboards/` chưa nhận: chưa có bảng (ticket 58, 59); gặp thì báo và bỏ qua.
+Cổng xét theo **mã**: luật đã kêu trên mẫu mà người dùng sửa câu vẫn được tin theo mã, và ai cố ý chép sang mã khác thì không bị chặn (ADR-0058 đã nhận).
+
+**Bản gốc đã đổi:** trang luật so câu của phiên bản 1 (khi `reference` của nó trỏ về kho SigmaHQ) với câu trong kho của cùng mã; khác thì hiện dải báo và hai câu. Bản của người dùng không bị đụng.
+
+**Tác giả đi theo cảnh báo.** Tệp luật thêm khoá `reference` (URL `https`, tối đa 500 ký tự). Lúc tạo cảnh báo, ba đường đánh giá chép `author`, `reference` vào hai cột `rule_author`, `rule_reference`; cảnh báo gộp thêm giữ giá trị của lần tạo. REST và trang cảnh báo hiện chúng; tin báo và webhook thêm `rule_author`, `rule_reference`, và dòng "Tác giả luật: …", "Bản gốc của luật: …" (tin gom giữ dòng tác giả). Cảnh báo cũ để trống.
+
+```text
+tệp luật        author: Florian Roth          reference: https://github.com/SigmaHQ/…
+alert.Firing    RuleAuthor                    RuleReference
+siem.alerts     rule_author                   rule_reference        ← còn nguyên khi luật đã sửa hay gỡ
+REST, payload   "rule_author"                 "rule_reference"
+```
+
+**`siemctl content import <thư mục>`** đọc:
+
+```text
+rules/*.yaml
+parsers/<id>.yaml    parsers/samples/<id>.ndjson
+lookups/<bảng>.csv   hay <bảng>.<ip|domain|hash|text>.csv   (cần loại khi bảng chưa có)
+```
+
+- Thư mục được đọc qua `os.Root`, nên liên kết không đi ra ngoài (T-85). Mục lạ ở gốc (như `dashboards/`, chưa có bảng: ticket 58, 59) được báo là bỏ qua; tệp lạ **trong** ba thư mục là lỗi, vì người viết tưởng nó được nhập.
+- Bước một kiểm **mọi** tệp bằng đúng phép của `rule sync`, `parser add`, `lookup load`, và gom lỗi của cả ba loại; một tệp sai thì không ghi gì. Parser mang id đi kèm bị từ chối: sửa nội dung đi kèm là chép ra dưới id khác.
+- Bước hai ghi luật và parser trong một giao dịch, rồi nạp từng bảng tra (mỗi bảng một giao dịch như `lookup load`, không chờ `jobs`; hỏng giữa chừng thì in bảng nào chưa vào).
+- Luật vào như `rule sync` không `-prune`: thành luật do Git quản, sửa trên web thì `siemctl rule release <id>` trước. Luật do Git quản không có trong thư mục được giữ nguyên.
+- Mỗi mục đổi một dòng kiểm toán mang SHA-256 (T-13): `rule.*` và `parser.*` là băm của tệp, `lookup.load` là băm của nội dung bảng như `lookup load`. Nhập lại không đổi gì thì không có dòng.
+- Chỉ tài khoản quản trị. Bản cài một máy chạy `siemctl` trong container, nên `siemctl -dir` (và `deploy/single/siemctl.sh` của bản cài bằng script) gắn thư mục vào chỉ đọc ở `/import`; thư mục không có hay có dấu `:` trong đường dẫn thì từ chối trước khi gọi Docker. Tệp phải đọc được với người dùng 65532.
 
 ### 3.6 Trang có sẵn và độ phủ ATT&CK (ticket 46)
 
@@ -518,7 +550,7 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `
 | Đĩa đầy lúc `pg_dump` | `upgrade` dừng ở bước 2 | Chưa đụng bản đang chạy |
 | Một kho treo lúc `doctor` | Phép đó đỏ "quá hạn", các phép khác vẫn in | Mỗi phép một goroutine, context riêng |
 | Mất điện giữa `upgrade` | Chạy lại lệnh: tự quay lui hay làm lại | `upgrade.json` |
-| Zip SigmaHQ hỏng | Kho trống, sức khoẻ vàng | Không làm sập `api` |
+| Zip SigmaHQ hỏng | `/library` và `/v1/library` trả 503 kèm câu báo; luật `sigma-…` đang nháp chỉ rời nháp bằng mẫu | Không làm sập `api`; log lỗi. Chưa lên trang sức khoẻ (TD-111) |
 
 Không phần nào của đợt này đổi đường nhận: 200 vẫn nghĩa là đã bền (INV-01).
 

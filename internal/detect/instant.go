@@ -98,6 +98,7 @@ func (w windowEvaluator) window(ctx context.Context, r Rule, start time.Time, wa
 				i, index[hash] = len(firings), len(firings)
 				firings = append(firings, alert.Firing{
 					RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, RuleQuery: r.Query,
+					RuleAuthor: r.Author, RuleReference: r.Reference,
 					Entity: entity, Cooldown: r.Cooldown, WindowStart: start, WindowEnd: end, LastEventTime: at, Exception: blocked,
 				})
 				sources = append(sources, map[string]bool{})

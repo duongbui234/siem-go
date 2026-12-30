@@ -1,7 +1,5 @@
 {{define "content" -}}
-{{- if .CanWrite}}
-<p><a href="/new-rule">Viết luật mới</a></p>
-{{- end}}
+<p>{{if .CanWrite}}<a href="/new-rule">Viết luật mới</a> · {{end}}<a href="/library">Kho luật đi kèm</a></p>
 {{- if .Rows}}
 <div class="scroll">
 <table class="rules">

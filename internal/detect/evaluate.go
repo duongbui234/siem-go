@@ -358,6 +358,7 @@ func firings(r Rule, start time.Time, t query.Table) []alert.Firing {
 		e := t.Evidence[i]
 		out[i] = alert.Firing{
 			RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, RuleQuery: r.Query,
+			RuleAuthor: r.Author, RuleReference: r.Reference,
 			Entity: entity, Cooldown: r.Cooldown,
 			WindowStart: start, WindowEnd: start.Add(r.Window),
 			EventCount:     int64(e.Events), //nolint:gosec // G115: số dòng của một cửa sổ

@@ -36,16 +36,20 @@ const KeyAuditRestored = "audit-restored"
 
 // Alert là một tin về cảnh báo của luật; cả kiểu là payload. Fields và Values đi thành cặp: trường thực thể của luật và giá trị của nó, thứ do người gửi log đặt.
 type Alert struct {
-	ID       string    `json:"alert_id"`
-	RuleID   string    `json:"rule_id"`
-	Rule     string    `json:"rule"`
-	Severity int       `json:"severity"`
-	Fields   []string  `json:"fields"`
-	Values   []string  `json:"values"`
-	Events   int64     `json:"events"` // lúc cảnh báo được tạo; về sau có thể tăng
-	First    time.Time `json:"first_at"`
-	Last     time.Time `json:"last_at"`
-	Sources  []string  `json:"sources"`
+	ID     string `json:"alert_id"`
+	RuleID string `json:"rule_id"`
+	Rule   string `json:"rule"`
+	// Author, Reference ghi công tác giả luật: giấy phép của luật SigmaHQ (DRL 1.1) đòi tin sinh từ luật mang tên tác giả
+	// (ADR-0058). omitempty để thân webhook của luật không khai không đổi một byte.
+	Author    string    `json:"rule_author,omitempty"`
+	Reference string    `json:"rule_reference,omitempty"`
+	Severity  int       `json:"severity"`
+	Fields    []string  `json:"fields"`
+	Values    []string  `json:"values"`
+	Events    int64     `json:"events"` // lúc cảnh báo được tạo; về sau có thể tăng
+	First     time.Time `json:"first_at"`
+	Last      time.Time `json:"last_at"`
+	Sources   []string  `json:"sources"`
 	// CountIncomplete: lúc xếp tin, cảnh báo đã mang dấu "số sự kiện có thể thiếu" (ADR-0055). Dấu tới sau lúc đó thì tin
 	// đã xếp không đổi. omitempty để thân webhook của cảnh báo thường không đổi một byte.
 	CountIncomplete bool `json:"count_incomplete,omitempty"`

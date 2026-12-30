@@ -446,6 +446,7 @@ linters:
             # đúng phép kiểm đó (LLD 09 mục 3.1, ADR-0046).
             - github.com/duongbui234/siem-go/internal/detect
             - github.com/duongbui234/siem-go/internal/search
+            - github.com/duongbui234/siem-go/internal/sigma
             - github.com/duongbui234/siem-go/internal/query
             # dashboard giữ kết quả dùng chung của các trang; api dựng nó trên đường đọc của search (kien-truc 3.3).
             - github.com/duongbui234/siem-go/internal/dashboard

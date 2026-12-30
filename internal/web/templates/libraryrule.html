@@ -1,0 +1,38 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+<p><a href="/library">← Kho luật đi kèm</a></p>
+<p class="summary"><code>{{.ID}}</code> · <code>{{.LogSource}}</code> · mức {{.Severity}}{{with .Technique}} · {{.}}{{end}}</p>
+<dl>
+<dt>Tác giả</dt>
+<dd>{{.Author}}</dd>
+<dt>Bản gốc</dt>
+<dd><a href="{{.Reference}}" rel="noreferrer">{{.Reference}}</a></dd>
+<dt>Giấy phép</dt>
+<dd><a href="{{.LicenseURL}}" rel="noreferrer">{{.License}}</a></dd>
+</dl>
+{{- if not .Verified}}
+<p class="notice">Luật này chưa kêu trên mẫu thật nào của SigmaHQ. Thêm được, nhưng muốn đổi khỏi nháp thì phải viết thêm một mẫu <code>match</code> là dòng log thô mà luật bắt được.</p>
+{{- end}}
+{{- if .Unchecked}}
+<p class="notice">Tên trường trong luật không được máy kiểm. Một tên sai thì luật không bao giờ kêu.</p>
+{{- end}}
+{{- if .Notes}}
+<h2>Chỗ khác bản gốc</h2>
+<ul>
+{{- range .Notes}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- end}}
+<h2>Tệp sẽ được thêm</h2>
+<pre class="copy">{{.Source}}</pre>
+{{- if .Added}}
+<p><a href="/rules/{{.ID}}">Bộ luật đã có mã này →</a></p>
+{{- else if .CanAdd}}
+<form method="post" action="/library/{{.ID}}">
+<button type="submit">Thêm vào luật</button>
+</form>
+{{- end}}
+{{- end}}

@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 45):** thêm TD-111, TD-112, TD-113.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 44):** thêm TD-109, TD-110; TD-78 thêm số đo.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 40):** thêm TD-105, TD-106.
@@ -260,3 +262,6 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-108 | Còn hai đường cài: `setup.sh`, `up.sh`, `single-upgrade.sh`, `siemctl.sh` và các đích `make single-*` chưa xoá, dù `install -adopt` đã có | LLD 13 đòi tiếp quản đạt trên bản chép của **bản đang giữ log thật** trước khi xoá; việc đó cần người chủ máy chạy | Giai đoạn 3B, ngay sau khi tiếp quản bản thật | Đỏ | Mở |
 | TD-109 | Kho Sigma không có luật bắt driver dễ bị lợi dụng theo mã băm (`driver_load_win_vuln_drivers.yml`): tệp khoảng 295 KB, quá trần 64 KiB một tệp luật | Trần che cả luật người dùng tự nhập; nâng cho một tệp là nới cho mọi tệp. Tệp bị bỏ riêng với lý do `too_large`, phần còn lại của kho vẫn nạp | Khi cần phát hiện driver theo băm: viết luật siem-go dùng bảng tra chứa danh sách băm, không chép nguyên tệp | Vừa | Mở |
 | TD-110 | 133 luật Sigma đã dịch thuộc 33 kênh Windows mà mẫu Fluent Bit đi kèm không thu (`Application`, Defender, `TaskScheduler`, BITS, …): bật lên thì không bao giờ kêu nếu người dùng không tự thêm kênh | Mẫu chỉ thu năm kênh có parser và đã đo lưu lượng; thu thêm ba chục kênh đổi lượng log của máy | Khi trang độ phủ (ticket 47) chỉ được loại log không có dữ liệu, hay khi bật luật đầu tiên của một kênh đó | Vừa | Mở |
+| TD-111 | Kho Sigma hỏng không lên trang sức khoẻ: chỉ trang kho trả 503 và log của `api` có một dòng; cổng rời nháp đóng với luật chưa có mẫu | Kho nằm trong binary nên chỉ hỏng khi bản dựng hỏng, và CI chặn điều đó (`TestSigma_Pin`, job `sigma`) | Khi trang sức khoẻ hay việc cần làm có mục cho nội dung đi kèm | Thấp | Mở |
+| TD-112 | Sự kiện phát hiện (lớp 2004) trong kho không mang tác giả và bản gốc của luật; cảnh báo, tin báo và REST cảnh báo thì có | ADR-0058 chỉ đổi cảnh báo và tin. Thêm vào sự kiện là đổi nội dung sự kiện và đường tín hiệu | Trước khi đưa sự kiện phát hiện ra khỏi siem-go (xuất, chuyển tiếp) hay phát hành cho người ngoài: DRL 1.1 đòi tên tác giả đi theo thứ sinh ra từ việc khớp luật | Vừa | Mở |
+| TD-113 | `content import` chưa nhập dashboard, dù mục 3B.7 có kể: thư mục `dashboards/` chỉ được báo là bỏ qua | Chưa có bảng lưu trang tự tạo (ticket 58, 59) | Ticket 59 | Thấp | Mở |

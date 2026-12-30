@@ -22,6 +22,9 @@ import (
 // containerConfig là siem.yaml ở chỗ container thấy.
 const containerConfig = "/etc/siem-go/siem.yaml"
 
+// importMount là chỗ container thấy thư mục của `content import`.
+const importMount = "/import"
+
 // runInDir chia lệnh args sang đường máy chủ hay đường container của bản cài ở dir.
 func runInDir(ctx context.Context, dir string, args, env []string, in Stdin, out, errOut io.Writer) error {
 	if len(args) == 0 {
@@ -57,18 +60,50 @@ func runInDir(ctx context.Context, dir string, args, env []string, in Stdin, out
 		stdin = bytes.NewReader(call.input)
 		compose = append(compose, "-T")
 	}
+	if call.mount != "" {
+		volume, err := readOnlyMount(call.mount, importMount)
+		if err != nil {
+			return err
+		}
+		compose = append(compose, "-T", "-v", volume)
+	}
 	compose = slices.Concat(compose, []string{"siemctl"}, call.args)
 	return installer.Passthrough(ctx, dir, compose, env, installer.CLI{Env: env}, stdin, out, errOut)
 }
 
-// inContainer là một lệnh chạy trong container: đối số, và nội dung đưa qua stdin khi lệnh đọc tệp của máy chủ.
+// inContainer là một lệnh chạy trong container: đối số, nội dung đưa qua stdin khi lệnh đọc một tệp của máy chủ, và
+// thư mục của máy chủ phải gắn vào khi lệnh đọc cả một cây tệp.
 type inContainer struct {
 	args  []string
 	input []byte // nil: nối thẳng stdin của người gõ
+	mount string // thư mục của máy chủ gắn chỉ đọc vào importMount; rỗng: không gắn gì
 }
 
-// containerCall thêm -config cho những lệnh đọc cấu hình, và đưa tệp của máy chủ vào qua stdin: container không thấy
-// chúng. read là os.ReadFile, tách ra để thử được.
+// readOnlyMount dựng giá trị của -v để gắn thư mục dir của máy chủ chỉ đọc vào target. Kiểm trước khi gọi Docker: đường
+// dẫn không có thì Docker lặng lẽ tạo một thư mục rỗng thuộc root trên máy chủ, và dấu ":" làm -v đọc sai. Liên kết
+// được giải trước, để thứ được gắn đúng là thư mục người gõ đang nhìn.
+func readOnlyMount(dir, target string) (string, error) {
+	src, err := filepath.Abs(dir)
+	if err == nil {
+		src, err = filepath.EvalSymlinks(src)
+	}
+	if err != nil {
+		return "", &UsageError{Err: fmt.Errorf("content directory: %w", err)}
+	}
+	info, err := os.Stat(src)
+	switch {
+	case err != nil:
+		return "", &UsageError{Err: fmt.Errorf("content directory: %w", err)}
+	case !info.IsDir():
+		return "", &UsageError{Err: fmt.Errorf("content directory %s is not a directory", src)}
+	case strings.Contains(src, ":"):
+		return "", &UsageError{Err: fmt.Errorf("content directory %s has a \":\" in its path; Docker cannot mount it, move it", src)}
+	}
+	return src + ":" + target + ":ro", nil
+}
+
+// containerCall thêm -config cho những lệnh đọc cấu hình, đưa tệp của máy chủ vào qua stdin, và khai thư mục phải gắn
+// cho `content import`: container không thấy tệp của máy chủ. read là os.ReadFile, tách ra để thử được.
 func containerCall(args []string, read func(string) ([]byte, error)) (inContainer, error) {
 	words := func(n int) string { return strings.Join(args[:min(n, len(args))], " ") }
 	withConfig := func(n int) []string {
@@ -85,6 +120,9 @@ func containerCall(args []string, read func(string) ([]byte, error)) (inContaine
 		return inContainer{args: withConfig(1)}, nil
 	case two == "content update":
 		return inContainer{args: withConfig(3)}, nil
+	// Sai số đối số hay một cờ thì đi nguyên vẹn để lệnh trong container báo lỗi cách dùng.
+	case two == "content import" && len(args) == 3 && args[2] != "" && args[2][0] != '-':
+		return inContainer{args: []string{"content", "import", importMount}, mount: args[2]}, nil
 	case (two == "parser add" || two == "parser update" || two == "parser test") &&
 		(len(args) == 3 || len(args) == 4) && args[2] != "-":
 		return parserFiles(args, read)

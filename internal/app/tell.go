@@ -52,6 +52,7 @@ func TellAlerts(ctx context.Context, tx pgx.Tx, changed []alert.Alert) error {
 	for i, a := range changed {
 		out[i] = notify.Alert{
 			ID: a.ID, RuleID: a.RuleID, Rule: a.RuleName, Severity: int(a.Severity),
+			Author: a.RuleAuthor, Reference: a.RuleReference,
 			Events: a.EventCount, First: a.FirstEventTime, Last: a.LastEventTime, Sources: a.SourceIDs,
 			CountIncomplete: a.CountIncomplete,
 		}

@@ -80,6 +80,7 @@ var commandKinds = map[string]string{
 	"doctor": reads,
 	// Tải tệp GeoIP vào state_dir của máy này, không nối PostgreSQL, nên không có dòng kiểm toán (LLD 11d mục 6.2).
 	"content update geoip": localOnly,
+	"content import":       writes,
 	"query":                reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
 	// Đọc kho Sigma nằm trong binary, không nối tới đâu.
@@ -283,6 +284,12 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	}
 	b.run(t, "lookup show", no, nil, 0, fails, cmd("lookup show may_quan_trong")) // chưa có dữ liệu
 	b.run(t, "lookup load", csv(bad), nil, 0, fails, cmd("lookup load ip_xau -")) // chỉ danh sách tải ghi được bảng này
+
+	// content import: mỗi mục đổi một dòng; nhập lại không có gì để ghi.
+	mineDir := t.TempDir()
+	writeTree(t, mineDir, map[string]string{"lookups/nhap.text.csv": "ten\nweb-01\n"})
+	b.run(t, "content import", no, nil, 0, succeeds, cmd("content import", mineDir), "lookup.load nhap")
+	b.run(t, "content import", no, nil, 0, succeeds, cmd("content import", mineDir))
 
 	// Danh sách tải (ADR-0056): chưa nhận điều khoản hay tên lạ thì không có dòng; tắt thứ đang tắt cũng không.
 	b.run(t, "feed enable", no, nil, 0, fails, cmd("feed enable spamhaus_drop"))

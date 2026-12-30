@@ -154,7 +154,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `storage`   | Cửa duy nhất tới ClickHouse: ghi, quét, giao phép gom, hỏi độ phủ, giữ bản sao bảng tra thành dictionary, đếm theo nguồn cho việc canh định dạng (tên khoá lấy từ log chỉ ra dưới dạng băm)  | có          |
 | `detect`    | Luật theo lịch: bảng luật và phiên bản trong PostgreSQL, tệp luật (kiểm, chạy mẫu, làm hạt giống, `rule diff` và `rule sync`), cửa sổ bị chạm, quyền chạy, mốc, tín hiệu, sức khoẻ của luật; đường của luật tức thời từ lần khớp tới cảnh báo (ngoại lệ, tín hiệu, cộng dồn), bản tin sức khoẻ của `matcher` thành khoảng hở, và việc `matcher-check` canh hai nhóm đọc | có          |
 | `alert`     | Cảnh báo: khoá, thời gian nguội, upsert, trạng thái (đã nhận mà thêm nguồn thì về "mới")                  | có          |
-| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật, ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source`; `HealthDesk` dựng trang sức khoẻ theo phạm vi người xem, khai `HealthStore` để không import `lease`, `monitor`, `reconcile` | có          |
+| `api`       | REST: xác thực, định tuyến, con trỏ phân trang, và `RuleDesk`, `ExceptionDesk`, `SourceDesk`: mọi việc trên luật (kể cả xem kho luật đi kèm và thêm từng luật từ đó, với cổng rời nháp của luật Sigma), ngoại lệ và nguồn mà REST và trang cùng dùng; khai `SourceStore` để không import `source`; `HealthDesk` dựng trang sức khoẻ theo phạm vi người xem, khai `HealthStore` để không import `lease`, `monitor`, `reconcile` | có          |
 | `reconcile` | Đối soát offset với kho, đọc bù từ Kafka, canh mốc đứng, đánh dấu giờ có bản trùng                                                    | có          |
 | `archive`   | Xuất Parquet đã mã hoá, bản kê                                                                                 | có          |
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
@@ -167,12 +167,12 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
-| `sigma` | Dịch luật Sigma sang câu truy vấn và tệp luật của siem-go, kèm lý do khi không dịch được; đọc kho SigmaHQ đã ghim từ một `fs.FS` và đếm số dịch được ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md) mục 3.3, 3.4). Bảng nguồn log là dữ liệu nhúng trong gói. Không mạng, không kho; `siemctl content report` gọi nó | có |
+| `sigma` | Dịch luật Sigma sang câu truy vấn và tệp luật của siem-go, kèm lý do khi không dịch được; đọc kho SigmaHQ đã ghim từ một `fs.FS` và đếm số dịch được ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md) mục 3.3, 3.4). Bảng nguồn log là dữ liệu nhúng trong gói. Không mạng, không kho; `siemctl content report` và kho luật của `api` gọi nó | có |
 | `dashboard` | Trang từ tệp YAML, ô, biến, kết quả dùng chung theo quyền và làn chạy riêng. Mỗi ô là một truy vấn đi qua `search.Reader`, không có đường đọc riêng. Bảng kết quả do `web` vẽ thành SVG; độ phủ ATT&CK (ticket 46) chưa có | có |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; tài khoản khẩn cấp (báo ra ngoài qua hàm mà `app` nối vào); đăng nhập qua nhà cung cấp OIDC (lượt, vai trò theo nhóm). Gói con `auth/oidcclient` nói chuyện với nhà cung cấp và kiểm ID token; `auth` chỉ thấy interface `Provider`, `app` nối hai bên | có |
 | `audit`     | Bản ghi kiểm toán chỉ thêm, móc chuỗi băm; mọi thao tác đổi dữ liệu ghi một dòng cùng giao dịch; lần bị từ chối được ghi có trần; đọc có lọc và kiểm chuỗi cho trang; một bước chép từng dòng ra bản sao theo một mốc (`app` bọc nó thành việc nền), so bảng với bản sao, lời khai khôi phục. Nơi bản sao nằm do `app` nối vào | có |
-| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, bảng số (dashboard, hình SVG tính bằng Go), luật, ngoại lệ, nguồn, parser (thử rồi lưu), sức khoẻ, kênh thông báo, quản trị người và kiểm toán. Kênh thì khai interface riêng, không import `notify` | có          |
+| `web`       | Trang HTML dựng ở máy chủ, tệp CSS và JS nhúng trong binary. Gọi cùng gói Go với REST: trang cảnh báo, sự kiện, tìm kiếm, bảng số (dashboard, hình SVG tính bằng Go), luật, kho luật đi kèm, ngoại lệ, nguồn, parser (thử rồi lưu), sức khoẻ, kênh thông báo, quản trị người và kiểm toán. Kênh thì khai interface riêng, không import `notify` | có          |
 | `casework`  | Vụ việc                                                                                                          | mới (06)    |
 | `connector` | Kéo log từ dịch vụ đám mây, có mốc bền và quyền chạy | mới (06) |
 | `report` | Báo cáo PDF và CSV theo lịch | mới (06) |
@@ -243,6 +243,7 @@ flowchart TB
     API --> AD[audit]
     APP --> AD
     API --> DE
+    API --> SG
     AU --> AD
     AD --> LE
     APP --> WEB[web]

@@ -264,6 +264,7 @@ func goldenAlerts() []alert.Alert {
 	return []alert.Alert{
 		{
 			ID: alertID, RuleID: "do-mat-khau", RuleVersion: 1, RuleName: "Dò mật khẩu SSH",
+			RuleAuthor: "Nhóm trực", RuleReference: "https://example.org/luat/do-mat-khau",
 			Severity: alert.SeverityHigh, RuleQuery: "class_uid=3002 | stats count() by src_endpoint.ip",
 			Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
 			WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0),

@@ -104,6 +104,9 @@ type Firing struct {
 	RuleName    string
 	Severity    Severity
 	RuleQuery   string
+	// RuleAuthor, RuleReference là khoá author và reference của tệp luật, rỗng khi luật không khai. Chỉ được ghi lúc tạo
+	// cảnh báo (ADR-0058): luật đổi về sau không đổi ghi công của cảnh báo đã có.
+	RuleAuthor, RuleReference string
 	// Entity là một hay hai trường thực thể theo thứ tự luật khai.
 	Entity      []ids.EntityField
 	WindowStart time.Time
@@ -163,6 +166,9 @@ type Alert struct {
 	RuleName    string
 	Severity    Severity
 	RuleQuery   string
+	// RuleAuthor, RuleReference là tác giả và liên kết của luật lúc cảnh báo được tạo (ADR-0058, DRL 1.1); rỗng ở luật
+	// không khai và ở cảnh báo có từ trước.
+	RuleAuthor, RuleReference string
 	// Entity là giá trị đã làm sạch và có thể đã cắt; khi đó EntityTruncated bật.
 	Entity          []ids.EntityField
 	EntityTruncated bool
@@ -220,8 +226,8 @@ func NewStore(db DB) *Store { return &Store{db: db} }
 const upsert = `
 INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severity, rule_query,
     entity_fields, entity_values, entity_truncated, window_start, window_end,
-    event_count, first_event_time, last_event_time, source_ids, entity_hash, quiet_until)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    event_count, first_event_time, last_event_time, source_ids, entity_hash, quiet_until, rule_author, rule_reference)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $20, $21)
 ON CONFLICT (alert_id) DO UPDATE SET
     event_count      = CASE WHEN $19::boolean THEN a.event_count + excluded.event_count
                             ELSE greatest(a.event_count, excluded.event_count) END,
@@ -347,7 +353,7 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 		target, f.RuleID, f.RuleVersion, f.RuleName, f.Severity, f.RuleQuery,
 		fields, values, truncated, f.WindowStart, f.WindowEnd,
 		count, f.FirstEventTime, f.LastEventTime, slices.Compact(slices.Sorted(slices.Values(sources))),
-		hash[:], f.WindowEnd.Add(f.cooldown()), merged, f.Additive,
+		hash[:], f.WindowEnd.Add(f.cooldown()), merged, f.Additive, f.RuleAuthor, f.RuleReference,
 	).Scan(&created, &returned)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -423,7 +429,7 @@ const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_quer
     entity_fields, entity_values, entity_truncated, window_start, window_end,
     event_count, first_event_time, last_event_time, source_ids,
     status, verdict, note, acknowledged_at, closed_at, merged_windows, coalesce(recount, 0), created_at, updated_at,
-    coalesce(acknowledged_by, ''), returned_sources, count_incomplete`
+    coalesce(acknowledged_by, ''), returned_sources, count_incomplete, rule_author, rule_reference`
 
 // inScope là điều kiện phạm vi nguồn (LLD 07 mục 3.3), đi cùng mọi câu đọc và đổi cảnh báo. Ba tham số của nó luôn là
 // $1, $2, $3 của câu và do scoped điền: được xem mọi nguồn, các nguồn bị loại khỏi "mọi nguồn", và danh sách nguồn. Đứng
@@ -525,7 +531,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
 		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
 		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.Recount, &a.CreatedAt, &a.UpdatedAt,
-		&a.AcknowledgedBy, &a.ReturnedSources, &a.CountIncomplete)
+		&a.AcknowledgedBy, &a.ReturnedSources, &a.CountIncomplete, &a.RuleAuthor, &a.RuleReference)
 	if err != nil {
 		return Alert{}, err
 	}

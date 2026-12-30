@@ -350,6 +350,7 @@ func matchedFirings(r Rule, signals []Signal, fresh map[ids.SignalID]bool) []ale
 			index[key] = i
 			out = append(out, alert.Firing{
 				RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, RuleQuery: r.Query,
+				RuleAuthor: r.Author, RuleReference: r.Reference,
 				Entity: sig.Entity, Cooldown: r.Cooldown, WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd,
 				FirstEventTime: sig.At, LastEventTime: sig.At, Exception: sig.Exception, Additive: true,
 			})

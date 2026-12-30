@@ -1,0 +1,48 @@
+{{define "content" -}}
+<p><a href="/rules">← Danh sách luật</a></p>
+<p>Luật dịch từ SigmaHQ, bản {{.Release}}, theo giấy phép DRL 1.1; tên tác giả đi theo từng luật. Thêm từng luật một; luật thêm vào là nháp nên chưa chạy.</p>
+<form class="filters" method="get" action="/library">
+<label>Loại log
+<select name="log_source">
+<option value="">mọi loại</option>
+{{- range .LogSources}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></label>
+<label>Kỹ thuật ATT&amp;CK
+<input type="text" name="technique" value="{{.Technique}}" placeholder="T1059"></label>
+<label>Mức
+<select name="level">
+<option value="">mọi mức</option>
+{{- range .Levels}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></label>
+<button type="submit">Lọc</button>
+</form>
+<p class="asof">{{.Total}} luật qua bộ lọc.</p>
+{{- if .Rows}}
+<div class="scroll">
+<table class="rules">
+<thead><tr><th>Luật</th><th>Loại log</th><th>Mức</th><th>Kỹ thuật</th><th>Tác giả</th><th>Đã thử</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr>
+<td><a href="/library/{{.ID}}">{{.Name}}</a>{{if .Added}} <strong>(đã thêm)</strong>{{end}}</td>
+<td><code>{{.LogSource}}</code></td>
+<td>{{.Severity}}</td>
+<td>{{.Technique}}</td>
+<td>{{.Author}}</td>
+<td>{{if .Verified}}đã kêu trên mẫu{{else}}chưa{{end}}{{if .Unchecked}}; tên trường chưa kiểm{{end}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else}}
+<p>Không có luật nào khớp.</p>
+{{- end}}
+{{- if or .First .Next}}
+<p class="pager">{{with .First}}<a href="{{.}}">← Trang đầu</a>{{end}}{{with .Next}} <a href="{{.}}">Trang sau →</a>{{end}}</p>
+{{- end}}
+{{- end}}

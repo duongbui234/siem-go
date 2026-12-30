@@ -119,6 +119,11 @@ type Rules interface {
 	SetMode(ctx context.Context, by api.Caller, id, to string, expect int32) (api.RuleModeChange, error)
 	// Test đặt một lần thử trên log cũ; source rỗng là bản đang lưu.
 	Test(ctx context.Context, by api.Caller, id string, days int, source string) (search.Search, error)
+	// LibraryList, LibraryGet đọc kho luật đi kèm của các trang /library.
+	LibraryList(ctx context.Context, f api.LibraryFilter) (api.LibraryPage, error)
+	LibraryGet(ctx context.Context, id string) (api.LibraryRule, error)
+	// LibraryAdd thêm đúng một luật của kho vào bộ luật, ở chế độ nháp.
+	LibraryAdd(ctx context.Context, by api.Caller, id string) (api.RuleChange, error)
 }
 
 // Exceptions là việc trên ngoại lệ mà trang cần. *api.ExceptionDesk cài nó, cùng một bàn làm việc với REST. Mọi lỗi trả
@@ -317,6 +322,10 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /rules/{id}/mode", Perm: auth.RulesPublish, Action: api.ActionRuleMode, Handler: s.ruleMode},
 		{Pattern: "POST /rules/{id}/test", Perm: auth.RulesDraft, Action: search.Action, Handler: s.ruleTest},
 		{Pattern: "GET /rules/{id}/test/{search}", Perm: auth.RulesDraft, Handler: s.ruleTestPage},
+		// Không nằm dưới /rules: "library" là một mã luật hợp lệ. Không có đường thêm nhiều luật (ADR-0058).
+		{Pattern: "GET /library", Perm: auth.RulesRead, Handler: s.libraryList},
+		{Pattern: "GET /library/{id}", Perm: auth.RulesRead, Handler: s.libraryPage},
+		{Pattern: "POST /library/{id}", Perm: auth.RulesDraft, Action: api.ActionRuleCreate, Handler: s.libraryAdd},
 		{Pattern: "GET /exceptions", Perm: auth.RulesRead, Handler: s.exceptionList},
 		{Pattern: "GET /new-exception", Perm: auth.ExceptionsWrite, Handler: s.exceptionNew},
 		{Pattern: "POST /exceptions", Perm: auth.ExceptionsWrite, Action: api.ActionExceptionCreate, Handler: s.exceptionCreate},

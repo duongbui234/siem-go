@@ -13,14 +13,16 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/egress"
 )
 
-// `siemctl content report` đo việc dịch kho Sigma đi kèm (LLD 13 mục 3.4); `siemctl content update geoip` tải tệp DB-IP
-// ngay, một lượt (LLD 11d mục 6.2).
+// `siemctl content report` đo việc dịch kho Sigma đi kèm (LLD 13 mục 3.4); `siemctl content import` nhập nội dung của
+// người dùng (mục 3.5, contentimport.go); `siemctl content update geoip` tải tệp DB-IP ngay, một lượt (LLD 11d mục 6.2).
 
-// runContent chạy `siemctl content report|update`; args là phần đứng sau "content".
+// runContent chạy `siemctl content report|import|update`; args là phần đứng sau "content".
 func runContent(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	switch {
 	case len(args) == 1 && args[0] == "report":
 		return reportLibrary(out)
+	case len(args) >= 1 && args[0] == "import":
+		return importContent(ctx, args[1:], env, out, errOut)
 	case len(args) >= 2 && args[0] == "update" && args[1] == "geoip":
 		return updateGeoIP(ctx, args, env, out, errOut)
 	default:

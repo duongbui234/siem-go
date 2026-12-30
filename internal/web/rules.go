@@ -121,6 +121,8 @@ type ruleData struct {
 	Versions                                            []versionRow
 	DiffTitle                                           string
 	Diff                                                []diffLine
+	// Upstream khác nil khi câu của luật lúc thêm từ kho khác câu cùng mã trong kho đang đi kèm.
+	Upstream *api.UpstreamChange
 }
 
 // editorData là ô sửa YAML cùng hai nút của nó.
@@ -286,6 +288,8 @@ func (s *Site) showRule(w http.ResponseWriter, r *http.Request, who auth.Princip
 		data.Done = fmt.Sprintf("Đã lưu bản %d.", rule.Version)
 	case query.Has("switched"):
 		data.Done = fmt.Sprintf("Đã đổi chế độ: luật đang ở bản %d, %s.", rule.Version, named(modeNames, rule.Mode))
+	case query.Has("added"):
+		data.Done = "Đã thêm từ kho. Luật đang là nháp nên chưa chạy."
 	case query.Has("copied"):
 		data.Done = "Đã lưu bản sao. Luật gốc vẫn chạy: tạm dừng nó nếu không muốn hai cảnh báo cho cùng một việc."
 	}
@@ -311,7 +315,7 @@ func describeRule(rule api.RuleDetail, who auth.Principal) ruleData {
 	data := ruleData{
 		ID: rule.RuleID, Name: rule.Name, Version: rule.Version, Mode: named(modeNames, rule.Mode),
 		Severity: severityLabel(rule.Level), Entity: strings.Join(rule.Entity, ", "), Broken: rule.Broken,
-		Hidden: strings.ContainsFunc(lf(rule.Source), hidden),
+		Hidden: strings.ContainsFunc(lf(rule.Source), hidden), Upstream: rule.Upstream,
 	}
 	switch {
 	case rule.Broken != "":
@@ -523,6 +527,8 @@ func (s *Site) ruleCreate(w http.ResponseWriter, r *http.Request, who auth.Princ
 		Editor: editorData{Action: "/rules", Source: echo.slot, CanSave: true},
 	}
 	switch {
+	case refused.Detail() == api.DetailUnprovenSigma:
+		data.Notice = "Chưa lưu: " + unprovenText
 	case refused.Status() == http.StatusConflict:
 		data.Notice = "Chưa lưu: đã có luật mang mã này, hay đã đủ số luật cho phép."
 	case refused.Status() >= http.StatusInternalServerError:
@@ -551,6 +557,8 @@ func (s *Site) ruleCopy(w http.ResponseWriter, r *http.Request, who auth.Princip
 	}
 	at := ruleAttempt{source: source, notice: "Chưa lưu bản sao: tệp có chỗ sai.", err: err}
 	switch {
+	case refused.Detail() == api.DetailUnprovenSigma:
+		at.notice = "Chưa lưu bản sao: " + unprovenText
 	case refused.Status() == http.StatusConflict:
 		at.notice = "Chưa lưu bản sao: mã đó đã có luật dùng, hay đã đủ số luật cho phép. Đổi dòng id trong ô rồi lưu lại."
 	case refused.Status() >= http.StatusInternalServerError:
@@ -620,10 +628,12 @@ func (s *Site) ruleMode(w http.ResponseWriter, r *http.Request, who auth.Princip
 		return
 	}
 	if refused := refusal(err); refused != nil && refused.Status() == http.StatusConflict {
-		s.showRule(w, r, who, id, http.StatusConflict, ruleAttempt{
-			notice: "Chưa đổi chế độ: luật đã sang bản khác, chế độ không đổi được như vậy, hay luật đang được giữ trong Git. " +
-				"Xem lại rồi bấm lại.",
-		})
+		notice := "Chưa đổi chế độ: luật đã sang bản khác, chế độ không đổi được như vậy, hay luật đang được giữ trong Git. " +
+			"Xem lại rồi bấm lại."
+		if refused.Detail() == api.DetailUnprovenSigma {
+			notice = "Chưa đổi chế độ: " + unprovenText
+		}
+		s.showRule(w, r, who, id, http.StatusConflict, ruleAttempt{notice: notice})
 		return
 	}
 	s.ruleFailed(w, r, who, err)

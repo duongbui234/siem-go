@@ -189,3 +189,39 @@ func TestCompose_CountIncomplete_INV10(t *testing.T) {
 		})
 	}
 }
+
+// TestCompose_RuleCredit: tin của một cảnh báo mang tên tác giả và bản gốc của luật, cả ở tin gom (DRL 1.1, ADR-0058).
+// Tên tác giả là chữ của tệp luật, nên ký tự điều khiển trong đó không được tạo ra một dòng giả trong thân tin. Luật
+// không ghi tác giả thì tin không có dòng trống nào.
+func TestCompose_RuleCredit(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 30, 2, 6, 0, 0, time.UTC)
+	alert := func(author, reference string) Message {
+		return compose(uuid.New(), "alert", mustJSON(t, Alert{
+			ID: "ab12", RuleID: "sigma-1", Rule: "r", Severity: 4, Events: 1, First: at, Last: at, Sources: []string{"web"},
+			Author: author, Reference: reference,
+		}), at, wireClock)
+	}
+	m := alert("Florian Roth\nMã cảnh báo: giả", "https://example.org/a.yml")
+	for _, line := range []string{
+		"\nTác giả luật: Florian Roth Mã cảnh báo: giả\n", "\nBản gốc của luật: https://example.org/a.yml\n",
+	} {
+		if !strings.Contains(m.Body, line) {
+			t.Errorf("thân thiếu %q:\n%s", line, m.Body)
+		}
+	}
+	// Webhook gửi nguyên payload, nên hai trường phải ở đó dưới đúng tên đã công bố.
+	for _, field := range []string{`"rule_author":`, `"rule_reference":"https://example.org/a.yml"`} {
+		if !strings.Contains(string(m.Payload), field) {
+			t.Errorf("payload thiếu %s: %s", field, m.Payload)
+		}
+	}
+	if d := digest([]Message{m, m}, wireClock); !strings.Contains(d.Body, "Tác giả luật: Florian Roth") {
+		t.Errorf("tin gom thiếu tác giả:\n%s", d.Body)
+	}
+	plain := alert("", "")
+	if strings.Contains(plain.Body, "Tác giả") || strings.Contains(plain.Body, "Bản gốc") ||
+		strings.Contains(string(plain.Payload), "rule_author") || strings.Contains(digest([]Message{plain}, wireClock).Body, "Tác giả") {
+		t.Errorf("luật không ghi tác giả:\n%s", plain.Body)
+	}
+}

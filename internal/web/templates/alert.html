@@ -36,6 +36,14 @@
 <dl>
 <dt>Luật</dt>
 <dd>{{.Rule}} (bản {{.Version}})</dd>
+{{- if .Author}}
+<dt>Tác giả luật</dt>
+<dd>{{.Author}}</dd>
+{{- end}}
+{{- if .Reference}}
+<dt>Bản gốc của luật</dt>
+<dd><a href="{{.Reference}}" rel="noreferrer">{{.Reference}}</a></dd>
+{{- end}}
 <dt>Ai / cái gì</dt>
 <dd>{{range .Entity}}<div>{{.}}</div>{{end}}{{if .Truncated}}<div>(giá trị đã bị cắt)</div>{{end}}</dd>
 <dt>Số sự kiện</dt>
