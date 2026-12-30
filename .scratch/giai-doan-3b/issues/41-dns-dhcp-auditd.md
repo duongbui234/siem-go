@@ -8,7 +8,7 @@
 
 **What to build:** Bốn parser; auditd không ghép nhiều dòng thành một sự kiện (ADR-0036 mục 7).
 
-**Blocked by:** 39
+**Blocked by:** 39, 43 (trường `query.hostname`, LLD 13 mục 3.11)
 
 **Kiểm nhanh:** gửi log truy vấn DNS rồi tìm theo `dns_query`
 

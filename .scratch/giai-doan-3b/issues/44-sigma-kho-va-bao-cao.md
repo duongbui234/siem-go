@@ -8,7 +8,7 @@
 
 **What to build:** Ghim tệp zip SigmaHQ, dịch lúc build; `make content-report` in N trên M và từng lý do; CI chạy bộ mẫu của SigmaHQ (không chép vào repo).
 
-**Blocked by:** 43
+**Blocked by:** 39, 43 (`Program.Schema()`, LLD 13 mục 3.11)
 
 **Kiểm nhanh:** `make content-report`
 

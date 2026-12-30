@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 38):** thêm TD-100.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 36):** thêm TD-98, TD-99.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 31):** thêm TD-97.
@@ -232,3 +234,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-97 | Dòng của bản bảng tra đã bỏ nằm lại trong `siem.lookup_rows` mãi: mỗi lần nạp bảng một triệu dòng thêm một triệu dòng | `jobs` chưa có quyền xoá ở kho: [ADR-0052](adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) không cấp. Cấp thêm là đổi biên tin cậy, đề xuất ở [ADR-0054](adr/0054-jobs-xoa-dong-bang-tra-da-bo.md). Nạp tay thì lớn rất chậm | **Trước ticket 32** (danh sách tải tự nạp lại mỗi ngày) | Vàng | Đang nợ |
 | TD-98 | Việc canh đổi định dạng (LLD 11e) không đếm quá khứ: bản cài mới, nguồn mới, sau `accept-format` hay sau khi đổi parser thì mốc dựng lại từ lúc chạy, và nguồn chỉ được xét sau khi mốc có 200 dòng ở ngoài giờ vừa qua (sớm nhất hơn một giờ). `jobs` ngừng quá một giờ cũng để lại lỗ trong mốc | Đếm lại bảy ngày là quét cả kho một lần cho mỗi lần dựng mốc; đổi định dạng ngay trong giờ đầu của một nguồn thì người khai nguồn đang nhìn nó | Khi có một lần đổi định dạng lọt vì mốc chưa có: đếm bù mốc từ kho, từng khoảng một | Thấp | Mở |
 | TD-99 | Một lần nâng cấp đổi định dạng ở nhiều nguồn cùng lúc (mọi máy chủ web) sinh một sự cố và một tin cho **mỗi** nguồn, không gom như `source-silent:` hay `rule-late:` | Gom đòi một câu báo khác cho nhiều nguồn khác parser; bản cài lab có vài nguồn | Khi một đợt đổi sinh từ bốn tin trở lên: thêm `format-drift:` vào danh sách được gom | Thấp | Mở |
+| TD-100 | Bước che bí mật làm hỏng tham chiếu ký tự dạng số trong XML: khi che, nó giải năm thực thể có tên rồi mã hoá lại `&`, nên `&#34;tool.exe&#34; password=…` được lưu thành chữ `&#34;tool.exe&#34;` thay vì dấu nháy. Chỉ xảy ra ở dòng có bí mật bị che | Tìm ra ở phép thử 5, ngoài phạm vi của ticket thiết kế. Trả bằng cách giải cả `&#…;`, `&#x…;` trong `internal/normalize/secrets.go`, thêm ca test. Nên trả **trước ticket 44**: luật tìm dấu nháy trong dòng lệnh bị sót ở những dòng đó | Ticket riêng trong đợt C | Trung bình | Mở |

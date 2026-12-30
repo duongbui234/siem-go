@@ -128,10 +128,10 @@ Chỗ còn phải hỏi trước khi viết mã: ADR cho TD-39 (ticket 01, 07).
 | 38 |  | LLD 13 và phép thử của đợt C | 33 |
 | 39 | C1 | Bộ đọc `kv`, `cef`, `leef`, `csv`, `json`; parser CEF và LEEF | 38 |
 | 40 | C1 | Parser FortiGate, pfSense, Suricata | 39 |
-| 41 | C1 | Parser BIND, dnsmasq, DHCP, auditd | 39 |
+| 41 | C1 | Parser BIND, dnsmasq, DHCP, auditd | 39, 43 |
 | 42 | C1 | Hai kênh Windows thêm: PowerShell và System | 13, 38 |
 | 43 | C2 | Dịch một luật Sigma sang ngôn ngữ của siem-go | 38 |
-| 44 | C2 | Dịch cả kho SigmaHQ đã ghim và báo tỉ lệ | 43 |
+| 44 | C2 | Dịch cả kho SigmaHQ đã ghim và báo tỉ lệ | 39, 43 |
 | 45 | C2 | Kho luật nháp trên web, mang tên tác giả; `content import` | 44 |
 | 46 | C3 | Trang mạng, trang Windows và độ phủ ATT&CK | 23, 40, 44 |
 | 47 | C3 | Hồ sơ một máy, một người, một IP | 46 |

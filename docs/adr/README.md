@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (6):** thêm ADR-0057, 0058 và 0059 (Đề xuất), khi viết LLD 13.
+
 **Thay đổi 30/12/2026 (5):** ADR-0054, 0055 và 0056 chuyển sang Chấp nhận (ddevtk).
 
 **Thay đổi 30/12/2026 (4):** thêm ADR-0056 (Đề xuất), cho ticket 32 của giai đoạn 3B.
@@ -131,6 +133,9 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0054](0054-jobs-xoa-dong-bang-tra-da-bo.md) | `jobs` được xoá dòng của bản bảng tra đã bỏ trong ClickHouse | Chấp nhận (ddevtk, 30/12/2026) | TD-97; bổ sung 0052 |
 | [0055](0055-canh-bao-mang-dau-dem-thieu.md) | Cảnh báo của luật chạm trần tín hiệu mang dấu "đếm thiếu" | Chấp nhận (ddevtk, 30/12/2026) | INV-06, 10; TD-91; bổ sung 0022, 0053 |
 | [0056](0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) | Danh sách tải: `jobs` ghi bảng tra qua một hàm hẹp, cảnh báo chép dòng đã khớp | Chấp nhận (ddevtk, 30/12/2026) | T-13, 36, 37; làm rõ 0032 |
+| [0057](0057-hop-dong-parser-dot-c.md) | Hợp đồng parser của đợt C: bộ đọc nối nhau, `split_array`, trường `query.hostname` | Đề xuất | INV-04, 10, 11; bổ sung 0032, 0036, 0040 |
+| [0058](0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md) | Kho luật Sigma nằm trong binary, tác giả luật đi theo cảnh báo | Đề xuất | T-85; bổ sung 0032, 0034 |
+| [0059](0059-truong-da-thay-cho-trang-do-phu.md) | `jobs` ghi những trường đã thấy, cho trang độ phủ ATT&CK | Đề xuất | T-86; bổ sung 0032 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
