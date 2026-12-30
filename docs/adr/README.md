@@ -1,6 +1,6 @@
 # ADR: bản ghi quyết định kiến trúc
 
-**Thay đổi 30/12/2026 (3):** thêm ADR-0054 (Đề xuất), từ ticket 31.
+**Thay đổi 30/12/2026 (3):** thêm ADR-0054 (Đề xuất), từ ticket 31, và ADR-0055 (Đề xuất), cho TD-91.
 
 **Thay đổi 30/12/2026 (2):** ADR-0050 tới 0053 chuyển sang Chấp nhận (ddevtk).
 
@@ -125,6 +125,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0052](0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) | Hai tài khoản ClickHouse riêng cho bảng tra | Chấp nhận (ddevtk, 30/12/2026) | T-05; bổ sung 0046 |
 | [0053](0053-hop-dong-cua-luat-tuc-thoi.md) | Hợp đồng mới của luật tức thời: tệp luật, API, topic `alert`, hai cột | Chấp nhận (ddevtk, 30/12/2026) | INV-05, 10; bổ sung 0022, 0034 |
 | [0054](0054-jobs-xoa-dong-bang-tra-da-bo.md) | `jobs` được xoá dòng của bản bảng tra đã bỏ trong ClickHouse | Đề xuất | TD-97; bổ sung 0052 |
+| [0055](0055-canh-bao-mang-dau-dem-thieu.md) | Cảnh báo của luật chạm trần tín hiệu mang dấu "đếm thiếu" | Đề xuất | INV-06, 10; TD-91; bổ sung 0022, 0053 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
