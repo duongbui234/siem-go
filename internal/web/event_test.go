@@ -274,14 +274,14 @@ func TestWeb_EventPage(t *testing.T) {
 	for _, want := range []string{
 		"user.name=root", "src_endpoint.ip=45.9.1.2", "class_uid=3002", "source_id=bastion", "event_id=" + eventID,
 		"unmapped.port_name=ssh", `unmapped.tags="a b"`, "unmapped.tags=c",
-		`raw_data="Failed password for root from 45.9.1.2"`,
+		`raw_data="Failed password for root from 45.9.1.2"`, "query.hostname=evil.example",
 	} {
 		if !slices.Contains(queries, want) {
 			t.Errorf("thiếu liên kết lọc %q trong %q", want, queries)
 		}
 	}
 	for _, q := range queries {
-		if strings.Contains(q, "evil.example") || strings.Contains(q, "unmapped.o") {
+		if strings.Contains(q, "unmapped.o") {
 			t.Errorf("liên kết cho thứ không tìm được: %q", q)
 		}
 	}

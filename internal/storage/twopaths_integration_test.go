@@ -72,6 +72,7 @@ var pools = func() map[query.Field][]string {
 		// Hai trường của access log: đường dẫn do người ngoài gửi nên lấy cả ký tự phải thoát, mã trả lời là cột UInt16.
 		query.FieldHTTPURL:    {"", "/", "/admin", "/ADMIN", "/?q=%27+OR+1=1", `/a\b`, "/đặng", "/{p0:String}"},
 		query.FieldHTTPStatus: {"", "200", "404", "500", "65535"},
+		query.FieldDNSQuery:   {"", "evil.example", "Evil.Example", "good.test", "đặng.test", `a_b%\c`},
 		query.FieldSrcCountry: countries,
 		query.FieldSrcCity:    cities,
 		query.FieldSrcASN:     asns,

@@ -43,11 +43,12 @@ const (
 	FieldEventID
 	FieldHTTPURL
 	FieldHTTPStatus
+	// FieldDNSQuery là tên miền đã hỏi của sự kiện DNS; câu gọi nó là query.hostname (ADR-0057), ioc cũng đọc nó.
+	FieldDNSQuery
 	// FieldCount là cột đếm của stats. Chỉ có trong where đứng sau stats, và tên nó do câu đặt.
 	FieldCount
-	// FieldDNSQuery và FieldUnmapped là cột của kho mà câu không gọi tên được: ioc đọc tên miền đã hỏi,
-	// trường unmapped.<khoá> đọc đối tượng JSON thô. Đứng sau FieldCount để Fields() không kể chúng.
-	FieldDNSQuery
+	// FieldUnmapped là cột của kho mà câu không gọi tên được: trường unmapped.<khoá> đọc đối tượng JSON thô này. Đứng
+	// sau FieldCount để Fields() không kể nó.
 	FieldUnmapped
 	// NumFields là số ô của Row.Values.
 	NumFields
@@ -113,8 +114,8 @@ var fields = [...]fieldInfo{
 	FieldEventID:        {"event_id", KindEventID, false},
 	FieldHTTPURL:        {"http_request.url.url_string", KindString, false},
 	FieldHTTPStatus:     {"http_response.code", KindNumber, true},
+	FieldDNSQuery:       {"query.hostname", KindString, false},
 	FieldCount:          {"count", KindNumber, false},
-	FieldDNSQuery:       {"dns_query", KindString, false},
 	FieldUnmapped:       {"unmapped_json", KindString, false},
 }
 

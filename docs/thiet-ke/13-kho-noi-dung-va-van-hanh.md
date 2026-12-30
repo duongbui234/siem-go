@@ -155,19 +155,22 @@ Mẫu chỉ lấy từ: `loggen`; log của máy mình đã thay tên và địa
 Gói mới `internal/sigma`, chỉ import `query`, thư viện chuẩn và bộ đọc YAML. Hàm thuần, dùng đồng thời được.
 
 ```go
-// Translate dịch một luật. Lỗi luôn là *Skip khi luật đọc được mà không dịch được.
+// Translate dịch một luật. Lỗi là *Skip khi luật đọc được mà không dịch được; lỗi khác là doc không phải một luật
+// (quá 64 KiB, YAML hỏng, không phải đối tượng khoá và giá trị).
 func Translate(doc []byte, sources Sources) (Rule, error)
 
 type Rule struct {
-	ID, Title, Author, Level, Query, Reference string
+	ID, Title, Author, Level, Query string
 	Techniques []string
 	YAML       []byte   // tệp luật siem-go, realtime, mode: draft
-	Notes      []string // chỗ khớp rộng hơn bản gốc, bằng tiếng Việt
+	Notes      []string // chỗ luật dịch khớp khác bản gốc hay thiếu dữ liệu, bằng tiếng Việt
 }
 
 // Skip là lý do không dịch: một mã trong danh sách đóng, để báo cáo cộng được, và chi tiết.
 type Skip struct{ Reason Reason; Detail string }
 ```
+
+Trường `Reference` và khoá `reference` của tệp luật thêm ở ticket 44, cùng khoá đó của `detect.Rule` (ADR-0058). Mã luật là `sigma-<uuid viết thường>`; luật không có `id` dạng UUID thì không dịch (`missing_id`).
 
 **Ví dụ.**
 
@@ -200,7 +203,8 @@ AND NOT (unmapped.ParentImage ENDSWITH "\\ccmexec.exe"
 | `windash` | `=~` với lớp `[-/–—―]` ở mỗi dấu gạch đầu tham số |
 | `base64`, `base64offset`, `utf16*`, `wide` | Sinh đủ biến thể |
 | `cidr`, `exists`, `null`, `lt`…`gte`, `neq` | Phép có sẵn; `null` là `NOT f=*` |
-| Từ khoá trần | `raw_data CONTAINS`; từ có `" ' < > &` thì bỏ, vì XML của Windows viết chúng khác |
+| Từ khoá trần | `raw_data CONTAINS`. Ở loại log là XML của Windows, từ có `" ' < > &` thì bỏ và ghi vào `Notes`, vì XML viết chúng khác; bỏ hết, hay bỏ một vế `all` dưới `not`, thì không dịch (`unsearchable_keyword`) |
+| `"-"` hay chuỗi rỗng | Trường thiếu: `NOT f=*`, phủ định ngoài cả hai tên khi trường có hai chỗ tìm. Ở XML, bộ đọc coi `-` là không có |
 | `and`, `or`, `not`, `1 of x*`, `all of x*`, `them` | Ngoặc tường minh (ADR-0039) |
 
 **Hai cách trích chuỗi.** Chuỗi thường thoát `\` và `"`. Chuỗi sau `=~` **chỉ** thoát `"`: bộ đọc giữ nguyên mọi `\`. Dùng nhầm thì mẫu sai nghĩa mà vẫn biên dịch được (phép thử 5 đã dính).
@@ -210,25 +214,33 @@ AND NOT (unmapped.ParentImage ENDSWITH "\\ccmexec.exe"
 - Ở vị trí khẳng định: dịch, khớp **rộng hơn** bản gốc, ghi vào `Notes`.
 - Dưới số lẻ lần `not`: **không dịch** (`case_sensitive_negated`). Khớp rộng ở bộ lọc trừ là bỏ sót.
 
-**Không dịch, có lý do:** `fieldref`, `expand`, phép theo thời gian, `correlation`, `condition` có `|`, câu quá 8 KiB, regex quá trần, trường không có, loại log không parser nào sinh, điều kiện không sự kiện nào thoả được (dưới đây).
+**Không dịch, có lý do:** `fieldref`, `expand`, phép theo thời gian, `correlation`, `condition` có `|`, câu quá 8 KiB hay quá trần số nút, regex quá trần, trường không có hay không tìm được, loại log không parser nào sinh, câu không bao giờ khớp, và phần `detection` luôn đúng (luật sẽ kêu cả loại log). Danh sách mã đóng ở `internal/sigma/sigma.go`.
+
+**Khớp hẹp hơn bản gốc** chỉ ở hai chỗ, cả hai ghi vào `Notes`: từ khoá bị bỏ ở trên, và trường parser chuyển vào cột mà câu tìm không đọc được (dưới đây).
 
 **Nguồn log.** Bảng `internal/sigma/logsources.yaml` là dữ liệu, mỗi mục: `logsource` của Sigma, bộ lọc đứng đầu câu, và trường:
 
 | Loại | Bộ lọc | Trường |
 |---|---|---|
 | `windows/process_creation` | `class_uid=1007 AND unmapped.EventID IN (1, 4688)` | Danh sách đóng (Sysmon mã 1); `CommandLine` → `process.cmd_line`; `Image`, `ParentImage` hai tên; `Computer` → `device.hostname` |
-| Các loại của Sysmon (`registry_*`, `file_event`, `network_connection`, `dns_query`, `image_load`, `process_access`, `pipe_created`, …) | Kênh Sysmon và mã | Danh sách đóng theo mã |
-| `windows/ps_script`, `ps_module`, `ps_classic_start` | Kênh PowerShell và mã | Danh sách đóng |
-| `windows` theo `service` (`security`, `system`, …) | Kênh | **Qua thẳng:** tên nào cũng là `unmapped.<tên>`, vì bộ đọc XML giữ đúng tên của Windows |
-| `dns` | `class_uid=4003` | `query` → `query.hostname` |
-| `webserver` | `class_uid=6002` | `cs-uri*` → `http_request.url.url_string`, `sc-status` → `http_response.code`; `cs-method` chưa tìm được (TD-78) |
-| `linux/auditd` | `parser=auditd` | Theo từng loại bản ghi |
+| Các loại của Sysmon (`registry_*`, `file_event`, `network_connection`, `dns_query`, `image_load`, `process_access`, `pipe_created`, …) | Kênh Sysmon và mã | Danh sách đóng theo mã; trường parser đưa vào cột (`SourceIp`, …) tìm ở cả cột lẫn `unmapped` |
+| `windows/ps_script`, `ps_module`, `ps_classic_start`, … | Kênh PowerShell và mã | Danh sách đóng |
+| `windows` theo `service` (`security`, `system`, …) | Kênh. Riêng `security` nhận thêm sự kiện 1102, vì parser đưa kênh của nó vào `log_name` | **Qua thẳng:** tên nào cũng là `unmapped.<tên>`, trừ hai bảng dưới |
+| `dns` | `class_uid=4003` | `query` → `query.hostname`; `record_type`, `answer` chưa tìm được |
+| `webserver` | `class_uid=4002` | `cs-uri`, `c-uri`, `cs-uri-query`, `c-uri-query` → `http_request.url.url_string`; `cs-uri-stem` cũng vậy, chỉ so phần trước `?`; `sc-status` → `http_response.code`; `c-ip`, `cs-username`. `cs-method`, user agent, referrer chưa tìm được (TD-78) |
 
-`ProcessId`, `ParentProcessId`, `GrandParentImage` không có chỗ tìm, nên không dịch.
+`ProcessId`, `ParentProcessId`, `GrandParentImage` không có chỗ tìm, nên không dịch ở `process_creation`.
+
+Hai chỗ "qua thẳng" sai nếu làm thẳng, mỗi chỗ một bảng trong `logsources.yaml`:
+
+- **`moved`.** Parser chuyển vài trường vào cột ở một số mã sự kiện và không để lại trong `unmapped` (`TargetUserName` → `user.name` ở 4624, 4625, 4720; `IpAddress` → `src_endpoint.ip`; …). Câu tìm cả hai chỗ, chỗ ở cột kèm điều kiện mã sự kiện. Cột không đọc được thì ghi vào `Notes`.
+- **Tên có dấu cách (`windefend`).** XML của Defender ghi `Threat Name`, bộ đọc đổi thành `Threat_Name`, luật Sigma viết `ThreatName`. Bảng tìm cả hai cách viết. `New Value` và `Old Value` (mã 5007) lấy theo trí nhớ về lược đồ của Defender, chưa có mẫu thật.
+
+Chưa có mục `linux/auditd` (chưa có parser, ticket 41); luật của loại này nhận `unknown_logsource`. Người thêm mục đó phải thêm cả lý do `never_one_record` dùng `CanMatch`.
 
 **Ghi công không bao giờ bị cắt.** `author` quá 200 ký tự (trần của tệp luật) thì không dịch; bản ghim dài nhất 189. `falsepositives` thành `ignore_when` và được cắt ở 500 (một luật).
 
-**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch dùng nó cho auditd (luật đòi trường của hai loại bản ghi không bao giờ kêu: `never_one_record`), trang độ phủ dùng nó ở mục 3.6.
+**Điều kiện thoả được.** Thêm `query.Plan.CanMatch(Group) bool`: có thể có một sự kiện của nhóm này khớp bộ lọc không. `Group` là lớp, parser và hàm "trường này có không". Tính ba trị: so với `class_uid`, `parser` thì biết đúng sai; so trên trường không có thì sai (nên `NOT` của nó đúng); trên trường có thì "chưa biết"; `AND` lấy nhỏ nhất, `OR` lấy lớn nhất; kết quả khác "sai" là thoả được. Bộ dịch sẽ dùng nó cho auditd khi có parser (luật đòi trường của hai loại bản ghi không bao giờ kêu: `never_one_record`), trang độ phủ dùng nó ở mục 3.6. Hôm nay chưa nơi nào gọi. Lá `CanMatch` hỏi là `source_id`, `raw_data`, `event_id` và các cột số mà 0 là có giá trị thì coi là luôn có.
 
 Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-0057), để mọi thay đổi của `internal/query` trong đợt nằm ở một ticket. ADR-0057 đã chấp nhận (30/12/2026), nên dòng `dns` ở bảng trên được giữ.
 
@@ -493,8 +505,9 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 | Mỗi phép một ca khớp, một ca không, chạy qua `MatchRow` | `TestSigma_Modifiers` | 43 |
 | Trích chuỗi: `\`, `"`, `*` ở cả hai cách | bảng ca + `FuzzSigmaQuote`: dịch một giá trị bất kỳ rồi khớp đúng giá trị đó | 43 |
 | Phép phân biệt hoa thường dưới `not` | `TestSigma_CasedUnderNot` | 43 |
-| Đầu vào bất kỳ | `FuzzSigmaParse` | 43 |
-| `CanMatch` khớp với `MatchRow`: sự kiện nào khớp thì nhóm của nó thoả được | test tính chất trên mọi luật và mẫu | 43 |
+| Đầu vào bất kỳ; luật tham chiếu một selection lớn nhiều lần | `FuzzSigmaParse`, `TestSigma_ExpansionBounded` | 43 |
+| Trường parser giữ thì luật khớp được hay nói ra | `TestLogsources_ParsersKeepFields` trên mọi ca Windows của `content/parsers`; `TestSigma_DefenderFieldNames` | 43 |
+| `CanMatch` khớp với `MatchRow`: dòng nào khớp thì nhóm của nó thoả được | `FuzzCanMatch` | 43 |
 | Dịch cộng bỏ bằng tổng; ngưỡng 80% | `TestSigma_ReasonForEverySkip`, `content report` | 44 |
 | Tác giả trên cảnh báo và tin | `TestSigma_AuthorOnAlert` | 45 |
 | Rời nháp | `TestRuleDesk_SigmaLeavesDraftNeedsSample` | 45 |
@@ -529,7 +542,8 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 - TD-100: che bí mật trong XML làm hỏng tham chiếu số (có sẵn, tìm ra ở phép thử 5). Đã trả ngày 30/12/2026, trước ticket 44.
 - T-84 chưa có biện pháp.
 - Tỉ lệ 80% mới đo cho `process_creation` (99,2%); các loại khác đo ở ticket 44, dưới ngưỡng thì việc là thêm ánh xạ.
-- Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy.
+- Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy. Một tên sai thì luật vẫn dịch được và không bao giờ kêu; bảng tên có dấu cách của `windefend` là chỗ đã gặp.
+- Bản SigmaHQ đã ghim có một luật 295 KB (`driver_load_win_vuln_drivers.yml`), quá trần 64 KiB một mục của mục 5. Ticket 44 phải quyết: bỏ riêng mục đó kèm lý do, hay nâng trần. Để nguyên thì `sigma.Load` lỗi và kho trống.
 - Parser Windows chưa thử trên máy Windows thật (TD-79); số 4688 là đổi từ mẫu Sysmon.
 - Dạng header của pfSense và giờ của FortiGate: ticket 40 kiểm.
 - Bộ dịch không có bộ tham chiếu để so.

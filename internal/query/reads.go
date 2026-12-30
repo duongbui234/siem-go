@@ -80,7 +80,7 @@ func KnownField(name string) bool {
 	return ok
 }
 
-// storeColumn trả cột của kho tên name, kể cả dns_query mà câu không gọi tên được.
+// storeColumn trả cột của kho tên name: mọi trường của sự kiện, trừ cột đếm và đối tượng unmapped thô.
 func storeColumn(name string) (Field, bool) {
 	for f := FieldClassUID; f < NumFields; f++ {
 		if int(f) < len(fields) && f != FieldCount && f != FieldUnmapped && fields[f].name == name {

@@ -193,10 +193,6 @@ func eventDetail(rec query.Record, zone *time.Location) eventData {
 			d.Fields = append(d.Fields, oneValue(f.String(), showValue(f.String(), values[f])))
 		}
 	}
-	// dns_query không gọi tên được trong câu (ioc đọc nó), nên chỉ hiện.
-	if v := values[query.FieldDNSQuery]; v != "" {
-		d.Fields = append(d.Fields, oneValue("dns_query", eventValue{Text: printable(v)}))
-	}
 	for _, t := range []struct {
 		name string
 		at   time.Time

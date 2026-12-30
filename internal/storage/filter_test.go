@@ -145,7 +145,7 @@ func TestOrderBy_INV08(t *testing.T) {
 // hỏng, chỉ thấy lúc người dùng gõ.
 func TestColumns_EveryField(t *testing.T) {
 	t.Parallel()
-	for _, f := range append(query.Fields(), query.FieldDNSQuery, query.FieldUnmapped) {
+	for _, f := range append(query.Fields(), query.FieldUnmapped) {
 		if columns[f] == "" {
 			t.Errorf("trường %s không có cột", f)
 		}

@@ -1,0 +1,617 @@
+# Bảng nguồn log của bộ dịch Sigma (LLD 13 mục 3.3). Đây là dữ liệu: thêm một loại log là thêm một mục, không sửa mã.
+#
+# Khoá của một mục:
+#   logsource     logsource của Sigma, so đúng cả ba khoá product, category, service (khoá không viết là rỗng)
+#   filter        các điều kiện đứng đầu câu, nối bằng AND; điều kiện nào có OR thì tự bọc ngoặc
+#   entity        thực thể của cảnh báo (khoá entity của tệp luật)
+#   xml           log gốc là XML của Windows: "-" nghĩa là không có, và từ khoá chứa " ' < > & không tìm được
+#   passthrough   tên trường nào cũng tìm ở unmapped.<tên> (bộ đọc XML giữ đúng tên của Windows)
+#   unmapped      danh sách đóng các trường tìm ở unmapped.<tên>
+#   fields        trường tìm ở chỗ khác: to là các trường của siem-go (khớp một trong số đó là khớp); stem: true với
+#                 trường là phần đường dẫn đứng trước "?" của một URL
+#   moved         (chỉ với passthrough) trường mà parser chuyển vào cột ở một số mã sự kiện, không để lại trong unmapped;
+#                 to rỗng là cột đó câu tìm không đọc được
+#   unsearchable  trường có trong log nhưng chưa tìm được, kèm lý do
+#
+# Test TestLogsources_ParsersKeepFields chạy từng ca của content/parsers và đòi luật dịch khớp được, nên đổi parser mà
+# quên bảng này thì đỏ.
+
+sources:
+  # ---- Tạo tiến trình: Sysmon mã 1 và Security 4688 ----
+  - logsource: {product: windows, category: process_creation}
+    filter: ['class_uid=1007', 'unmapped.EventID IN (1, 4688)']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, FileVersion, Description, Product,
+      Company, OriginalFileName, CurrentDirectory, User, LogonGuid, LogonId, TerminalSessionId, IntegrityLevel, Hashes,
+      ParentProcessGuid, ParentCommandLine, ParentUser]
+    fields:
+      CommandLine: {to: [process.cmd_line]}
+      Image: {to: [unmapped.Image, unmapped.NewProcessName]}
+      ParentImage: {to: [unmapped.ParentImage, unmapped.ParentProcessName]}
+      Computer: {to: [device.hostname]}
+    unsearchable:
+      ProcessId: the parser stores it in process.pid, which queries cannot read
+      ParentProcessId: the parser stores it in process.parent_process.pid, which queries cannot read
+      GrandParentImage: no parser records the grandparent process
+
+  # ---- Các loại của Sysmon: kênh, mã sự kiện và danh sách trường của mã đó ----
+  - logsource: {product: windows, category: network_connection}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=3']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, Image, User, Protocol, Initiated,
+      SourceIsIpv6, SourceHostname, SourcePortName, DestinationIsIpv6, DestinationHostname, DestinationPortName]
+    fields:
+      Computer: {to: [device.hostname]}
+      SourceIp: {to: [src_endpoint.ip, unmapped.SourceIp]}
+      SourcePort: {to: [src_endpoint.port, unmapped.SourcePort]}
+      DestinationIp: {to: [dst_endpoint.ip, unmapped.DestinationIp]}
+      DestinationPort: {to: [dst_endpoint.port, unmapped.DestinationPort]}
+    unsearchable:
+      ProcessId: the parser stores it in actor.process.pid, which queries cannot read
+
+  - logsource: {product: windows, category: file_change}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=2']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, TargetFilename,
+      CreationUtcTime, PreviousCreationUtcTime, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: sysmon_status}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID IN (4, 16)']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, UtcTime, State, Version, SchemaVersion, Configuration,
+      ConfigurationFileHash]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: process_termination}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=5']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: driver_load}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=6']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ImageLoaded, Hashes, Signed, Signature,
+      SignatureStatus]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: image_load}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=7']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, ImageLoaded,
+      FileVersion, Description, Product, Company, OriginalFileName, Hashes, Signed, Signature, SignatureStatus, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: create_remote_thread}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=8']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, SourceProcessGuid, SourceProcessId, SourceImage,
+      TargetProcessGuid, TargetProcessId, TargetImage, NewThreadId, StartAddress, StartModule, StartFunction,
+      SourceUser, TargetUser]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: raw_access_thread}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=9']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, Device, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: process_access}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=10']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, SourceProcessGUID, SourceProcessId, SourceThreadId,
+      SourceImage, TargetProcessGUID, TargetProcessId, TargetImage, GrantedAccess, CallTrace, SourceUser, TargetUser]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: file_event}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=11']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, Image, TargetFilename,
+      CreationUtcTime, User]
+    fields: {Computer: {to: [device.hostname]}}
+    unsearchable:
+      ProcessId: the parser stores it in actor.process.pid, which queries cannot read
+
+  - logsource: {product: windows, category: registry_add}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=12',
+      'unmapped.EventType=CreateKey']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, ProcessId, Image,
+      TargetObject, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: registry_delete}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=12',
+      'unmapped.EventType IN (DeleteKey, DeleteValue)']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, ProcessId, Image,
+      TargetObject, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: registry_set}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=13']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, Image, TargetObject,
+      Details, User]
+    fields: {Computer: {to: [device.hostname]}}
+    unsearchable:
+      ProcessId: the parser stores it in actor.process.pid, which queries cannot read
+
+  - logsource: {product: windows, category: registry_rename}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=14']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, ProcessId, Image,
+      TargetObject, NewName, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  # Mã 12, 14 chưa có lớp nên đọc ProcessId được; mã 13 thì không, vì parser chuyển nó vào cột.
+  - logsource: {product: windows, category: registry_event}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID IN (12, 13, 14)']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, Image, TargetObject,
+      Details, NewName, User]
+    fields: {Computer: {to: [device.hostname]}}
+    unsearchable:
+      ProcessId: the parser stores it in actor.process.pid for registry value events, which queries cannot read
+
+  - logsource: {product: windows, category: create_stream_hash}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=15']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, TargetFilename,
+      CreationUtcTime, Hash, Contents, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: pipe_created}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID IN (17, 18)']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, ProcessGuid, ProcessId, PipeName, Image,
+      User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: wmi_event}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID IN (19, 20, 21)']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, EventType, UtcTime, Operation, User, EventNamespace, Name,
+      Query, Type, Destination, Consumer, Filter]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: dns_query}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=22']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, QueryName, QueryStatus, QueryResults,
+      Image, User]
+    fields: {Computer: {to: [device.hostname]}}
+    unsearchable:
+      ProcessId: the parser stores it in actor.process.pid, which queries cannot read
+
+  - logsource: {product: windows, category: file_delete}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=23']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, User, Image,
+      TargetFilename, Hashes, IsExecutable, Archived]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: process_tampering}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=25']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, Image, Type, User]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: file_delete_detected}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=26']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, User, Image,
+      TargetFilename, Hashes, IsExecutable]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: file_executable_detected}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=29']
+    entity: [device.hostname, user.name]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, RuleName, UtcTime, ProcessGuid, ProcessId, User, Image,
+      TargetFilename, Hashes]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: sysmon_error}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"', 'unmapped.EventID=255']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, UtcTime, ID, Description]
+    fields: {Computer: {to: [device.hostname]}}
+
+  # ---- PowerShell: chưa có ca parser nào (ticket 42), nên mọi trường của sự kiện nằm ở unmapped ----
+  - logsource: {product: windows, category: ps_script}
+    filter: ['unmapped.Channel IN ("Microsoft-Windows-PowerShell/Operational", "PowerShellCore/Operational")',
+      'unmapped.EventID=4104']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, MessageNumber, MessageTotal, ScriptBlockText, ScriptBlockId, Path]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: ps_module}
+    filter: ['unmapped.Channel IN ("Microsoft-Windows-PowerShell/Operational", "PowerShellCore/Operational")',
+      'unmapped.EventID=4103']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, ContextInfo, UserData, Payload]
+    fields: {Computer: {to: [device.hostname]}}
+
+  # Sự kiện của Windows PowerShell cũ ghi các <Data> không tên; bộ đọc nối chúng thành một trường "Data".
+  - logsource: {product: windows, category: ps_classic_start}
+    filter: ['unmapped.Channel="Windows PowerShell"', 'unmapped.EventID=400']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, Data]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: ps_classic_provider_start}
+    filter: ['unmapped.Channel="Windows PowerShell"', 'unmapped.EventID=600']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, Data]
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, category: ps_classic_script}
+    filter: ['unmapped.Channel="Windows PowerShell"', 'unmapped.EventID=800']
+    entity: [device.hostname]
+    xml: true
+    unmapped: [EventID, Provider_Name, Channel, Data]
+    fields: {Computer: {to: [device.hostname]}}
+
+  # ---- Kênh Windows theo service: qua thẳng ----
+  # Sự kiện 1102 (xoá nhật ký) không còn unmapped.Channel: parser chuyển nó vào log_name, câu tìm chưa đọc được.
+  - logsource: {product: windows, service: security}
+    filter: ['(unmapped.Channel="Security" OR (unmapped.EventID=1102 AND unmapped.Provider_Name="Microsoft-Windows-Eventlog"))']
+    entity: [device.hostname, user.name]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+    moved:
+      - {field: TargetUserName, to: user.name, events: [4624, 4625, 4720]}
+      - {field: SubjectUserName, to: user.name, events: [4688, 1102]}
+      - {field: IpAddress, to: src_endpoint.ip, events: [4624, 4625]}
+      - {field: IpPort, to: src_endpoint.port, events: [4624, 4625]}
+      - {field: CommandLine, to: process.cmd_line, events: [4688]}
+      - {field: NewProcessId, to: "", events: [4688]}
+      - {field: ProcessId, to: "", events: [4688]}
+      - {field: Computer, to: "", events: [4624, 4625]}
+      - {field: Channel, to: "", events: [1102]}
+
+  - logsource: {product: windows, service: sysmon}
+    filter: ['unmapped.Channel="Microsoft-Windows-Sysmon/Operational"']
+    entity: [device.hostname, user.name]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+    moved:
+      - {field: CommandLine, to: process.cmd_line, events: [1]}
+      - {field: SourceIp, to: src_endpoint.ip, events: [3]}
+      - {field: SourcePort, to: src_endpoint.port, events: [3]}
+      - {field: DestinationIp, to: dst_endpoint.ip, events: [3]}
+      - {field: DestinationPort, to: dst_endpoint.port, events: [3]}
+      - {field: ProcessId, to: "", events: [1, 3, 11, 13, 22]}
+      - {field: ParentProcessId, to: "", events: [1]}
+
+  - logsource: {product: windows, service: system}
+    filter: ['unmapped.Channel="System"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: application}
+    filter: ['unmapped.Channel="Application"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: powershell}
+    filter: ['unmapped.Channel IN ("Microsoft-Windows-PowerShell/Operational", "PowerShellCore/Operational")']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: powershell-classic}
+    filter: ['unmapped.Channel="Windows PowerShell"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: windefend}
+    filter: ['unmapped.Channel="Microsoft-Windows-Windows Defender/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    # XML của Defender đặt tên trường có dấu cách ("Threat Name") và bộ đọc đổi dấu cách thành "_", còn luật Sigma viết
+    # liền (ThreatName). Tìm cả hai cách viết: thiếu dòng nào thì luật dùng trường đó không bao giờ kêu mà không ai biết.
+    fields:
+      Computer: {to: [device.hostname]}
+      ActionName: {to: [unmapped.Action_Name, unmapped.ActionName]}
+      CategoryName: {to: [unmapped.Category_Name, unmapped.CategoryName]}
+      DetectionUser: {to: [unmapped.Detection_User, unmapped.DetectionUser]}
+      ErrorCode: {to: [unmapped.Error_Code, unmapped.ErrorCode]}
+      ErrorDescription: {to: [unmapped.Error_Description, unmapped.ErrorDescription]}
+      FeatureName: {to: [unmapped.Feature_Name, unmapped.FeatureName]}
+      NewValue: {to: [unmapped.New_Value, unmapped.NewValue]}
+      OldValue: {to: [unmapped.Old_Value, unmapped.OldValue]}
+      ProcessName: {to: [unmapped.Process_Name, unmapped.ProcessName]}
+      SeverityID: {to: [unmapped.Severity_ID, unmapped.SeverityID]}
+      SeverityName: {to: [unmapped.Severity_Name, unmapped.SeverityName]}
+      SourceName: {to: [unmapped.Source_Name, unmapped.SourceName]}
+      ThreatID: {to: [unmapped.Threat_ID, unmapped.ThreatID]}
+      ThreatName: {to: [unmapped.Threat_Name, unmapped.ThreatName]}
+
+  - logsource: {product: windows, service: taskscheduler}
+    filter: ['unmapped.Channel="Microsoft-Windows-TaskScheduler/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: wmi}
+    filter: ['unmapped.Channel="Microsoft-Windows-WMI-Activity/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: codeintegrity-operational}
+    filter: ['unmapped.Channel="Microsoft-Windows-CodeIntegrity/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: appxdeployment-server}
+    filter: ['unmapped.Channel="Microsoft-Windows-AppXDeploymentServer/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: appxpackaging-om}
+    filter: ['unmapped.Channel="Microsoft-Windows-AppxPackaging/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: appmodel-runtime}
+    filter: ['unmapped.Channel="Microsoft-Windows-AppModel-Runtime/Admin"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: applocker}
+    filter: ['unmapped.Channel IN ("Microsoft-Windows-AppLocker/MSI and Script", "Microsoft-Windows-AppLocker/EXE and DLL", "Microsoft-Windows-AppLocker/Packaged app-Deployment", "Microsoft-Windows-AppLocker/Packaged app-Execution")']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: bits-client}
+    filter: ['unmapped.Channel="Microsoft-Windows-Bits-Client/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: dns-client}
+    filter: ['unmapped.Channel="Microsoft-Windows-DNS Client Events/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: dns-server}
+    filter: ['unmapped.Channel="DNS Server"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: dns-server-analytic}
+    filter: ['unmapped.Channel="Microsoft-Windows-DNS-Server/Analytical"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: firewall-as}
+    filter: ['unmapped.Channel="Microsoft-Windows-Windows Firewall With Advanced Security/Firewall"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: msexchange-management}
+    filter: ['unmapped.Channel="MSExchange Management"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: iis-configuration}
+    filter: ['unmapped.Channel="Microsoft-IIS-Configuration/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: ntlm}
+    filter: ['unmapped.Channel="Microsoft-Windows-NTLM/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: security-mitigations}
+    filter: ['unmapped.Channel IN ("Microsoft-Windows-Security-Mitigations/Kernel Mode", "Microsoft-Windows-Security-Mitigations/User Mode")']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: shell-core}
+    filter: ['unmapped.Channel="Microsoft-Windows-Shell-Core/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: terminalservices-localsessionmanager}
+    filter: ['unmapped.Channel="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: smbclient-security}
+    filter: ['unmapped.Channel="Microsoft-Windows-SmbClient/Security"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: smbclient-connectivity}
+    filter: ['unmapped.Channel="Microsoft-Windows-SmbClient/Connectivity"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: smbserver-connectivity}
+    filter: ['unmapped.Channel="Microsoft-Windows-SMBServer/Connectivity"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: microsoft-servicebus-client}
+    filter: ['unmapped.Channel IN ("Microsoft-ServiceBus-Client/Admin", "Microsoft-ServiceBus-Client/Operational")']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: capi2}
+    filter: ['unmapped.Channel="Microsoft-Windows-CAPI2/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: certificateservicesclient-lifecycle-system}
+    filter: ['unmapped.Channel="Microsoft-Windows-CertificateServicesClient-Lifecycle-System/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: openssh}
+    filter: ['unmapped.Channel="OpenSSH/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: ldap}
+    filter: ['unmapped.Channel="Microsoft-Windows-LDAP-Client/Debug"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: driver-framework}
+    filter: ['unmapped.Channel="Microsoft-Windows-DriverFrameworks-UserMode/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: lsa-server}
+    filter: ['unmapped.Channel="Microsoft-Windows-LSA/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: diagnosis-scripted}
+    filter: ['unmapped.Channel="Microsoft-Windows-Diagnosis-Scripted/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: printservice-admin}
+    filter: ['unmapped.Channel="Microsoft-Windows-PrintService/Admin"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  - logsource: {product: windows, service: printservice-operational}
+    filter: ['unmapped.Channel="Microsoft-Windows-PrintService/Operational"']
+    entity: [device.hostname]
+    xml: true
+    passthrough: true
+    fields: {Computer: {to: [device.hostname]}}
+
+  # ---- Máy chủ web: apache, nginx sinh lớp HTTP Activity (4002) ----
+  # SigmaHQ viết cả đường dẫn lẫn tham số vào cs-uri-query và cs-uri-stem, nên cả hai tìm trên URL trọn vẹn.
+  - logsource: {category: dns}
+    filter: ['class_uid=4003']
+    # Log của máy chủ DNS thì client là src_endpoint.ip; Sysmon mã 22 thì chỉ có tên máy.
+    entity: [src_endpoint.ip, device.hostname]
+    fields:
+      query: {to: [query.hostname]}
+    unsearchable:
+      record_type: queries cannot read the DNS record type yet
+      answer: queries cannot read the DNS answer yet
+  - logsource: {category: webserver}
+    filter: ['class_uid=4002']
+    entity: [src_endpoint.ip]
+    fields:
+      cs-uri: {to: [http_request.url.url_string]}
+      c-uri: {to: [http_request.url.url_string]}
+      cs-uri-query: {to: [http_request.url.url_string]}
+      c-uri-query: {to: [http_request.url.url_string]}
+      cs-uri-stem: {to: [http_request.url.url_string], stem: true}
+      c-uri-stem: {to: [http_request.url.url_string], stem: true}
+      sc-status: {to: [http_response.code]}
+      c-ip: {to: [src_endpoint.ip]}
+      cs-username: {to: [user.name]}
+    unsearchable:
+      cs-method: queries cannot read the HTTP method yet (TD-78)
+      cs-user-agent: queries cannot read the user agent yet
+      c-useragent: queries cannot read the user agent yet
+      cs-referer: queries cannot read the referrer yet
+      cs-referrer: queries cannot read the referrer yet

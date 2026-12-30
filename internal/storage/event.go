@@ -22,7 +22,7 @@ func (e *Events) Event(ctx context.Context, at time.Time, id string, sources que
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 
-	fields := append(query.Fields(), query.FieldDNSQuery, query.FieldUnmapped)
+	fields := append(query.Fields(), query.FieldUnmapped)
 	var (
 		t      translator
 		b      strings.Builder

@@ -337,7 +337,7 @@ Những chỗ bảng không nói hết (ticket 18 làm):
 
 Mỗi phép so mới là một nút mới của cây cú pháp; `writeExpr` in được mọi nút, và `FuzzCompile` kiểm in rồi biên dịch lại ra cùng cây. Câu của giai đoạn 1 ra đúng cây cũ.
 
-**Trường động** (`unmapped.*`, cột do `eval`, `rex`, `stats` tạo) được cấp số `Field` từ 64 lúc biên dịch (`Plan.Extra`); giá trị nằm ở ô riêng không xuất của `Row`, mỗi ô là một danh sách, còn trường của kho vẫn là mảng `Row.Values` để vòng lọc không cấp phát. Kho đọc `unmapped_json` thô và `dns_query` qua hai cột ẩn mà câu không gọi tên được; `query` là nơi duy nhất tách JSON.
+**Trường động** (`unmapped.*`, cột do `eval`, `rex`, `stats` tạo) được cấp số `Field` từ 64 lúc biên dịch (`Plan.Extra`); giá trị nằm ở ô riêng không xuất của `Row`, mỗi ô là một danh sách, còn trường của kho vẫn là mảng `Row.Values` để vòng lọc không cấp phát. Kho đọc `unmapped_json` thô qua một cột ẩn mà câu không gọi tên được; `query` là nơi duy nhất tách JSON. (`dns_query` từng ẩn như vậy, nay là trường `query.hostname`, ADR-0057.)
 
 ### 3.6 Ngôn ngữ: `eval`, `where` và hàm
 
@@ -632,7 +632,7 @@ Luật không còn biên dịch được thì không có nút, chỉ có câu n�
 
 `/events/{event_id}?time=2026-12-20T09:03:50.123Z` đọc `WHERE toStartOfHour(time) = toStartOfHour({t}) AND time = {t} AND event_id = {id} AND <nguồn> ORDER BY ingest_time DESC LIMIT 1`. Khoá sắp xếp mở đầu bằng `toStartOfHour(time)`, nhưng ClickHouse 26.8 **không** tự suy điều kiện trên cột đó từ `time = {t}`: đo trên 200.000 dòng trải 100 giờ, thiếu dòng này kho đọc 56.192 dòng, có nó thì không quá 16.384 (`TestEvent_ReadsOnlyItsHour`). Không có `time` thì 400; mã sai dạng, không có hay ngoài phạm vi là cùng một 404; hai bản trong kho hiện một lần. Đọc một sự kiện không ghi dòng kiểm toán, như đọc trang kết quả.
 
-Trang có log gốc, mọi trường đã chuẩn hoá, `dns_query` (chỉ xem: không gọi tên được trong câu), `unmapped`, và các cột chỉ để xem (`received_at`, `ingest_time`, `source_auth`, `parser_version`, `ocsf_version`, `http_url`, `http_status`, toạ độ hai đầu và `geo_version`; nước thành trường tìm được ở [LLD 11d](11d-geoip.md)). Mỗi giá trị gọi tên được là liên kết `/search?q=trường=giá trị` (chỉ điền sẵn, người bấm tự chạy), trừ khi giá trị có ký tự giấu mặt hay byte hỏng, câu dài hơn 2 KiB, hay câu in ra không biên dịch lại đúng một phép bằng (`query.Equals`; tên khoá `unmapped` cũng do người gửi log đặt). Ký tự điều khiển, đảo chiều, byte hỏng hiện thành `⟨U+XXXX⟩`, `⟨\xNN⟩`; NUL đổi trước khi vào mẫu vì `html/template` tự đổi nó thành U+FFFD. Trong bảng kết quả, ô giờ là liên kết tới trang sự kiện khi bảng có cả cột `time` và `event_id`.
+Trang có log gốc, mọi trường đã chuẩn hoá (cả `query.hostname`), `unmapped`, và các cột chỉ để xem (`received_at`, `ingest_time`, `source_auth`, `parser_version`, `ocsf_version`, `http_url`, `http_status`, toạ độ hai đầu và `geo_version`; nước thành trường tìm được ở [LLD 11d](11d-geoip.md)). Mỗi giá trị gọi tên được là liên kết `/search?q=trường=giá trị` (chỉ điền sẵn, người bấm tự chạy), trừ khi giá trị có ký tự giấu mặt hay byte hỏng, câu dài hơn 2 KiB, hay câu in ra không biên dịch lại đúng một phép bằng (`query.Equals`; tên khoá `unmapped` cũng do người gửi log đặt). Ký tự điều khiển, đảo chiều, byte hỏng hiện thành `⟨U+XXXX⟩`, `⟨\xNN⟩`; NUL đổi trước khi vào mẫu vì `html/template` tự đổi nó thành U+FFFD. Trong bảng kết quả, ô giờ là liên kết tới trang sự kiện khi bảng có cả cột `time` và `event_id`.
 
 ## 4. Dữ liệu
 

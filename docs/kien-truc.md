@@ -167,7 +167,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
-| `sigma` | Dịch luật Sigma sang truy vấn, kèm lý do khi không dịch được | mới (03) |
+| `sigma` | Dịch một luật Sigma sang câu truy vấn và tệp luật của siem-go, kèm lý do khi không dịch được. Bảng nguồn log là dữ liệu nhúng trong gói ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md) mục 3.3). Không I/O. Chưa nơi nào gọi: kho luật đi kèm là ticket 44 | có |
 | `dashboard` | Trang từ tệp YAML, ô, biến, kết quả dùng chung theo quyền và làn chạy riêng. Mỗi ô là một truy vấn đi qua `search.Reader`, không có đường đọc riêng. Bảng kết quả do `web` vẽ thành SVG; độ phủ ATT&CK (ticket 46) chưa có | có |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; tài khoản khẩn cấp (báo ra ngoài qua hàm mà `app` nối vào); đăng nhập qua nhà cung cấp OIDC (lượt, vai trò theo nhóm). Gói con `auth/oidcclient` nói chuyện với nhà cung cấp và kiểm ID token; `auth` chỉ thấy interface `Provider`, `app` nối hai bên | có |
@@ -292,7 +292,7 @@ Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
 1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
 2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test. Chỉ `platform/s3x` import `minio-go`, kể cả trong test, và gói đó không có hàm xoá (T-34).
-3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại.
+3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại. `sigma` cũng chỉ import `query`, không gọi mạng.
 4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.
 5. `match` không import `ingest`, `storage`, `sink` hay `detect`: `app` đưa vào phép giải bản ghi và tập luật đã biên dịch.
 6. `enrich`, `sigma` và `parsergen` không gọi mạng. Việc tải tệp đi qua một bộ chặn địa chỉ nội bộ (`platform/egress`, T-37) và nằm ở nơi cần tệp: `geoupdate` chạy trong `normalizer`, vì tệp GeoIP phải ở trên máy tra nó ([ADR-0051](adr/0051-normalizer-tu-tai-tep-geoip.md), còn đề xuất); `lookup` tải danh sách ở `jobs`.

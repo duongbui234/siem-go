@@ -214,6 +214,20 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/snapshot
             - github.com/duongbui234/siem-go/internal/platform
+        # sigma đọc tệp luật của bên thứ ba và chỉ dịch ra chữ: không biết kho, không gọi mạng (kien-truc mục 3, LLD 13).
+        sigma:
+          files: ["**/internal/sigma/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "sigma chỉ dịch ra câu của query; detect và content gọi nó, không ngược lại (LLD 13)"
+            - pkg: github.com/jackc/pgx
+              desc: "sigma không làm I/O"
+            - pkg: net/http
+              desc: "sigma không gọi mạng; ai cần tải tệp luật thì đưa byte vào"
+          allow:
+            - github.com/duongbui234/siem-go/internal/sigma
+            - github.com/duongbui234/siem-go/internal/query
         # match đọc log do người ngoài viết và chạy luật trên đó: không biết kho nào. app đưa vào phép giải bản ghi và
         # tập luật đã biên dịch (LLD 12 mục 4).
         match:

@@ -127,6 +127,7 @@ func (g generator) comparison() string {
 	stringFields := []query.Field{
 		query.FieldUserName, query.FieldUserName, query.FieldRawData, query.FieldDeviceHostname, query.FieldProcessName,
 		query.FieldProcessCmdLine, query.FieldSourceID, query.FieldParser, query.FieldParseError, query.FieldHTTPURL,
+		query.FieldDNSQuery,
 	}
 	f := pick(g.Rand, stringFields)
 	switch g.IntN(12) {

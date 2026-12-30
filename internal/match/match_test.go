@@ -55,7 +55,7 @@ func TestEventRow_EveryField_INV08(t *testing.T) {
 	t.Parallel()
 	var row query.Row
 	match.EventRow(&row, full())
-	for _, f := range append(query.Fields(), query.FieldDNSQuery, query.FieldUnmapped) {
+	for _, f := range append(query.Fields(), query.FieldUnmapped) {
 		if row.Values[f] == "" {
 			t.Errorf("trường %s (%d) bỏ trống dù sự kiện có đủ cột", f, f)
 		}
