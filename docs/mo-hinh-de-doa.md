@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, TD-100):** T-39: bước che đọc cả tham chiếu ký tự (`&#34;`, `&#x22;`) trong XML; trước đó mật khẩu bọc bằng chúng lọt vào kho. Sự kiện đã vào kho không được che lại (`TestMaskXML_KeepsReferences_TD100`).
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 38):** thêm T-84 tới T-88 cho đợt C ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md)). Trừ T-84, mô tả đường **chưa có trong mã**; cột biện pháp và test là việc phải làm, không phải điều đã có.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 32, nửa đầu):** mã tải và kiểm một danh sách IP xấu đã có (`lookup.Feed.Fetch`), **chưa nối vào đâu** nên chưa có đường ra mới. T-36: ngưỡng IPv6 là `/24`. T-37: bài thử của đường này. Ai ghi được bảng từ dữ liệu tải về chờ [ADR-0056](adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md).

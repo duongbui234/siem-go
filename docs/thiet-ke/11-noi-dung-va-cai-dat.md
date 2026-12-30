@@ -304,7 +304,7 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 - **`-` là rỗng:** Windows ghi vậy cho "không có". Cổng 0 cũng bỏ, để không có `src_endpoint` rỗng.
 - **Không mất trường:** trường mà `set` của ca khớp không đọc thì vào `unmapped`. Loại sự kiện chưa có ca thành Base Event mà mọi trường vẫn ở `unmapped`, nên `unmapped.EventID=4672` tìm được. Loại chưa có ca của **đúng kênh** tệp nhận thì không có `parse_error` (ca lớp 0 cuối tệp, mục 3.12).
 - **Ký tự XML cấm** (byte điều khiển, byte không phải UTF-8, `&#1;`) được thay bằng U+FFFD trước khi đọc: người chạy lệnh đặt được chúng vào dòng lệnh, và không thay thì cả sự kiện thành Base Event.
-- **Che bí mật** trong XML làm theo từng đoạn chữ giữa hai thẻ (mục 3.6): che cả dòng thì một dấu nháy không đóng nuốt tới hết dòng và làm hỏng XML. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành `&quot;`. `<Data Name='…password'>` che cả giá trị.
+- **Che bí mật** trong XML làm theo từng đoạn chữ giữa hai thẻ (mục 3.6): che cả dòng thì một dấu nháy không đóng nuốt tới hết dòng và làm hỏng XML. Đoạn có thực thể hay tham chiếu ký tự (`&quot;`, `&#34;`, `&#x22;`) được giải rồi mới tìm bí mật, còn chỗ che được thay thẳng trên byte gốc, nên mọi byte khác của `raw_data` giữ nguyên (TD-100). `<Data Name='…password'>` che cả giá trị.
 
 `windows-security` 1.1.0:
 

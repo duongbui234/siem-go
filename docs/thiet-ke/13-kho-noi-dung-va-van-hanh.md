@@ -526,7 +526,7 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 
 ## 11. Nợ và việc còn mở
 
-- TD-100: che bí mật trong XML làm hỏng tham chiếu số (có sẵn, tìm ra ở phép thử 5). Nên sửa trước ticket 44, vì nó ảnh hưởng luật tìm dấu nháy.
+- TD-100: che bí mật trong XML làm hỏng tham chiếu số (có sẵn, tìm ra ở phép thử 5). Đã trả ngày 30/12/2026, trước ticket 44.
 - T-84 chưa có biện pháp.
 - Tỉ lệ 80% mới đo cho `process_creation` (99,2%); các loại khác đo ở ticket 44, dưới ngưỡng thì việc là thêm ánh xạ.
 - Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy.

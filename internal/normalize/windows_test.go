@@ -44,6 +44,7 @@ func TestProcess_WindowsXML_T39_T81(t *testing.T) {
 		{name: "không có bí mật", cmdline: "tool.exe a &amp; b &lt;x", cmd: "tool.exe a & b <x"},
 		{name: "nháy không đóng", cmdline: `tool.exe password="s3cret-one`, hidden: []string{"s3cret-one"}, cmd: `tool.exe password="***`},
 		{name: "nháy viết thành thực thể", cmdline: "tool.exe --password &quot;s3cret two&quot; /q", hidden: []string{"s3cret two"}, cmd: `tool.exe --password "***" /q`},
+		{name: "nháy viết thành tham chiếu số", cmdline: "&#34;tool.exe&#34; --password &#x22;s3cret four&#x22; /q", hidden: []string{"s3cret four"}, cmd: `"tool.exe" --password "***" /q`},
 		{name: "khoá trước thẻ đóng", cmdline: "tool.exe token=", cmd: "tool.exe token="},
 		{name: "nháy mở ngay trước thẻ đóng", cmdline: "tool.exe password='", cmd: "tool.exe password='"},
 		{

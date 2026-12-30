@@ -194,3 +194,75 @@ if m, ok := p.(parsers.Masker); ok { // *decl.Program có Mask; parser syslog vi
 Ở TypeScript bạn kiểm bằng `'mask' in p`; Go kiểm theo tập phương thức, và có kiểu. Bẫy: bọc `p` trong một struct nhúng interface `parsers.Parser` thì `Mask` **mất**, vì chỉ phương thức của interface được nhúng mới đi theo. Test của ticket này vấp đúng chỗ đó, nên `renamed` nhúng `*decl.Program`.
 
 **Trần che cả phần còn lại.** `FindAllSubmatchIndex(line, 65)` trả nhiều nhất 65 chỗ. Tới chỗ thứ 65 thì không đoán nữa mà che hết: khi một trần liên quan tới bí mật, chạm trần phải ngả về phía an toàn.
+
+## 9. Che trong XML mà không làm hỏng phần còn lại (TD-100)
+
+Dòng XML của Windows viết dấu nháy theo nhiều cách: `&quot;`, `&#34;`, `&#x22;`. Bản đầu của bước che giải năm thực thể có tên, che, rồi **mã hoá lại cả đoạn**. Nó không biết `&#34;`, nên chữ `&` đầu tiên bị mã hoá thành `&amp;` và kho giữ nguyên chữ `&#34;` thay cho dấu nháy. Tệ hơn: trong `--password &#x22;s3cret&#x22;` giá trị mở đầu bằng `&`, một dấu phân cách, nên bước che thấy giá trị rỗng và **mật khẩu vào kho nguyên vẹn**.
+
+```sh
+go test -run 'TD100|WindowsXML' ./internal/normalize/
+```
+
+### Đi theo một đoạn chữ
+
+[`maskText`](../../../internal/normalize/secrets.go) nhận đoạn chữ giữa hai thẻ:
+
+```go
+// text = `&#34;tool&#34; password=x`                                    (25 byte)
+plain, at := decodeXML(text) // plain = `"tool" password=x`              (17 byte)
+                             // at    = [0 5 6 7 8 9 14 15 … 23 24 25]   at[i]: byte i của plain bắt đầu ở đâu trong text
+edits := findSecrets(plain)  // [{from:16 to:17 with:***}]               vị trí tính trên plain
+edits[0] = edit{at[16], at[17], "***"} // {24, 25, ***}                  đổi sang vị trí trên text
+return splice(text, edits)   // `&#34;tool&#34; password=***`            chỉ byte 24 đổi
+```
+
+Ý chính: **đọc trên bản đã giải, viết trên byte gốc**. Bảng `at` là cầu nối giữa hai hệ toạ độ. Cả hai tham chiếu `&#34;` không nằm trong đoạn nào của `edits`, nên được chép nguyên.
+
+`at` dài hơn `plain` một phần tử: `at[len(plain)] = len(text)`, để một chỗ che ăn tới cuối đoạn vẫn đổi được `to`. Mép của một chỗ che luôn nằm ở byte ASCII hay ở cuối, nên không bao giờ rơi vào giữa một tham chiếu.
+
+### Khái niệm Go mới: `utf8.AppendRune`
+
+```go
+plain = utf8.AppendRune(plain, code) // code = 0x111 → thêm 2 byte: "đ"
+for len(at) < len(plain) {           // cả hai byte cùng trỏ về chỗ tham chiếu bắt đầu
+	at = append(at, i)
+}
+```
+
+Một `rune` là mã ký tự (`int32`), còn `[]byte` giữ UTF-8, nên một ký tự dài 1 tới 4 byte. `AppendRune` mã hoá và nối thêm; mã không phải ký tự thật (surrogate `0xD800`, quá `0x10FFFF`) thành `U+FFFD`. JavaScript dùng UTF-16 nên `"đ".length` là 1, còn `len("đ")` trong Go là 2.
+
+`decodeXML` không dùng `strings.NewReplacer` như bản cũ: `Replacer` trả chuỗi mới mà không nói byte nào đến từ đâu.
+
+### Hai bộ giải phải đọc giống nhau
+
+Kho lưu chữ mà `encoding/xml` giải; bước che tìm bí mật trên chữ mà `decodeXML` giải. Chỗ hai bên lệch nhau là chỗ bí mật lọt. `FuzzDecodeXML_TD100` cho hai bên đọc cùng một đoạn ngẫu nhiên rồi so. Đây là **differential fuzzing**: không cần biết đáp án đúng, chỉ cần một bản đối chiếu.
+
+Vì vậy `xmlReference` không đặt trần độ dài cho chuỗi số: `&#00000000000000000034;` là dấu nháy hợp lệ, trần 16 byte thì người gửi thêm vài số 0 là qua được bước che.
+
+### Vì sao không làm cách khác
+
+**Thêm `&#…;` vào bản giải cũ rồi vẫn mã hoá lại.** Sửa được dấu nháy, nhưng việc mã hoá vẫn không đảo được việc giải: `&#34;` ra `&quot;`, `"` viết thẳng ra `&quot;`, `&nbsp;` ra `&amp;nbsp;`. `raw_data` phải là dòng đã nhận (ADR-0040), chỉ khác ở chỗ bí mật.
+
+**Giải bằng `encoding/xml` cả dòng rồi dựng lại XML.** Mất toàn bộ cách viết gốc, và một dòng XML hỏng thì không che được gì.
+
+### Thử phá
+
+Đã thử cả hai ngày 30/12/2026:
+
+1. Trong `maskText`, trả `xmlEncoder.Replace(string(splice(plain, edits)))` thay cho `splice(text, …)`. Tám ca của `TestMaskXML_KeepsReferences_TD100` đỏ.
+2. Trong `xmlReference`, đổi `i < len(b)` thành `i < min(len(b), 16)`. Ca "số 0 đứng đầu dài tuỳ ý" và "mã quá lớn" đỏ.
+
+Một phép thử **không** đỏ, và cho biết một điều: bản đầu đổi mã cấm (`&#0;`) thành `U+FFFD`; bỏ nhánh đó đi mọi test vẫn xanh, vì không mã cấm nào là dấu phân cách. Nhánh đó là mã chết nên đã xoá.
+
+### Tự kiểm
+
+1. Vì sao `at` cần cho mọi byte của một ký tự nhiều byte, không chỉ byte đầu?
+2. `password=abc&#38;def` bị che thành gì, vì sao?
+
+<details>
+<summary>Đáp án</summary>
+
+1. Vì `edits` đánh chỉ số theo byte của `plain`. Thiếu một phần tử cho mỗi byte thì `at[e.from]` trỏ lệch ngay sau ký tự đó.
+2. `password=***&#38;def`: giải ra `abc&def`, mà `&` kết thúc một giá trị (để `?password=abc&x=1` trong URL giữ được `x=1`). Che theo mẫu, không phải che hết.
+
+</details>

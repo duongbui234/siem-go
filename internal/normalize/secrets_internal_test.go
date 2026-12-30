@@ -3,6 +3,8 @@ package normalize
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,10 +85,13 @@ func TestMaskSecrets_Linear_T09(t *testing.T) {
 	for _, piece := range []string{
 		"password=", `password="`, "PWD=/", "--token ", "--token '", "bearer ", "://a:b@", "authorization=bearer ",
 		"a:", `"token":`, "-", " ", "password=***", `token="***"`, `{"secret":`,
+		// Đoạn chữ của XML còn đi qua bộ giải tham chiếu.
+		"&#", "&#x", "&#1", "&amp;", "&#34;",
 	} {
 		line := []byte(strings.Repeat(piece, 256<<10/len(piece)))
 		start := time.Now()
 		maskSecrets(line)
+		maskXML([]byte("<Event><Data>" + string(line) + "</Data></Event>"))
 		if took := time.Since(start); took > 2*time.Second {
 			t.Errorf("dòng lặp %q mất %s", piece, took)
 		}
@@ -120,6 +125,81 @@ func FuzzMaskSecrets_T39(f *testing.F) {
 	})
 }
 
+// TestMaskXML_KeepsReferences_TD100: che một đoạn chữ của XML chỉ được đổi đúng các byte của bí mật. Trước đây đoạn đó
+// được giải năm thực thể có tên rồi mã hoá lại cả đoạn, nên "&#34;" thành "&amp;#34;" và kho mang chữ "&#34;" thay cho
+// dấu nháy (TD-100); tệ hơn, "password=&#34;x&#34;" không bị che chút nào vì giá trị trông như rỗng.
+func TestMaskXML_KeepsReferences_TD100(t *testing.T) {
+	cases := []struct{ name, text, want string }{
+		{"tham chiếu thập phân giữ nguyên", `&#34;tool.exe&#34; password=x`, `&#34;tool.exe&#34; password=***`},
+		{"tham chiếu thập lục phân giữ nguyên", `&#x22;C:\a&#x22; --password &#x22;s3cret two&#x22; /q`, `&#x22;C:\a&#x22; --password &#x22;***&#x22; /q`},
+		{"mật khẩu trong nháy viết bằng tham chiếu", `tool password=&#34;hunter2&#34;`, `tool password=&#34;***&#34;`},
+		{"tên khoá viết bằng tham chiếu", `pass&#119;ord=abc123`, `pass&#119;ord=***`},
+		{"số 0 đứng đầu dài tuỳ ý", `password=&#00000000000000000034;hunter2&#00000000000000000034;`, `password=&#00000000000000000034;***&#00000000000000000034;`},
+		{
+			"thứ không phải tham chiếu giữ nguyên", `a & b &nbsp; &#; &#x; &#xZZ; &#X22; & password=abc`,
+			`a & b &nbsp; &#; &#x; &#xZZ; &#X22; & password=***`,
+		},
+		{"thực thể có tên và nháy viết thẳng", `&quot;x&quot; &apos;y&apos; "z" 'w' password=abc`, `&quot;x&quot; &apos;y&apos; "z" 'w' password=***`},
+		{"mã cấm vẫn là một ký tự của giá trị", `password=&#0;abc`, `password=***`},
+		{"mã quá lớn vẫn là một ký tự của giá trị", `password=&#99999999999999999999;abc`, `password=***`},
+		{"& kết thúc một chữ như trong URL", `password=abc&#38;def`, `password=***&#38;def`},
+		{"JSON số cần thêm nháy", `{&quot;password&quot;: 12345}`, `{&quot;password&quot;: &quot;***&quot;}`},
+		{name: "không có gì để che", text: `&#34;tool.exe&#34; &amp; &#x3C;x`},
+		{name: "đã che", text: `password=&#34;***&#34;`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			const head, tail = `<Event><EventData><Data Name='CommandLine'>`, `</Data></EventData></Event>`
+			want := tc.want
+			if want == "" {
+				want = tc.text
+			}
+			got, changed := maskXML([]byte(head + tc.text + tail))
+			if string(got) != head+want+tail {
+				t.Fatalf("maskXML(%q)\n  = %q\nmuốn %q", tc.text, got, head+want+tail)
+			}
+			if changed != (want != tc.text) {
+				t.Errorf("báo có che = %v", changed)
+			}
+			if again, _ := maskXML(got); !bytes.Equal(again, got) {
+				t.Errorf("che lần hai còn đổi: %q", again)
+			}
+		})
+	}
+}
+
+// FuzzMaskXML_TD100: XML do người lạ viết. Che không được panic, không được sửa dòng vào, không được làm hỏng UTF-8 và
+// chạy lại không đổi gì thêm. Không đòi "chỉ đổi giá trị" bằng một phép so riêng: bản thử đó sẽ là một bộ đọc XML thứ
+// hai, còn bảng ca ở trên đã khoá từng dạng.
+func FuzzMaskXML_TD100(f *testing.F) {
+	for _, seed := range []string{
+		`<Event><Data Name='CommandLine'>&#34;tool.exe&#34; password=x</Data></Event>`,
+		`<Event><Data>&#x22;password&#x22;:&#x22;a b&#x22;</Data></Event>`,
+		`<Event><Data>password=&#0;&#55296;&#99999999999;</Data></Event>`,
+		`<Event><Data Name='NewPassword'>&#42;</Data></Event>`,
+		`<Event>&#&#x&;password=&`,
+		`<Event><Data>pwd&#61;abc token:&quot;x</Data>`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, line []byte) {
+		original := bytes.Clone(line)
+		got, changed := maskXML(line)
+		if !bytes.Equal(line, original) {
+			t.Fatal("sửa dòng đầu vào")
+		}
+		if !changed && !bytes.Equal(got, original) {
+			t.Fatalf("báo không che mà dòng đổi: %q → %q", line, got)
+		}
+		if utf8.Valid(line) && !utf8.Valid(got) {
+			t.Fatalf("UTF-8 hỏng: %q → %q", line, got)
+		}
+		if again, _ := maskXML(got); !bytes.Equal(again, got) {
+			t.Fatalf("che lần hai còn đổi: %q → %q → %q", line, got, again)
+		}
+	})
+}
+
 // BenchmarkMaskSecrets đo giá mà mọi dòng log phải trả.
 func BenchmarkMaskSecrets(b *testing.B) {
 	line := []byte("<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2")
@@ -127,4 +207,32 @@ func BenchmarkMaskSecrets(b *testing.B) {
 	for b.Loop() {
 		maskSecrets(line)
 	}
+}
+
+// FuzzDecodeXML_TD100: bộ giải của bước che phải đọc đúng chữ mà parser đọc, vì chỗ hai bên lệch nhau là chỗ bí mật lọt:
+// bước che thấy một giá trị, kho lại lưu một giá trị khác. Đối chiếu với encoding/xml trên mọi đoạn chữ mà encoding/xml
+// nhận; đoạn nó từ chối thì sự kiện thành Base Event và không có cột nào để so.
+func FuzzDecodeXML_TD100(f *testing.F) {
+	for _, seed := range []string{
+		`&#34;a&#x22;`, `&lt;&gt;&amp;&quot;&apos;`, `&#000000034;`, `&#55296;`, `&#x10FFFF;`, `a&amp;#34;b`, `đặng &#273;`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		// "<" mở thẻ, "\r" bị XML chuẩn hoá thành "\n", "]]>" bị cấm trong chữ: ba thứ đó không phải việc của bộ giải.
+		if !utf8.ValidString(text) || strings.ContainsAny(text, "<\r") || strings.Contains(text, "]]>") {
+			t.Skip()
+		}
+		var want string
+		if err := xml.Unmarshal([]byte("<a>"+text+"</a>"), &want); err != nil {
+			t.Skip()
+		}
+		plain, at := decodeXML([]byte(text))
+		if string(plain) != want {
+			t.Fatalf("decodeXML(%q) = %q, encoding/xml = %q", text, plain, want)
+		}
+		if len(at) != len(plain)+1 || at[len(plain)] != len(text) || !slices.IsSorted(at) {
+			t.Fatalf("bảng vị trí sai cho %q: %v", text, at)
+		}
+	})
 }

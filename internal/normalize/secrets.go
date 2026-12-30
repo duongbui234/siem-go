@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 )
@@ -67,11 +68,15 @@ func maskPayload(line []byte) ([]byte, bool) {
 	return maskSecrets(line)
 }
 
-// Năm thực thể có sẵn của XML, để giải trước khi che và viết lại sau khi che.
-var (
-	xmlDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&")
-	xmlEncoder = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
-)
+// xmlEncoder viết chữ thay thế của một chỗ che trong đoạn chữ XML. Chỉ chữ thay thế đi qua nó, phần còn lại của đoạn giữ
+// nguyên từng byte.
+var xmlEncoder = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
+
+// xmlEntities là năm thực thể có sẵn của XML, phần đứng sau "&". XML phân biệt hoa thường, nên chỉ đúng chữ thường.
+var xmlEntities = []struct {
+	name string
+	to   byte
+}{{"lt;", '<'}, {"gt;", '>'}, {"quot;", '"'}, {"apos;", '\''}, {"amp;", '&'}}
 
 // registryPasswords là đuôi (chữ thường) của các giá trị registry mà chính Windows giữ mật khẩu ở dạng đọc được: tự đăng
 // nhập của Winlogon. Danh sách đích danh chứ không xét theo đuôi "password": giấu mọi giá trị có tên như vậy thì kẻ tấn
@@ -86,9 +91,10 @@ func registryPassword(target []byte) bool {
 
 // maskXML che từng đoạn chữ giữa hai thẻ, nên một chỗ che không bao giờ ăn qua thẻ: che cả dòng thì "password=\"" không
 // đóng nháy trong một dòng lệnh nuốt mọi thứ tới hết dòng, XML hỏng, và người chạy lệnh giấu được tiến trình của mình
-// khỏi mọi luật. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành &quot;; chỉ đoạn nào bị che mới
-// được viết lại. Phần tử <Data Name='…'> có tên là khoá bí mật thì che cả giá trị. Sự kiện đặt giá trị registry (Sysmon
-// 13) viết mật khẩu ở Details mà tên khoá lại nằm ở TargetObject đứng trước, nên Details của nó được che theo đó.
+// khỏi mọi luật. Đoạn có thực thể được giải rồi mới tìm bí mật, vì Windows viết dấu nháy thành &quot;, nhưng chỗ che
+// được thay thẳng trên byte gốc (TD-100), nên mọi byte ngoài giá trị bí mật giữ nguyên từng chữ. Phần tử <Data Name='…'>
+// có tên là khoá bí mật thì che cả giá trị. Sự kiện đặt giá trị registry (Sysmon 13) viết mật khẩu ở Details mà tên khoá
+// lại nằm ở TargetObject đứng trước, nên Details của nó được che theo đó.
 func maskXML(line []byte) ([]byte, bool) {
 	var out []byte
 	last := 0 // byte đầu tiên của line chưa chép sang out
@@ -131,7 +137,12 @@ func maskXML(line []byte) ([]byte, bool) {
 	return append(out, line[last:]...), true
 }
 
-// maskText che một đoạn chữ của XML. secret nghĩa là cả đoạn là giá trị của một khoá bí mật.
+// maskText che một đoạn chữ của XML cho maskXML. secret nghĩa là cả đoạn là giá trị của một khoá bí mật. ok = false là
+// không có gì để che, và khi đó người gọi giữ nguyên đoạn. Không sửa text.
+//
+// Bí mật được tìm trên bản đã giải (đúng chữ parser sẽ đọc) nhưng chỗ che được thay trên byte gốc. Cách ngược lại (che bản
+// đã giải rồi mã hoá cả đoạn) đã loại: mã hoá không đảo được việc giải, nên "&#34;" thành chữ "&#34;" trong kho, nháy
+// viết thẳng thành "&quot;", và mọi thứ bộ giải không hiểu bị thoát hai lần (TD-100).
 func maskText(text []byte, secret bool) ([]byte, bool) {
 	if secret {
 		if !worthMasking(strings.TrimSpace(string(text))) {
@@ -143,11 +154,89 @@ func maskText(text []byte, secret bool) ([]byte, bool) {
 		out, ok := maskSecrets(text)
 		return out, ok
 	}
-	out, ok := maskSecrets([]byte(xmlDecoder.Replace(string(text))))
-	if !ok {
+	plain, at := decodeXML(text)
+	edits := findSecrets(plain)
+	if len(edits) == 0 {
 		return nil, false
 	}
-	return []byte(xmlEncoder.Replace(string(out))), true
+	for i, e := range edits {
+		// Mép của một chỗ che luôn nằm ở byte ASCII hay ở cuối chuỗi, nên không cắt ngang một tham chiếu.
+		edits[i] = edit{at[e.from], at[e.to], xmlEncoder.Replace(e.with)}
+	}
+	return splice(text, edits), true
+}
+
+// decodeXML giải năm thực thể có sẵn và mọi tham chiếu ký tự của một đoạn chữ XML, để bước tìm bí mật đọc đúng chữ mà
+// parser sẽ đọc. at dài len(plain)+1: at[i] là byte của text nơi đơn vị sinh ra plain[i] bắt đầu (một đơn vị là một byte
+// thường hay cả một tham chiếu), và phần tử cuối là len(text), nên đoạn [a, b) của plain ứng với [at[a], at[b]) của text.
+// Thứ không phải tham chiếu (kể cả "&nbsp;") giữ nguyên. Một lượt đọc, không sửa text.
+func decodeXML(text []byte) (plain []byte, at []int) {
+	plain, at = make([]byte, 0, len(text)), make([]int, 0, len(text)+1)
+	for i := 0; i < len(text); {
+		n := 1
+		if text[i] == '&' {
+			if code, size, ok := xmlReference(text[i:]); ok {
+				n = size
+				plain = utf8.AppendRune(plain, code) // viết U+FFFD cho mã thay thế (surrogate)
+			}
+		}
+		if n == 1 {
+			plain = append(plain, text[i]) // byte thường, kể cả một byte của ký tự nhiều byte
+		}
+		for len(at) < len(plain) {
+			at = append(at, i)
+		}
+		i += n
+	}
+	return plain, append(at, len(text))
+}
+
+// xmlReference đọc một thực thể có sẵn hay một tham chiếu ký tự ("&#34;", "&#x22;") ở đầu b, mà b mở đầu bằng "&"; trả ký
+// tự và số byte, ok = false khi đó không phải tham chiếu.
+//
+// Không đặt trần độ dài cho chuỗi số: XML cho số 0 đứng đầu tuỳ ý và parser giải được, đặt trần thì người gửi viết thêm số
+// 0 là qua được bước che. Vẫn tuyến tính cho cả đoạn (T-09): vòng đọc số dừng ở byte đầu tiên không phải chữ số, kể cả "&"
+// kế tiếp.
+//
+// Mã không phải ký tự được phép của XML (như "&#0;") vẫn là một tham chiếu. winevent.Parse thay nó bằng U+FFFD nằm trong
+// giá trị, nên bước che cũng phải coi nó là một ký tự của giá trị chứ không phải dấu "&" kết thúc giá trị, không thì phần
+// đứng sau nó lọt vào kho. Không mã cấm nào là dấu phân cách, nên không cần đổi nó thành gì khác.
+func xmlReference(b []byte) (code rune, n int, ok bool) {
+	if len(b) < 3 {
+		return 0, 0, false
+	}
+	if b[1] != '#' {
+		for _, e := range xmlEntities {
+			if bytes.HasPrefix(b[1:], []byte(e.name)) {
+				return rune(e.to), 1 + len(e.name), true
+			}
+		}
+		return 0, 0, false
+	}
+	i, base := 2, rune(10)
+	if b[i] == 'x' {
+		i, base = i+1, 16
+	}
+	first := i
+	for ; i < len(b); i++ {
+		d, c := base, b[i]
+		switch {
+		case c >= '0' && c <= '9':
+			d = rune(c - '0')
+		case c|0x20 >= 'a' && c|0x20 <= 'f':
+			d = rune(c|0x20-'a') + 10
+		}
+		if d >= base {
+			break
+		}
+		if code <= utf8.MaxRune { // đã quá lớn thì thôi cộng, để không tràn số
+			code = code*base + d
+		}
+	}
+	if i == first || i >= len(b) || b[i] != ';' {
+		return 0, 0, false
+	}
+	return code, i + 1, true // mã quá lớn hay mã thay thế (surrogate): utf8.AppendRune viết U+FFFD
 }
 
 // secretElement báo thẻ mở tag đứng trước giá trị của một khoá bí mật: thuộc tính Name của Data, hay chính tên thẻ.
@@ -195,6 +284,28 @@ type edit struct {
 // che thì trả chính line, không cấp phát; ngược lại trả slice mới, line không bị sửa. Chỉ thay phần giá trị, nên JSON và
 // khoá=giá trị vẫn đọc được. Chạy lại trên kết quả không đổi gì thêm. Thuần, dùng được từ nhiều goroutine.
 func maskSecrets(line []byte) ([]byte, bool) {
+	edits := findSecrets(line)
+	if len(edits) == 0 {
+		return line, false
+	}
+	return splice(line, edits), true
+}
+
+// splice trả bản mới của line, mỗi đoạn của edits thay bằng chữ của nó, mọi byte khác chép nguyên. edits phải xếp tăng và
+// không gối nhau, đúng như findSecrets trả ra. Không sửa line.
+func splice(line []byte, edits []edit) []byte {
+	out := make([]byte, 0, len(line))
+	last := 0
+	for _, e := range edits {
+		out = append(append(out, line[last:e.from]...), e.with...)
+		last = e.to
+	}
+	return append(out, line[last:]...)
+}
+
+// findSecrets trả các đoạn của line cần che, xếp tăng và không gối nhau. Tách khỏi maskSecrets vì maskText tìm trên bản đã
+// giải của một đoạn XML rồi thay trên byte gốc. Không có gì để che thì trả nil, không cấp phát: đó là gần như mọi dòng.
+func findSecrets(line []byte) []edit {
 	var edits []edit
 	done := 0 // byte đầu tiên chưa nằm trong đoạn đã che
 	add := func(e edit, ok bool) {
@@ -223,16 +334,7 @@ func maskSecrets(line []byte) ([]byte, bool) {
 			add(afterBearer(line, i))
 		}
 	}
-	if len(edits) == 0 {
-		return line, false
-	}
-	out := make([]byte, 0, len(line))
-	last := 0
-	for _, e := range edits {
-		out = append(append(out, line[last:e.from]...), e.with...)
-		last = e.to
-	}
-	return append(out, line[last:]...), true
+	return edits
 }
 
 // isKeyByte báo b có thể nằm trong tên khoá.
