@@ -934,6 +934,7 @@ type alertJSON struct {
 	WindowStart     string         `json:"window_start"`
 	WindowEnd       string         `json:"window_end"`
 	EventCount      int64          `json:"event_count"`
+	CountIncomplete bool           `json:"count_incomplete"`
 	FirstEventTime  string         `json:"first_event_time"`
 	LastEventTime   string         `json:"last_event_time"`
 	SourceIDs       []string       `json:"source_ids"`
@@ -979,7 +980,7 @@ func toJSON(a alert.Alert) alertJSON {
 		Severity: a.Severity.String(), Status: a.Status, Verdict: verdict, Note: a.Note,
 		Entity: entity, EntityTruncated: a.EntityTruncated,
 		WindowStart: at(a.WindowStart), WindowEnd: at(a.WindowEnd),
-		EventCount: a.EventCount, FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
+		EventCount: a.EventCount, CountIncomplete: a.CountIncomplete, FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
 		// append vào slice rỗng: nil thành [] chứ không thành null.
 		SourceIDs: append([]string{}, a.SourceIDs...),
 		CreatedAt: at(a.CreatedAt), UpdatedAt: at(a.UpdatedAt),

@@ -93,7 +93,11 @@ type minute struct {
 	dropped uint64
 	// first là giờ nhận của tín hiệu bị bỏ đầu tiên, đứng yên vì nó là khoá của khoảng hở; last là giờ nhận muộn nhất.
 	first, last time.Time
-	dirty       bool // có phần bỏ chưa báo
+	// eventFrom, eventTo là giờ SỰ KIỆN sớm nhất và muộn nhất của những sự kiện đã bỏ (ADR-0055). Cảnh báo gộp theo giờ sự
+	// kiện nên jobs cần quãng này, không phải giờ nhận, để đánh dấu "đếm thiếu". Chỉ hai mốc giờ mỗi phút mỗi luật: matcher
+	// đang quá tải thì không được giữ thêm gì theo số thực thể.
+	eventFrom, eventTo time.Time
+	dirty              bool // có phần bỏ chưa báo
 }
 
 // newBreaker dựng bộ ngắt chưa có luật nào; use đặt tập.
@@ -201,7 +205,8 @@ func (b *breaker) trip(st *ruleState, reason string, caught *crash) {
 	log.Error("realtime rule panicked and is disabled", logging.KeyPanicType, caught.kind, logging.KeyStack, string(caught.stack))
 }
 
-// admit áp trần tín hiệu cho một lần khớp của r: true là tín hiệu được đi. Lần bị bỏ được đếm vào phút của nó.
+// admit áp trần tín hiệu cho một lần khớp của r: true là tín hiệu được đi. Lần bị bỏ được đếm vào phút của nó, và giờ
+// sự kiện của nó (row.Time) được gộp vào quãng mà bản tin "bị cắt" mang đi. row phải đến từ EventRow.
 func (b *breaker) admit(r *Rule, row *query.Row) bool {
 	m := b.states[r.index].minute(b.received)
 	key := entityKey(r.Entity, row)
@@ -216,10 +221,17 @@ func (b *breaker) admit(r *Rule, row *query.Row) bool {
 	}
 	if m.dropped == 0 {
 		m.first = b.received
+		m.eventFrom, m.eventTo = row.Time, row.Time
 	}
 	m.dropped++
 	if b.received.After(m.last) {
 		m.last = b.received
+	}
+	if row.Time.Before(m.eventFrom) {
+		m.eventFrom = row.Time
+	}
+	if row.Time.After(m.eventTo) {
+		m.eventTo = row.Time
 	}
 	m.dirty = true
 	b.m.dropped.WithLabelValues(r.ID).Inc()
@@ -297,6 +309,7 @@ func (b *breaker) reports() []*alertv1.RuleHealth {
 			}
 			h := b.health(st, alertv1.RuleState_RULE_STATE_TRUNCATED, contract.ReasonRateLimit, m.first, m.last)
 			h.Dropped = m.dropped
+			h.EventFrom, h.EventTo = timestamppb.New(m.eventFrom), timestamppb.New(m.eventTo)
 			out = append(out, h)
 			m.dirty = false
 		}

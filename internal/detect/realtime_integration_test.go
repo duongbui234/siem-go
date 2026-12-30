@@ -60,8 +60,11 @@ type live struct {
 	realtime *detect.Realtime
 	lake     *lake
 
-	mu   sync.Mutex
-	told []string // thực thể của từng cảnh báo được báo tin, theo thứ tự
+	mu      sync.Mutex
+	told    []string // thực thể của từng cảnh báo được báo tin, theo thứ tự
+	flagged []string // trong số đó, thực thể của những tin mang dấu "đếm thiếu"
+	// during khác nil thì chạy trong giao dịch ghi cảnh báo, ngay trước COMMIT, để bài dựng cảnh hai bản jobs chen nhau.
+	during func()
 }
 
 // liveJobs gieo các tệp luật files rồi dựng một jobs; sink nil là ghi thẳng vào lake.
@@ -83,9 +86,16 @@ func (l *live) instance(t *testing.T, cfg detect.Config, sink func(*lake) detect
 	}
 	cfg.Tell = func(_ context.Context, _ pgx.Tx, changed []alert.Alert) error {
 		l.mu.Lock()
-		defer l.mu.Unlock()
 		for _, a := range changed {
 			l.told = append(l.told, a.Entity[0].Value)
+			if a.CountIncomplete {
+				l.flagged = append(l.flagged, a.Entity[0].Value)
+			}
+		}
+		during := l.during
+		l.mu.Unlock()
+		if during != nil {
+			during()
 		}
 		return nil
 	}

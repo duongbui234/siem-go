@@ -268,7 +268,7 @@ func goldenAlerts() []alert.Alert {
 			Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
 			WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0),
 			EventCount: 31, FirstEventTime: at(16, 1, 0, 0), LastEventTime: at(16, 1, 20, 0),
-			SourceIDs: []string{"bastion"}, Status: alert.StatusNew,
+			SourceIDs: []string{"bastion"}, Status: alert.StatusNew, CountIncomplete: true,
 			CreatedAt: at(16, 2, 5, 120), UpdatedAt: at(16, 2, 5, 120),
 		},
 		{

@@ -1,6 +1,6 @@
 # LLD 12: `matcher`, bảng tra và danh sách tải
 
-**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3, ticket 31) làm xong theo [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md). Danh sách tải (mục 3.11, ticket 32) chưa có mã.
+**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3, ticket 31) làm xong theo [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md). Danh sách tải (mục 3.11, ticket 32) chưa có mã. Dấu "đếm thiếu" trên cảnh báo (mục 3.7, [ADR-0055](../adr/0055-canh-bao-mang-dau-dem-thieu.md)) làm xong ngày 30/12/2026.
 **Thuộc giai đoạn:** 3B, đợt B ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.4, 3B.5).
 **Ticket:** 25 (tài liệu này), 26 tới 28 (`matcher`), 29 tới 32 (bảng tra, danh sách tải).
 
@@ -131,7 +131,7 @@ Khoá, header và thân:
 | `kind` (header) | Khoá | Thân (protobuf, `siem.alert.v1`) |
 |---|---|---|
 | `signal` | `signal_id` (16 byte) | `Signal{install_id, rule_id, rule_version, event}`; `event` là nguyên văn bản ghi `events.norm` |
-| `rule_health` | `rule_id` | `RuleHealth{install_id, rule_id, rule_version, state, reason, from, to, dropped, retry_at}`; `state`: `disabled`, `resumed`, `truncated`, `lost` |
+| `rule_health` | `rule_id` | `RuleHealth{install_id, rule_id, rule_version, state, reason, from, to, dropped, retry_at, event_from, event_to}`; `state`: `disabled`, `resumed`, `truncated`, `lost`. `event_from`, `event_to` chỉ có ở `truncated`: giờ sự kiện sớm nhất và muộn nhất của những sự kiện đã bỏ, kín hai đầu (ADR-0055) |
 
 Thân mang cả sự kiện thay vì chỉ thực thể để `jobs` xét ngoại lệ (đọc được mọi trường) và tính thực thể bằng đúng hàm của luật theo lịch. Sự kiện đã bị chặn 900 KB ở `normalizer` nên bản ghi dưới 1 MiB. Chỉ thêm trường, không đổi nghĩa.
 
@@ -152,7 +152,7 @@ Thân mang cả sự kiện thay vì chỉ thực thể để `jobs` xét ngoạ
 
 **Thử lại** sau 5 phút, 30 phút, rồi 6 giờ một lần (như ADR-0034). Chạy yên một giờ thì đếm lại từ đầu; phiên bản mới của luật xoá bộ đếm, và luật đang bị ngắt mà bị thay hay gỡ thì gửi `resumed` để quãng của nó đóng lại. Trạng thái ngắt ở trong bộ nhớ của từng bản `matcher`: khởi động lại thì thử lại (và ngắt lại nếu vẫn hỏng).
 
-**Trần tín hiệu.** Mỗi luật mỗi phút `received_at`: 1.000 tín hiệu đầu đi hết, sau đó chỉ nhận thực thể chưa thấy trong phút đó, tới 2.000. Thực thể nhận theo băm 64 bit có hạt giống ngẫu nhiên mỗi tiến trình; không có giá trị thực thể nào thì mỗi sự kiện là một thực thể. Phần bỏ được đếm và báo bằng `rule_health{truncated}` mang khoảng `[giờ nhận của sự kiện bỏ đầu tiên, của sự kiện bỏ cuối]` và số đã bỏ cộng dồn. Trần tính trên mỗi bản `matcher` (TD-87).
+**Trần tín hiệu.** Mỗi luật mỗi phút `received_at`: 1.000 tín hiệu đầu đi hết, sau đó chỉ nhận thực thể chưa thấy trong phút đó, tới 2.000. Thực thể nhận theo băm 64 bit có hạt giống ngẫu nhiên mỗi tiến trình; không có giá trị thực thể nào thì mỗi sự kiện là một thực thể. Phần bỏ được đếm và báo bằng `rule_health{truncated}` mang khoảng `[giờ nhận của sự kiện bỏ đầu tiên, của sự kiện bỏ cuối]`, số đã bỏ cộng dồn, và quãng **giờ sự kiện** của phần bỏ (hai mốc mỗi phút mỗi luật, không giữ thực thể). Trần tính trên mỗi bản `matcher` (TD-87).
 
 **Nhịp báo.** Luật đang bị ngắt gửi `disabled` mỗi phút, `to` là giờ hiện tại; bật lại thì gửi `resumed`. `jobs` không cần biết bản nào còn sống để khoảng hở đúng.
 
@@ -178,10 +178,38 @@ Bản tin `rule_health` chỉ được nhận khi trạng thái đi đúng với
 |---|---|---|
 | `disabled` | `matcher_panic` hay `matcher_cpu`, nới tới giờ của mỗi nhịp | `last_error`, `error_since`, `last_run_at` (là nhịp) |
 | `resumed` | nới tới giờ bật lại | xoá `last_error` nếu vẫn là lý do đó |
-| `truncated` | `rate_limit`, cột `dropped` giữ số lớn nhất | `partial_at` |
+| `truncated` | `rate_limit`, cột `dropped` giữ số lớn nhất, `event_from` và `event_to` chỉ rộng ra | `partial_at` |
 | `lost` | `events_lost` | `partial_at` |
 
-Ghi lại cùng bản tin không đổi gì (khoá khoảng hở và `greatest`). Khoảng hở ghi bất kể phiên bản; `disabled` và `resumed` chỉ đổi `last_error` khi phiên bản trong bản tin là bản đang chạy, để bản tin cũ còn trong hàng không đánh dấu hỏng một luật đã sửa. Luật không có hay đã gỡ thì đếm và bỏ.
+Quãng giờ sự kiện thiếu một đầu, ngược hay không đọc được thì bỏ riêng quãng, vẫn ghi khoảng hở. Ghi lại cùng bản tin không đổi gì (khoá khoảng hở, `least` và `greatest`). Khoảng hở ghi bất kể phiên bản; `disabled` và `resumed` chỉ đổi `last_error` khi phiên bản trong bản tin là bản đang chạy, để bản tin cũ còn trong hàng không đánh dấu hỏng một luật đã sửa. Luật không có hay đã gỡ thì đếm và bỏ.
+
+#### Dấu "đếm thiếu" trên cảnh báo (ADR-0055)
+
+Luật chạm trần thì cảnh báo của nó mang `alerts.count_incomplete`. API trả `count_incomplete`; trang cảnh báo và tin báo thêm dòng "Số sự kiện có thể thiếu: luật chạm trần tín hiệu.". Dấu chỉ bật, không có đường tắt.
+
+`jobs` đánh dấu từ cả hai phía, nên bản tin và tín hiệu tới trước sau đều được:
+
+| Lúc | Việc | Mã |
+|---|---|---|
+| Nhận `truncated` | Cất khoảng hở; quãng giờ sự kiện vừa có hay vừa rộng ra thì đánh dấu mọi cảnh báo của luật giao với quãng | `Realtime.report`, `alert.Store.MarkIncomplete` |
+| Mở hay gộp cảnh báo của luật tức thời | So với quãng giờ sự kiện của mọi khoảng hở đã cất, trước khi đọc lại để báo tin | `PostgresState.record`, `alert.Store.MarkFromGaps` |
+
+Cả hai phía khoá dòng `rule_state` của luật trước khi làm. Hai bản `jobs` cầm hai partition vì vậy không cùng lúc "chưa thấy nhau" (`TestRealtime_CountIncompleteRace_INV10`).
+
+**Quãng một cảnh báo phủ** không phải chỉ cửa sổ đã tạo ra nó: cảnh báo còn nhận các cửa sổ gộp vào trong thời gian nguội. Gọi `e` là thời gian nguội (`quiet_until - window_end`) làm tròn lên số nguyên cửa sổ, quãng phủ là `[window_start - e, window_end + e)`, nới thêm cho đủ `first_event_time` và `last_event_time`. Phía sớm cần cho log tới muộn và cho ca cửa sổ đầu tiên bị trần cắt mất. Hệ quả: với thời gian nguội mặc định 1 giờ, cảnh báo bắt đầu tới 1 giờ sau sự kiện bị bỏ cũng mang dấu. Đó là đánh dấu thừa, thứ ADR-0055 chấp nhận.
+
+**Giá.** Đo ngày 30/12/2026 trên lab, một máy:
+
+- `MarkIncomplete` xét mọi cảnh báo chưa mang dấu của luật: khoảng 3 µs mỗi dòng (100.000 cảnh báo: 0,3 giây). Lúc ngập mỗi lô của `matcher` làm quãng rộng ra một lần, nên `Report` gộp các bản tin cùng khoảng hở trong một lô trước khi ghi (`mergeTruncated`): `jobs` càng tồn thì gộp càng nhiều.
+- `MarkFromGaps` gộp các quãng bị bỏ của luật thành một `tstzmultirange` một lần cho cả câu: dưới 100 ms cho 500 cảnh báo và 10.000 khoảng hở. Viết bằng `EXISTS` thì mất 6 tới 13 giây, và thêm chỉ mục không giúp.
+
+**Còn sót** ở ba chỗ, đều không có cách biết thực thể hay quãng từ dữ liệu đang giữ:
+
+- Bản `matcher` cũ (đang nâng cấp) không gửi quãng; bản `jobs` cũ nhận quãng thì bỏ.
+- Đổi `window` hay `cooldown` của luật giữa lúc đang ngập: quãng phủ tính theo cửa sổ và thời gian nguội ghi trên từng cảnh báo, không theo bản đang chạy.
+- Tin báo đã xếp trước khi bản tin "bị cắt" tới thì không có dòng đếm thiếu, và không có tin thứ hai (TD-101). Trang cảnh báo và API thì đúng.
+
+Một thực thể **chưa** có cảnh báo nào mà mọi sự kiện đều bị bỏ thì không có gì để mang dấu; chỗ đó thấy ở khoảng hở và sự cố `rule-uncovered:`.
 
 ### 3.8 Canh luật tức thời
 
@@ -372,7 +400,7 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 |---|---|---|---|
 | T-16 | Luật hỏng làm dừng luật khác | Mục 3.6; `event-sink` là nhóm đọc khác | Lỗi giết cả tiến trình (tràn stack, OOM) thì `matcher` khởi động lại và đọc lại lô |
 | T-75 | Người gửi log chế sự kiện làm một luật panic hay chậm để **tắt chính luật đó** | Chỉ tắt luật đó; sự cố gấp, khoảng hở, thử lại | Kẻ đó làm mù được một luật ít nhất 5 phút; sự kiện vẫn vào kho và thử lại được trên dữ liệu cũ |
-| T-76 | Dội thực thể để chạm trần tín hiệu rồi mới tấn công | Trần theo phút, khoảng hở có số đã bỏ, sự cố gấp "không phủ hết" | Tín hiệu vượt trần không thành cảnh báo |
+| T-76 | Dội thực thể để chạm trần tín hiệu rồi mới tấn công | Trần theo phút, khoảng hở có số đã bỏ, sự cố gấp "không phủ hết", cảnh báo mang dấu đếm thiếu (mục 3.7) | Tín hiệu vượt trần không thành cảnh báo. Giờ sự kiện do log khai, nên kẻ dội chỉ nới được quãng đánh dấu (đánh dấu thừa), không thu hẹp được |
 | T-77 | Bản ghi giả hay của bản cài khác trong `alert` | Kiểm mã bản cài, luật và phiên bản, phép kiểm sự kiện; `signal_id` tự tính | Như `events.norm`: biên là Kafka |
 | T-78 | `matcher` chết hết, luật tức thời im mà không ai biết | Sự cố `matcher-stuck` | Nhóm chưa từng commit thì chưa canh |
 | T-79 | Đọc đĩa ClickHouse lấy mật khẩu trong DDL của dictionary (ticket 31) | Tài khoản `HOST LOCAL` chỉ đọc `lookup_rows` | Người đọc được đĩa đã đọc được cả bảng. `jobs` giữ cả mật khẩu này |
@@ -422,6 +450,7 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 
 - Migration PostgreSQL: cột `realtime`, loại `rules` trong `config_versions` và trigger, cột `rule_gaps.dropped`. Không sửa dữ liệu cũ.
 - Topic `alert` đã được khai từ giai đoạn 1 (`kafkax.Topics`), không thêm gì ở lab hay bộ cài.
+- ADR-0055 (migration `00054`): `rule_gaps.event_from`, `event_to` (rỗng được), `alerts.count_incomplete` (mặc định `false`, `siem_app` được sửa). Khoảng hở và cảnh báo cũ không được đánh dấu lại.
 - Quay lui về bản cũ: luật `realtime` bị bản cũ coi là hỏng ("not supported yet") và hiện ở trang sức khoẻ; không mất dữ liệu.
 
 ## 10. Test
@@ -435,7 +464,7 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 | INV-08 | `TestLookup_ThreePlaces_INV08` (bốn loại khoá, giá trị dễ lệch: `matcher`, Go và ClickHouse cùng tập, cùng giá trị tra được); `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow`; `TestMatcher_LookupRule_INV08` (bảng nạp lại lúc đang chạy) |
 | 3.10.3 | `TestLookup_PublishFails_INV06` (kho chết, mật khẩu nguồn sai: bản cũ dùng tiếp, lỗi không mang mật khẩu, chạy lại không nhân đôi dòng), `TestLookup_PublishReconciles`, `TestLookup_SwapDuringQuery` (đổi bảng giữa câu đang chạy, giữ bản cũ một giờ, sau đó tính bằng Go), `TestLookup_OneMillion` (một triệu địa chỉ, câu SQL dưới 8 KiB; đo 30/12/2026: đưa xuống kho mất 11 giây khi chạy với `-race`) |
 | 3.10.4 | `TestRun_Lookup`, `TestRun_InputLookup`, `TestCompile_LookupErrors`, `TestPlan_Bind`, `TestPlan_Unbound`, `TestMatchRow_Lookup`, `FuzzBindRun_Lookup`; `TestStore_Current`; `TestBindRules`, `TestLookupUses`, `TestTableName_MatchesLookup`; `TestRuleFile_Lookup`, `TestBacktest_Lookup`; `TestRuleCheck_LookupTable_INV06`, `TestHealth_ForRealtime`; `TestSearch_Lookup_T82`; cả đường trên bản cài thật: `TestE2E_Lookup` |
-| INV-10 | `TestMatch_FlushLimit_INV10`, `TestBreaker_SignalCap_INV10`, `TestRealtime_Truncated_INV10`; trần số luật: `TestRules_RealtimeLimit_INV10`, `TestPlanSync_RealtimeLimit_INV10` |
+| INV-10 | `TestMatch_FlushLimit_INV10`, `TestBreaker_SignalCap_INV10`, `TestRealtime_Truncated_INV10`; dấu đếm thiếu: `TestBreaker_TruncatedEventRange_INV10`, `TestDecodeHealth_EventRange_INV10`, `TestAlert_MarkIncompleteReach_INV10`, `TestAlert_MarkIncomplete`, `TestAlert_MarkFromGaps_INV10`, `TestRealtime_CountIncomplete_INV10`, `TestRealtime_CountIncompleteRace_INV10`, `TestMergeTruncated`, `TestAlerts_CountIncomplete_INV10`, `TestWeb_AlertPageCountIncomplete_INV10`, `TestCompose_CountIncomplete_INV10`; trần số luật: `TestRules_RealtimeLimit_INV10`, `TestPlanSync_RealtimeLimit_INV10` |
 | T-16 | `TestMatch_PanicRule_T16`, `TestMatch_SlowRule_T16` (đồng hồ giả), `TestBreaker_*`, `TestRealtime_Report_T16`: luật khác vẫn khớp. Giá trị panic không vào log: `TestBreaker_PanicLogHasNoValue_T17`. "`event-sink` không chậm" **chưa đo**: nó là nhóm đọc và đường ghi riêng, nhưng vẫn chung CPU với `matcher` (và chung tiến trình ở `-target=all`) |
 | NFR-04 | `TestE2E_RealtimeAlert_NFR04`: 100 dòng khớp, ít nhất 99 cảnh báo ở `GET /v1/alerts` trong 30 giây (đo 30/12/2026: 100/100, trung vị 0,5 giây, chậm nhất 2,6 giây, một máy, gần như không tải) |
 | INV-06, 3.8, 3.9 | `TestConsumer_TakeLost_DeletedBeforeRead_INV06`, `TestMatch_LostEvents_INV06`, `TestAlerts_Lost_INV06`, `TestRealtime_Lost_INV06` (xoá phần đầu topic rồi đọc: có khoảng hở); `TestMatcherCheck_INV06`, `TestRuleCheck_Realtime_INV06` |
@@ -458,7 +487,7 @@ ddevtk chốt ngày 30/12/2026:
 
 1. **Hai tài khoản ClickHouse cho bảng tra** (mục 3.10.3): [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) đã chấp nhận.
 2. **Khoá loại `text` không phân biệt hoa thường** (mục 3.10.1).
-3. **Cảnh báo bị cắt** (ADR-0022) sẽ được làm trước khi bật luật tức thời trên bản cài hằng ngày (TD-91).
+3. **Cảnh báo bị cắt** (ADR-0022) sẽ được làm trước khi bật luật tức thời trên bản cài hằng ngày (TD-91). Đã làm theo [ADR-0055](../adr/0055-canh-bao-mang-dau-dem-thieu.md) (mục 3.7).
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 

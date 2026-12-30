@@ -46,6 +46,9 @@ type Alert struct {
 	First    time.Time `json:"first_at"`
 	Last     time.Time `json:"last_at"`
 	Sources  []string  `json:"sources"`
+	// CountIncomplete: lúc xếp tin, cảnh báo đã mang dấu "số sự kiện có thể thiếu" (ADR-0055). Dấu tới sau lúc đó thì tin
+	// đã xếp không đổi. omitempty để thân webhook của cảnh báo thường không đổi một byte.
+	CountIncomplete bool `json:"count_incomplete,omitempty"`
 	// Added khác rỗng là tin "quay về mới": cảnh báo đã có người nhận vừa thêm các nguồn này (ADR-0047), và
 	// AcknowledgedBy là người đã nhận nó.
 	Added          []string `json:"added_sources,omitempty"`

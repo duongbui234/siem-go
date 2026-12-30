@@ -398,6 +398,76 @@ func TestAlerts_RuleHealth(t *testing.T) {
 	}
 }
 
+// TestAlerts_CountIncomplete_INV10: từ bản ghi trên topic alert tới tin trong hộp thư chờ, dấu "đếm thiếu" không rơi ở chặng
+// nào (ADR-0055): quãng giờ sự kiện của bản tin "bị cắt" được giải, cất cùng khoảng hở, và cảnh báo mở sau đó mang dấu
+// lên cả tin báo. Tin gửi trước khi bản tin tới thì không có dòng này; bài này dựng đúng thứ tự ngược lại.
+func TestAlerts_CountIncomplete_INV10(t *testing.T) {
+	t.Parallel()
+	db := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, db)
+	admin, err := pgxpool.New(t.Context(), db.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(admin.Close)
+	rule, err := detect.Parse("hong.yaml", []byte(`id: hong
+version: 1
+name: Đăng nhập hỏng
+severity: high
+mode: alert
+kind: realtime
+entity: [user.name]
+query: "class_uid=3002 status_id=2"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), admin, func(tx pgx.Tx) error {
+		_, err := detect.Seed(t.Context(), tx, []detect.Rule{rule})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(t.Context(), `INSERT INTO siem.notify_channels (name, kind, target) VALUES ('mail', 'email', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := detect.New(t.Context(), detect.Config{
+		Install: identity, PostgresDSN: testkit.PostgresDSNAs(t, db, "siem_app", testkit.PostgresServicePassword),
+		Events: noEvents{}, Tell: TellAlerts, Signals: sinkOf(func([]detect.Signal) {}),
+	}, slog.New(slog.DiscardHandler), prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close(context.WithoutCancel(t.Context())) })
+
+	w := newAlertWorld(t)
+	// Sự kiện của signalRecord mang giờ quanh bây giờ, nên quãng này phủ cửa sổ của nó.
+	now := time.Now().UTC()
+	body, err := proto.Marshal(&alertv1.RuleHealth{
+		InstallId: identity.ID[:], RuleId: "hong", RuleVersion: 1, State: alertv1.RuleState_RULE_STATE_TRUNCATED,
+		Reason: contract.ReasonRateLimit, From: timestamppb.New(now.Truncate(time.Minute)), To: timestamppb.New(now), Dropped: 7,
+		EventFrom: timestamppb.New(now.Add(-time.Hour)), EventTo: timestamppb.New(now.Add(time.Hour)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.send(&kgo.Record{Topic: w.topic, Value: body, Headers: []kgo.RecordHeader{{Key: contract.AlertKindHeader, Value: []byte(contract.AlertKindRuleHealth)}}})
+	w.start(svc.Realtime(), nil)
+	waitFor(t, "bản tin được commit", func() bool { return w.committed() == w.sent })
+	w.send(w.signalRecord(identity.ID, "hong", 1, "an"))
+	waitFor(t, "tín hiệu được commit", func() bool { return w.committed() == w.sent })
+
+	var marked bool
+	var told *string
+	if err := admin.QueryRow(t.Context(), `SELECT a.count_incomplete, o.payload->>'count_incomplete'
+		FROM siem.alerts AS a JOIN siem.outbox AS o ON o.kind = 'alert' AND o.ref_id = a.alert_id`).Scan(&marked, &told); err != nil {
+		t.Fatal(err)
+	}
+	if !marked || told == nil || *told != "true" {
+		t.Errorf("cảnh báo mang dấu = %v, tin = %v; muốn cả hai", marked, told)
+	}
+}
+
 // TestAlerts_Lost_INV06: Kafka xoá một đoạn của alert lúc jobs nghỉ: bộ đọc báo mất đúng một lần trước khi đi tiếp.
 func TestAlerts_Lost_INV06(t *testing.T) {
 	t.Parallel()

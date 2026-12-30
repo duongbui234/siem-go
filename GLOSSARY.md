@@ -163,6 +163,10 @@ _Tránh_: epoch, fencing token (trong văn bản tiếng Việt)
 Phần thời gian mà một luật không được tính, có lý do ghi lại. Có khoảng hở nghĩa là có thể đã sót cảnh báo ở đó.
 _Tránh_: gap (trong văn bản tiếng Việt), lỗi
 
+**Đếm thiếu** (dấu của cảnh báo, `count_incomplete`):
+Số sự kiện của cảnh báo có thể thấp hơn sự thật vì luật chạm trần tín hiệu. Là chữ "có thể": dấu gắn cho mọi cảnh báo của luật trong quãng bị bỏ, kể cả cái không thiếu gì.
+_Tránh_: bị cắt (đó là chữ của giá trị thực thể quá dài), sai số đếm
+
 **Thực thể**:
 Đối tượng mà cảnh báo nói tới, ví dụ địa chỉ IP `45.9.1.2`. Luật khai thực thể bằng một hoặc hai trường. **Thực thể rỗng** là khi mọi trường đó đều thiếu.
 _Tránh_: entity (trong văn bản tiếng Việt), đối tượng

@@ -4,6 +4,8 @@
 
 **Thuộc giai đoạn:** [giai đoạn 1](../ke-hoach/giai-doan-1.md), nửa sau: khối 1.5, 1.6, 1.7, 1.9b, 1.8, 1.10, 1.11. **Spec:** [.scratch/giai-doan-1/spec.md](../../.scratch/giai-doan-1/spec.md). **Ticket:** 15 tới 31 trong [.scratch/giai-doan-1/issues/](../../.scratch/giai-doan-1/issues/). **ADR mới đi kèm:** [ADR-0041](../adr/0041-luat-lam-sap-jobs.md), Chấp nhận ngày 25/12/2026.
 
+**Thay đổi 30/12/2026 ([ADR-0055](../adr/0055-canh-bao-mang-dau-dem-thieu.md)):** cảnh báo ở mọi đường của mục 3.5 thêm `count_incomplete`: số sự kiện có thể thiếu vì luật tức thời chạm trần tín hiệu ([LLD 12](12-matcher-va-bang-tra.md) mục 3.7).
+
 **Thay đổi 28/12/2026 (giai đoạn 3A, ticket 14):** `siemctl query` thành client của REST bằng khoá API và không còn đọc kho bằng `siem_reader`; mục 3.3 tả bản của giai đoạn 1, bản hiện hành ở [LLD 08](08-tim-kiem.md) mục 3.2.
 
 **Thay đổi 25/12/2026 (ticket 31):** quét đầu ra gồm cả câu lỗi trong hai topic lỗi và dạng base64 của mồi; trường `instance` của thân lỗi được bỏ đúng bản chép đường dẫn; hai đường lỗi tạo bằng tuỳ chọn chỉ dành cho test của `app` (mục 3.13).\n\n**Thay đổi 25/12/2026 (ticket 30):** cửa syslog có trần riêng, không dùng chung với cửa HTTP, và `siem_syslog_connections` thay tên `siem_ingest_connections` (mục 5 và 7); một nguồn chiếm hết trần là nợ TD-33.
@@ -425,7 +427,7 @@ Gói mới `internal/api`, chuyển từ `internal/alertcase/api`. Target `api` 
  "severity":"high","status":"new","verdict":null,"note":"",
  "entity":[{"field":"src_endpoint.ip","value":"45.9.1.2"}],"entity_truncated":false,
  "window_start":"2026-12-24T09:00:00.000Z","window_end":"2026-12-24T09:05:00.000Z",
- "event_count":31,"first_event_time":"2026-12-24T09:01:00.000Z","last_event_time":"2026-12-24T09:01:20.000Z",
+ "event_count":31,"count_incomplete":false,"first_event_time":"2026-12-24T09:01:00.000Z","last_event_time":"2026-12-24T09:01:20.000Z",
  "source_ids":["bastion"],"created_at":"2026-12-24T09:02:05.120Z","updated_at":"2026-12-24T09:02:05.120Z",
  "acknowledged_at":null,"closed_at":null}
 ```

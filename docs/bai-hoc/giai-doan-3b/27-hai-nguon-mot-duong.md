@@ -64,6 +64,8 @@ alert.SortByWindow(firings)
 return s.record(ctx, tx, firings, &w) // hai cảnh báo mới, hai tin vào hộp thư chờ
 ```
 
+Từ ADR-0055, `record` còn đánh dấu "số sự kiện có thể thiếu" cho cảnh báo của luật tức thời, giữa lúc ghi và lúc đọc lại để báo tin ([bài 28b](28b-danh-dau-dem-thieu.md)). Ở ví dụ này luật chưa chạm trần nên không cảnh báo nào mang dấu.
+
 Kết quả: cảnh báo của `an` đếm 2 sự kiện, nguồn `web01,web02`; của `binh` đếm 1; `rule_state.matches` bằng 3.
 
 **Đưa lại đúng lô đó** (chết trước khi commit offset): `byRule` cho cùng ba lần khớp, `instantSignals` cho cùng ba tín hiệu, `PendingSignals` thấy cả ba đã có dấu và trả rỗng, `apply` về ngay ở dòng `return err` (lúc này `err` là `nil`). Không ghi Kafka, không mở giao dịch, số đếm giữ nguyên.

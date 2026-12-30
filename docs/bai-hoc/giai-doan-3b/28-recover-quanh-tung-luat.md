@@ -53,7 +53,7 @@ Phía `jobs`, `Realtime.Report` (trong `internal/detect/report.go`) ghi một d�
 
 Năm phút sau, `reports()` thấy đã tới `retryAt`: trả bản tin `RESUMED`, đặt `reason = ""`, và luật được thử lại ở sự kiện kế. Vẫn panic thì `trip` lần hai hẹn sau 30 phút.
 
-Trần tín hiệu là bước riêng, chạy sau khi khớp (`breaker.admit`): 1.000 tín hiệu đầu của một phút `received_at` đi hết, sau đó chỉ thực thể chưa thấy trong phút đó, tới 2.000.
+Trần tín hiệu là bước riêng, chạy sau khi khớp (`breaker.admit`): 1.000 tín hiệu đầu của một phút `received_at` đi hết, sau đó chỉ thực thể chưa thấy trong phút đó, tới 2.000. Phần bị bỏ được đếm và, từ ADR-0055, mang theo quãng giờ sự kiện của nó ([bài 28b](28b-danh-dau-dem-thieu.md)).
 
 ## Khái niệm Go mới
 

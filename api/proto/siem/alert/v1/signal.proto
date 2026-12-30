@@ -49,4 +49,9 @@ message RuleHealth {
   google.protobuf.Timestamp to = 7;
   uint64 dropped = 8;                     // TRUNCATED: số tín hiệu đã bỏ trong quãng này, cộng dồn
   google.protobuf.Timestamp retry_at = 9; // DISABLED: lúc thử lại
+  // [event_from, event_to], kể cả hai đầu, là giờ SỰ KIỆN (time) sớm nhất và muộn nhất của những sự kiện đã bỏ trong
+  // [from, to] (ADR-0055). Chỉ TRUNCATED mang hai trường này: cảnh báo gộp theo giờ sự kiện, nên jobs đánh dấu "đếm
+  // thiếu" theo chúng chứ không theo giờ nhận. Vắng (bản matcher cũ) thì chỉ có khoảng hở, không cảnh báo nào bị đánh dấu.
+  google.protobuf.Timestamp event_from = 10;
+  google.protobuf.Timestamp event_to = 11;
 }

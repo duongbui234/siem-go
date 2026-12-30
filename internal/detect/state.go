@@ -428,9 +428,14 @@ func (s *PostgresState) write(ctx context.Context, tx pgx.Tx, rule string, res R
 // record ghi firings thành cảnh báo trong giao dịch tx theo đúng thứ tự đưa vào (người gọi xếp bằng alert.SortByWindow),
 // thêm vào w.Alerts những cái thật sự đổi, và đưa tin về cái mới hay vừa quay về "mới" vào hộp thư chờ. Dùng chung cho
 // luật theo lịch và luật tức thời, để hai đường không báo tin khác nhau. Người gọi phải giữ khoá dòng rule_state của luật.
+//
+// Cảnh báo của luật tức thời (alert.Firing.Additive) vừa mở hay vừa gộp còn được đánh dấu "đếm thiếu" theo khoảng hở "bị
+// cắt" đã cất (ADR-0055), trước khi đọc lại để báo tin, nên tin cũng mang dấu. Luật theo lịch đếm lại trong kho chứ không
+// bị trần tín hiệu nào cắt, nên không xét.
 func (s *PostgresState) record(ctx context.Context, tx pgx.Tx, firings []alert.Firing, w *Written) error {
 	alerts := alert.NewStore(tx)
-	var told []string // cảnh báo cần báo tin
+	var told []string    // cảnh báo cần báo tin
+	var instant []string // cảnh báo của luật tức thời vừa đổi
 	for _, f := range firings {
 		id, outcome, err := alerts.Record(ctx, s.install, f)
 		if err != nil {
@@ -438,10 +443,16 @@ func (s *PostgresState) record(ctx context.Context, tx pgx.Tx, firings []alert.F
 		}
 		if outcome != alert.Unchanged {
 			w.Alerts = append(w.Alerts, Recorded{ID: id, Outcome: outcome})
+			if f.Additive {
+				instant = append(instant, id.String())
+			}
 		}
 		if outcome == alert.Created || outcome == alert.Returned {
 			told = append(told, id.String())
 		}
+	}
+	if _, err := alerts.MarkFromGaps(ctx, instant); err != nil {
+		return err
 	}
 	if len(told) == 0 || s.tell == nil {
 		return nil

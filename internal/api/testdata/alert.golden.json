@@ -17,6 +17,7 @@
   "window_start": "2026-12-24T09:00:00.000Z",
   "window_end": "2026-12-24T09:05:00.000Z",
   "event_count": 31,
+  "count_incomplete": true,
   "first_event_time": "2026-12-24T09:01:00.000Z",
   "last_event_time": "2026-12-24T09:01:20.000Z",
   "source_ids": [

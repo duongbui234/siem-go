@@ -185,9 +185,12 @@ type Alert struct {
 	MergedWindows int
 	// Recount khác 0 là log tới muộn làm cửa sổ của cảnh báo tính lại ra từng ấy sự kiện và không còn khớp (luật "ít
 	// hơn N"). Cảnh báo giữ nguyên, số này chỉ ghi thêm.
-	Recount   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Recount int64
+	// CountIncomplete: luật chạm trần tín hiệu trong quãng mà cảnh báo phủ, nên EventCount có thể thiếu (ADR-0055). Chỉ
+	// bật, không tắt.
+	CountIncomplete bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // DB là phần của pgx mà Store cần; *pgxpool.Pool và pgx.Tx đều thoả. Nhận giao dịch để bộ chạy
@@ -420,7 +423,7 @@ const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_quer
     entity_fields, entity_values, entity_truncated, window_start, window_end,
     event_count, first_event_time, last_event_time, source_ids,
     status, verdict, note, acknowledged_at, closed_at, merged_windows, coalesce(recount, 0), created_at, updated_at,
-    coalesce(acknowledged_by, ''), returned_sources`
+    coalesce(acknowledged_by, ''), returned_sources, count_incomplete`
 
 // inScope là điều kiện phạm vi nguồn (LLD 07 mục 3.3), đi cùng mọi câu đọc và đổi cảnh báo. Ba tham số của nó luôn là
 // $1, $2, $3 của câu và do scoped điền: được xem mọi nguồn, các nguồn bị loại khỏi "mọi nguồn", và danh sách nguồn. Đứng
@@ -522,7 +525,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
 		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
 		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.Recount, &a.CreatedAt, &a.UpdatedAt,
-		&a.AcknowledgedBy, &a.ReturnedSources)
+		&a.AcknowledgedBy, &a.ReturnedSources, &a.CountIncomplete)
 	if err != nil {
 		return Alert{}, err
 	}

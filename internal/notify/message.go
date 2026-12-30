@@ -149,8 +149,11 @@ func alertText(a Alert, clk clock) (subject, body string) {
 		}
 		who = append(who, string(v))
 	}
-	fmt.Fprintf(&b, "Số sự kiện: %d, từ %s tới %s\nNguồn: %s\n\nLuật: %s\nMã cảnh báo: %s",
-		a.Events, clk.full(a.First), clk.full(a.Last), strings.Join(a.Sources, ", "), a.RuleID, a.ID)
+	fmt.Fprintf(&b, "Số sự kiện: %d, từ %s tới %s\n", a.Events, clk.full(a.First), clk.full(a.Last))
+	if a.CountIncomplete {
+		b.WriteString("Số sự kiện có thể thiếu: luật chạm trần tín hiệu.\n")
+	}
+	fmt.Fprintf(&b, "Nguồn: %s\n\nLuật: %s\nMã cảnh báo: %s", strings.Join(a.Sources, ", "), a.RuleID, a.ID)
 	return fmt.Sprintf("[siem-go] %s: %s (%s)", head, a.Rule, strings.Join(who, ", ")), b.String()
 }
 

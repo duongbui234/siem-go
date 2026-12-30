@@ -53,6 +53,7 @@ func TellAlerts(ctx context.Context, tx pgx.Tx, changed []alert.Alert) error {
 		out[i] = notify.Alert{
 			ID: a.ID, RuleID: a.RuleID, Rule: a.RuleName, Severity: int(a.Severity),
 			Events: a.EventCount, First: a.FirstEventTime, Last: a.LastEventTime, Sources: a.SourceIDs,
+			CountIncomplete: a.CountIncomplete,
 		}
 		if len(a.ReturnedSources) > 0 {
 			out[i].Added, out[i].AcknowledgedBy = a.ReturnedSources, a.AcknowledgedBy

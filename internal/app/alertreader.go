@@ -275,7 +275,8 @@ func (r *alertReader) decode(rec *kafkax.Record, items *alertBatchItems) (kind s
 }
 
 // decodeHealth kiểm một bản tin sức khoẻ: mã bản cài, mã và phiên bản luật, cặp trạng thái với lý do, và hai mốc giờ đọc
-// được. Giờ sai mà lọt xuống thì ràng buộc của bảng từ chối mãi và giữ cả lô.
+// được. Giờ sai mà lọt xuống thì ràng buộc của bảng từ chối mãi và giữ cả lô. Quãng giờ sự kiện của bản tin "bị cắt" thì
+// khác: thiếu hay sai thì chỉ bỏ quãng (ADR-0055), vì bỏ cả bản tin là mất luôn khoảng hở.
 func (r *alertReader) decodeHealth(rec *kafkax.Record) (detect.Report, error) {
 	var msg alertv1.RuleHealth
 	if err := proto.Unmarshal(rec.Value, &msg); err != nil {
@@ -292,10 +293,16 @@ func (r *alertReader) decodeHealth(rec *kafkax.Record) (detect.Report, error) {
 	if !ok || !slices.Contains(known.reasons, msg.GetReason()) || msg.GetFrom().CheckValid() != nil || msg.GetTo().CheckValid() != nil {
 		return detect.Report{}, errAlertHealth
 	}
-	return detect.Report{
+	report := detect.Report{
 		RuleID: msg.GetRuleId(), Version: int32(version), State: known.state, Reason: msg.GetReason(),
 		From: msg.GetFrom().AsTime(), To: msg.GetTo().AsTime(), Dropped: msg.GetDropped(),
-	}, nil
+	}
+	// CheckValid trả lỗi cho cả trường vắng (bản matcher cũ).
+	first, last := msg.GetEventFrom(), msg.GetEventTo()
+	if known.state == detect.RuleTruncated && first.CheckValid() == nil && last.CheckValid() == nil && !last.AsTime().Before(first.AsTime()) {
+		report.EventFrom, report.EventTo = first.AsTime(), last.AsTime()
+	}
+	return report, nil
 }
 
 // decodeSignal kiểm một tín hiệu và đổi nó thành một lần khớp.

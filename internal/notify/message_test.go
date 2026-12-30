@@ -169,3 +169,23 @@ func TestReason_ShowsOffset(t *testing.T) {
 		}
 	}
 }
+
+// TestCompose_CountIncomplete_INV10: tin của cảnh báo mang dấu "đếm thiếu" nói ra ngay dưới con số (ADR-0055), để người
+// nhận trên điện thoại không coi nó là đủ. Cảnh báo không mang dấu thì tin không đổi.
+func TestCompose_CountIncomplete_INV10(t *testing.T) {
+	t.Parallel()
+	const line = "Số sự kiện có thể thiếu: luật chạm trần tín hiệu."
+	at := time.Date(2026, 12, 30, 2, 6, 0, 0, time.UTC)
+	for name, incomplete := range map[string]bool{"mang dấu": true, "không mang dấu": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := compose(uuid.New(), "alert", mustJSON(t, Alert{
+				ID: "ab12", Rule: "r", Severity: 4, Events: 2000, First: at, Last: at, Sources: []string{"bastion"},
+				CountIncomplete: incomplete,
+			}), at, wireClock)
+			if strings.Contains(m.Body, "tới 2026-12-30T02:06:00Z\n"+line+"\nNguồn: ") != incomplete || strings.Contains(m.Body, line) != incomplete {
+				t.Errorf("thân (mang dấu = %v):\n%s", incomplete, m.Body)
+			}
+		})
+	}
+}

@@ -71,7 +71,13 @@ func (h *harness) set(rules ...string) *Set {
 
 // offer thử một sự kiện của người dùng user qua tập s rồi trần tín hiệu, trả mã các luật có tín hiệu đi.
 func (h *harness) offer(s *Set, user string) []string {
-	row := &query.Row{}
+	return h.offerAt(s, user, h.at)
+}
+
+// offerAt là offer với giờ sự kiện eventTime, tách riêng khỏi giờ nhận (breaker.received), để bài đọc được hai thứ giờ
+// đi hai đường.
+func (h *harness) offerAt(s *Set, user string, eventTime time.Time) []string {
+	row := &query.Row{Time: eventTime}
 	row.Values[query.FieldUserName] = user
 	row.Values[query.FieldEventID] = "e-" + user
 	var out []string
@@ -241,6 +247,47 @@ func TestBreaker_SignalCap_INV10(t *testing.T) {
 	}
 	if reason := first[0].GetReason(); reason != contract.ReasonRateLimit {
 		t.Errorf("lý do %q", reason)
+	}
+}
+
+// TestBreaker_TruncatedEventRange_INV10: bản tin "bị cắt" mang giờ SỰ KIỆN sớm nhất và muộn nhất của đúng những sự kiện
+// đã bỏ (ADR-0055), không phải giờ nhận và không tính sự kiện được đi. Lần báo sau giữ quãng cũ và chỉ nới thêm; bản
+// tin khác loại không mang quãng này.
+func TestBreaker_TruncatedEventRange_INV10(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	s := h.set("moi")
+	base := time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC) // log của ba giờ trước, nhận lúc 09:00
+	// Đầy trần mềm bằng một thực thể: những giờ này được đi nên không vào quãng.
+	for range softSignals {
+		h.offerAt(s, "an", base.Add(-time.Hour))
+	}
+	for _, offset := range []time.Duration{5 * time.Second, time.Second, 9 * time.Second} {
+		if got := h.offerAt(s, "an", base.Add(offset)); len(got) != 0 {
+			t.Fatalf("sự kiện quá trần vẫn có tín hiệu: %q", got)
+		}
+	}
+	span := func(r *alertv1.RuleHealth) [2]time.Time {
+		return [2]time.Time{r.GetEventFrom().AsTime(), r.GetEventTo().AsTime()}
+	}
+	first := h.wantReports("lần bỏ đầu", "moi TRUNCATED rate_limit 3")
+	if diff := cmp.Diff([2]time.Time{base.Add(time.Second), base.Add(9 * time.Second)}, span(first[0])); diff != "" {
+		t.Errorf("quãng giờ sự kiện (-muốn +nhận):\n%s", diff)
+	}
+	h.offerAt(s, "an", base.Add(-time.Minute))
+	h.offerAt(s, "an", base.Add(5*time.Second)) // nằm trong quãng: không nới
+	second := h.wantReports("bỏ thêm trong cùng phút", "moi TRUNCATED rate_limit 5")
+	if diff := cmp.Diff([2]time.Time{base.Add(-time.Minute), base.Add(9 * time.Second)}, span(second[0])); diff != "" {
+		t.Errorf("quãng nới ra (-muốn +nhận):\n%s", diff)
+	}
+	// Phút nhận khác có quãng riêng, và bản tin không phải "bị cắt" không mang quãng.
+	h.b.received = h.b.received.Add(time.Minute)
+	h.panics["moi"] = true
+	h.offerAt(s, "an", base)
+	for _, r := range h.b.reports() {
+		if r.GetEventFrom() != nil || r.GetEventTo() != nil {
+			t.Errorf("bản tin %s mang quãng giờ sự kiện", r.GetState())
+		}
 	}
 }
 

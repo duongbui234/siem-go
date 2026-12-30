@@ -136,6 +136,27 @@ func mainText(doc *html.Node) string {
 	return strings.Join(out, " ")
 }
 
+// TestWeb_AlertPageCountIncomplete_INV10: cảnh báo mang dấu "đếm thiếu" thì trang nói ra, ngay cạnh con số, để người trực
+// không coi nó là đủ (ADR-0055). Không mang dấu thì không có dòng nào: dòng luôn hiện sẽ không ai đọc nữa.
+func TestWeb_AlertPageCountIncomplete_INV10(t *testing.T) {
+	t.Parallel()
+	const line = "Số sự kiện có thể thiếu: luật chạm trần tín hiệu."
+	for name, incomplete := range map[string]bool{"mang dấu": true, "không mang dấu": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := bruteForce()
+			a.CountIncomplete = incomplete
+			code, doc, body := page(t, newDetail(t, a, analyst()).h, "/alerts/"+a.ID)
+			if code != http.StatusOK {
+				t.Fatalf("= %d %s", code, body)
+			}
+			if shown := mainText(doc); strings.Contains(shown, line) != incomplete {
+				t.Errorf("dòng đếm thiếu hiện = %v, muốn %v: %s", !incomplete, incomplete, shown)
+			}
+		})
+	}
+}
+
 // TestWeb_AlertPage: trang nói vì sao cảnh báo kêu, số liệu của nó, câu truy vấn và khoảng giờ để chép, và đúng những
 // thao tác mà trạng thái cho phép.
 func TestWeb_AlertPage(t *testing.T) {

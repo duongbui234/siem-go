@@ -64,6 +64,7 @@ type detailData struct {
 	Version                  int32
 	Entity                   []string
 	Truncated                bool
+	Incomplete               bool // số sự kiện có thể thiếu vì luật chạm trần tín hiệu (ADR-0055)
 	First, Last, Created     string
 	Acknowledged             string // rỗng khi chưa nhận
 	Closed, Verdict, Note    string // Closed rỗng khi chưa đóng
@@ -185,7 +186,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Notice: tried.notice, Conflict: tried.conflict, LostNote: tried.lostNote, FormVerdict: tried.verdict, FormNote: tried.note,
 		Severity: severityLabel(a.Severity), Reason: a.ReasonIn(zone),
 		Rule: a.RuleName, Version: a.RuleVersion, Sources: strings.Join(a.SourceIDs, ", "),
-		Count: strconv.FormatInt(a.EventCount, 10), Entity: entities(a), Truncated: a.EntityTruncated,
+		Count: strconv.FormatInt(a.EventCount, 10), Entity: entities(a), Truncated: a.EntityTruncated, Incomplete: a.CountIncomplete,
 		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,

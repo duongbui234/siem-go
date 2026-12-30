@@ -224,10 +224,15 @@ type RuleHealth struct {
 	State       RuleState              `protobuf:"varint,4,opt,name=state,proto3,enum=siem.alert.v1.RuleState" json:"state,omitempty"`
 	Reason      string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"` // một trong các hằng contract.Reason*
 	// [from, to] là quãng theo giờ NHẬN của sự kiện (received_at) mà luật không xét đủ.
-	From          *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
-	To            *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=to,proto3" json:"to,omitempty"`
-	Dropped       uint64                 `protobuf:"varint,8,opt,name=dropped,proto3" json:"dropped,omitempty"`               // TRUNCATED: số tín hiệu đã bỏ trong quãng này, cộng dồn
-	RetryAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"` // DISABLED: lúc thử lại
+	From    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
+	To      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=to,proto3" json:"to,omitempty"`
+	Dropped uint64                 `protobuf:"varint,8,opt,name=dropped,proto3" json:"dropped,omitempty"`               // TRUNCATED: số tín hiệu đã bỏ trong quãng này, cộng dồn
+	RetryAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"` // DISABLED: lúc thử lại
+	// [event_from, event_to], kể cả hai đầu, là giờ SỰ KIỆN (time) sớm nhất và muộn nhất của những sự kiện đã bỏ trong
+	// [from, to] (ADR-0055). Chỉ TRUNCATED mang hai trường này: cảnh báo gộp theo giờ sự kiện, nên jobs đánh dấu "đếm
+	// thiếu" theo chúng chứ không theo giờ nhận. Vắng (bản matcher cũ) thì chỉ có khoảng hở, không cảnh báo nào bị đánh dấu.
+	EventFrom     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=event_from,json=eventFrom,proto3" json:"event_from,omitempty"`
+	EventTo       *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=event_to,json=eventTo,proto3" json:"event_to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -325,6 +330,20 @@ func (x *RuleHealth) GetRetryAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *RuleHealth) GetEventFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EventFrom
+	}
+	return nil
+}
+
+func (x *RuleHealth) GetEventTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EventTo
+	}
+	return nil
+}
+
 var File_siem_alert_v1_signal_proto protoreflect.FileDescriptor
 
 const file_siem_alert_v1_signal_proto_rawDesc = "" +
@@ -339,7 +358,7 @@ const file_siem_alert_v1_signal_proto_rawDesc = "" +
 	"\alookups\x18\x05 \x03(\v2\x18.siem.alert.v1.LookupUseR\alookups\";\n" +
 	"\tLookupUse\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\tR\x05table\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\x04R\aversion\"\xdc\x02\n" +
+	"\aversion\x18\x02 \x01(\x04R\aversion\"\xce\x03\n" +
 	"\n" +
 	"RuleHealth\x12\x1d\n" +
 	"\n" +
@@ -351,7 +370,11 @@ const file_siem_alert_v1_signal_proto_rawDesc = "" +
 	"\x04from\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
 	"\x02to\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x18\n" +
 	"\adropped\x18\b \x01(\x04R\adropped\x125\n" +
-	"\bretry_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\aretryAt*\x87\x01\n" +
+	"\bretry_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\aretryAt\x129\n" +
+	"\n" +
+	"event_from\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\teventFrom\x125\n" +
+	"\bevent_to\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\aeventTo*\x87\x01\n" +
 	"\tRuleState\x12\x1a\n" +
 	"\x16RULE_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13RULE_STATE_DISABLED\x10\x01\x12\x16\n" +
@@ -386,11 +409,13 @@ var file_siem_alert_v1_signal_proto_depIdxs = []int32{
 	4, // 2: siem.alert.v1.RuleHealth.from:type_name -> google.protobuf.Timestamp
 	4, // 3: siem.alert.v1.RuleHealth.to:type_name -> google.protobuf.Timestamp
 	4, // 4: siem.alert.v1.RuleHealth.retry_at:type_name -> google.protobuf.Timestamp
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4, // 5: siem.alert.v1.RuleHealth.event_from:type_name -> google.protobuf.Timestamp
+	4, // 6: siem.alert.v1.RuleHealth.event_to:type_name -> google.protobuf.Timestamp
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_siem_alert_v1_signal_proto_init() }
