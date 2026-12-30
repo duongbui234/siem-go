@@ -65,9 +65,6 @@ var ipFields = [2]string{"src_endpoint.ip", "dst_endpoint.ip"}
 // đây.
 func (r *runner) checkIPs(g *Result, results []parsed) {
 	for _, p := range results {
-		if !p.ok {
-			continue
-		}
 		spans := ipSpans(p.sample.Line)
 		var addr [2]netip.Addr
 		for i, field := range ipFields {
@@ -77,7 +74,7 @@ func (r *runner) checkIPs(g *Result, results []parsed) {
 			}
 			a, err := netip.ParseAddr(text)
 			if err != nil || !slices.ContainsFunc(spans, func(s span) bool { return s.addr == a }) {
-				g.fail("sample %d: %s is not an address written in the line", p.number, field)
+				g.fail("%s: %s is not an address written in the line", p.label(), field)
 				continue
 			}
 			addr[i] = a
@@ -124,20 +121,32 @@ func (r *runner) changed(g *Result, p parsed, spans []span, change map[netip.Add
 		}
 	}
 	line := replace(p.sample.Line, hit, func(s span) string { return change[s.addr].String() })
-	ev, err := r.parse(line, p.sample.ReceivedAt, nil)
+	got, err := r.rerun(line, p)
 	if err != nil {
-		g.fail("sample %d: not read after changing its addresses: %v", p.number, err)
+		g.fail("%s: not read after changing its addresses: %v", p.label(), err)
 		return
 	}
-	got := flatten(ev)
 	for i, field := range ipFields {
 		if !want[i].IsValid() {
 			continue
 		}
 		if text, _ := got[field].(string); text != want[i].String() {
-			g.fail("sample %d: after changing the addresses in the line, %s = %q, want %q", p.number, field, text, want[i])
+			g.fail("%s: after changing the addresses in the line, %s = %q, want %q", p.label(), field, text, want[i])
 		}
 	}
+}
+
+// rerun chạy lại dòng line, là dòng của p đã bị đổi vài giá trị, và trả đúng sự kiện đứng ở chỗ của p. Số sự kiện khác
+// đi là lỗi, vì khi đó không biết cái nào ứng với cái nào.
+func (r *runner) rerun(line string, p parsed) (map[string]any, error) {
+	events, err := r.parse(line, p.sample.ReceivedAt, nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(events) != p.total:
+		return nil, fmt.Errorf("the line gives %d events instead of %d", len(events), p.total)
+	}
+	return flatten(events[p.child]), nil
 }
 
 // processFields là tệp của tiến trình chạy và của tiến trình cha, hai trường mà cổng 4 thử đổi chỗ.
@@ -151,9 +160,6 @@ const freshPath = `C:\gate\fresh-process.exe`
 // sai mà sự kiện nhìn vẫn đúng.
 func (r *runner) checkProcesses(g *Result, results []parsed) {
 	for _, p := range results {
-		if !p.ok {
-			continue
-		}
 		var old [2]string
 		for i, field := range processFields {
 			old[i], _ = p.flat[field].(string)
@@ -172,18 +178,17 @@ func (r *runner) checkProcesses(g *Result, results []parsed) {
 		}
 		line, ok := rewrite(p.sample.Line, old, want)
 		if !ok {
-			g.fail("sample %d: a process path is not written in the line", p.number)
+			g.fail("%s: a process path is not written in the line", p.label())
 			continue
 		}
-		ev, err := r.parse(line, p.sample.ReceivedAt, nil)
+		got, err := r.rerun(line, p)
 		if err != nil {
-			g.fail("sample %d: not read after swapping the process and its parent: %v", p.number, err)
+			g.fail("%s: not read after swapping the process and its parent: %v", p.label(), err)
 			continue
 		}
-		got := flatten(ev)
 		for i, field := range processFields {
 			if text, _ := got[field].(string); text != want[i] {
-				g.fail("sample %d: after swapping the process and its parent in the line, %s = %q, want %q", p.number, field, text, want[i])
+				g.fail("%s: after swapping the process and its parent in the line, %s = %q, want %q", p.label(), field, text, want[i])
 			}
 		}
 	}
@@ -284,23 +289,31 @@ func valuesIn(line string, received time.Time) []seenValue {
 }
 
 // checkCoverage là cổng 5: ít nhất 80% số giá trị quan trọng của mọi mẫu nằm ở một trường nào đó của sự kiện, kể cả
-// unmapped. Mẫu "chưa có lớp" không tính: ca lớp 0 không được set trường nào (ADR-0050), nên địa chỉ trong một dòng
-// đứt kết nối chỉ còn ở raw_data, và đó là điều tệp đã nói.
+// unmapped. Xét theo dòng: dòng được tách thì giá trị nằm ở sự kiện con nào cũng tính, vì mỗi con chỉ mang phần của nó.
+// Mẫu "chưa có lớp" không tính: ca lớp 0 không được set trường nào (ADR-0050), nên địa chỉ trong một dòng đứt kết nối chỉ
+// còn ở raw_data, và đó là điều tệp đã nói. results xếp theo mẫu, các sự kiện của một mẫu đứng liền nhau.
 func checkCoverage(g *Result, results []parsed) {
 	total, mapped := 0, 0
 	var missing []string
-	for _, p := range results {
-		if !p.ok || noClass(p.flat) {
-			continue
-		}
+	for i := 0; i < len(results); {
 		produced := map[string]bool{}
-		for _, v := range p.flat {
-			if text, ok := v.(string); ok {
-				produced[text] = true
-				if a, err := netip.ParseAddr(text); err == nil {
-					produced[a.Unmap().String()] = true
+		classed := false
+		j := i
+		for ; j < len(results) && results[j].number == results[i].number; j++ {
+			classed = classed || !noClass(results[j].flat)
+			for _, v := range results[j].flat {
+				if text, ok := v.(string); ok {
+					produced[text] = true
+					if a, err := netip.ParseAddr(text); err == nil {
+						produced[a.Unmap().String()] = true
+					}
 				}
 			}
+		}
+		p := results[i]
+		i = j
+		if !classed {
+			continue
 		}
 		for _, v := range valuesIn(p.visible, p.sample.ReceivedAt) {
 			total++

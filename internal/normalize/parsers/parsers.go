@@ -24,6 +24,26 @@ var (
 	ErrSampled = errors.New("sampled out by the parser")
 )
 
+// ErrSplitLimit báo một dòng có split_array vượt trần của việc tách (quá nhiều phần tử, phần ngoài mảng quá lớn, hay
+// mảng rỗng). Cả dòng thành một Base Event parse_error "split_limit" (ADR-0057).
+var ErrSplitLimit = errors.New("split_limit")
+
+// Part là một sự kiện tách ra từ một dòng (ADR-0057).
+type Part struct {
+	Raw   []byte     // đoạn của Input.Payload là phần tử này, không sao chép; cả dòng khi Err là ErrSplitLimit
+	Event ocsf.Event // như Parse trả cho một dòng: khi Err khác nil thì chỉ mang phần header đã đọc
+	Err   error      // lỗi của riêng phần này: ErrSyntax, ErrDropped, ErrSampled hay ErrSplitLimit
+}
+
+// Splitter là parser có split_array: một dòng thành nhiều sự kiện.
+type Splitter interface {
+	// Split trả ok = false khi dòng này không tách được (parser không khai split_array, dòng không đọc được, hay trường
+	// khai không có hoặc không phải mảng): người gọi gọi Parse như thường, và Parse nói dòng hỏng ở đâu. ok = true thì
+	// parts có ít nhất một phần. sample trả số của bước sample cho phần tử thứ index (từ 0), lấy từ mã sự kiện con nên
+	// đọc lại Kafka giữ đúng những phần tử cũ.
+	Split(ctx context.Context, in Input, sample func(index int) uint32) (parts []Part, ok bool)
+}
+
 // Format là dạng đầu vào một parser đọc được. Nó quyết định Normalizer có bóc vỏ JSON mà bộ
 // chuyển log bọc quanh dòng gốc hay không (ADR-0040).
 type Format int

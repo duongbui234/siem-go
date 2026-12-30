@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 39):** bộ đọc `json`, `kv`, `csv`, `cef`, `leef` và `split_array` là mã mới đọc byte của người gửi (T-86: trần, fuzz từng bộ, `raw_data` của con chỉ là phần tử, ghi Kafka theo khúc và đợi đĩa giữa hai khúc); thêm parser `cef`, `leef`. Phần thêm của T-80: trùng khoá thì lần đầu giữ tên, lần sau thành `_2`, nên giá trị tiêm đứng sau không đè được giá trị thật; thiết bị không thoát giá trị do người ngoài đặt thì giá trị tiêm đứng trước vẫn thắng.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 52):** thêm T-89 tới T-93 cho đợt D ([LLD 14](thiet-ke/14-do-lui-lan-dau-thay-parser-cuoi-trang-tu-tao.md)). Cả năm mô tả đường **chưa có trong mã**.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 32, nửa sau):** danh sách tải chạy thật ([ADR-0056](adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md)). Đường ra mới trên B6: `jobs` gọi `www.spamhaus.org` qua `egress` không cho phép địa chỉ nội bộ nào, chỉ khi một người bật danh sách. T-13 thêm ai ghi được bảng từ dữ liệu tải về; T-36 có phần giữ bản cũ và báo động. Dòng đã khớp của bảng danh sách tải đi theo tín hiệu vào sự kiện phát hiện: đó là dữ liệu công khai, bảng khác không đi theo (T-82).

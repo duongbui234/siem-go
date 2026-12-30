@@ -1,0 +1,36 @@
+# CEF (Common Event Format của ArcSight) qua syslog: nhiều tường lửa, proxy và thiết bị bảo mật gửi được dạng này.
+# Dạng: CEF:0|hãng|sản phẩm|bản|mã|tên|mức|src=… dst=… . CHƯA THỬ với thiết bị thật: tệp và mẫu viết theo tài liệu định
+# dạng, mẫu tự viết.
+#
+# Dòng có dst thành Network Activity 4001. Dòng chỉ có src hay dhost ở lại lớp 0: OCSF đòi dst_endpoint cho 4001. Mọi
+# khoá không dùng tới nằm ở unmapped.<tên>, kể cả act.
+id: cef
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, cef]
+cases:
+  - name: luu-luong
+    when: {field: dst, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [deviceVendor, deviceVersion, signatureId, name, act, msg]
+    set:
+      # Mức của CEF là số 0 tới 10 hay chữ; giá trị khác thì sự kiện không mang mức.
+      severity_id: {from: severity, map: {"0": 2, "1": 2, "2": 2, "3": 2, "4": 3, "5": 3, "6": 3, "7": 4, "8": 4, "9": 5, "10": 5, Low: 2, Medium: 3, High: 4, Very-High: 5}}
+      time: {from: rt, as: time}
+      device.hostname: {from: host}
+      metadata.product.name: {from: deviceProduct}
+      src_endpoint.ip: {from: src, as: ip}
+      src_endpoint.port: {from: spt, as: port}
+      src_endpoint.hostname: {from: shost}
+      dst_endpoint.ip: {from: dst, as: ip}
+      dst_endpoint.port: {from: dpt, as: port}
+      dst_endpoint.hostname: {from: dhost}
+      connection_info.protocol_name: {from: proto, as: lower}
+      user.name: {from: suser}
+  - name: chua-co-lop
+    when: {field: name, exists: true}
+    class: 0
+    keeps: [deviceVendor, deviceProduct, deviceVersion, signatureId, name, severity, msg]
+core: [dst_endpoint.ip]

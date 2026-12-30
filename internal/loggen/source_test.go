@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers/winevent"
 )
 
@@ -105,7 +106,7 @@ func TestWinEvent_Escapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(ev.Fields, func(f winevent.Field) bool { return f.Name == "CommandLine" })
+	i := slices.IndexFunc(ev.Fields, func(f parsers.Field) bool { return f.Name == "CommandLine" })
 	if i < 0 || ev.Fields[i].Value != value {
 		t.Errorf("đọc lại %+v, muốn CommandLine = %q", ev.Fields, value)
 	}

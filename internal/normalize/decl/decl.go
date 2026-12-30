@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,21 +35,30 @@ type Program struct {
 	core          []string
 	fields        []string
 	branches      []string
-	windows       bool           // đọc bằng windows_event thay vì syslog
-	slotOf        map[string]int // tên trường → ô, chỉ cho windows_event; chỉ đọc sau Compile
+	readers       []reader       // chuỗi bộ đọc của khoá read
+	mode          mode           // suy từ readers
+	split         string         // trường mảng của split_array, rỗng khi không tách
+	slotOf        map[string]int // tên trường → ô, cho windows_event và chuỗi bộ đọc; chỉ đọc sau Compile
 	pool          sync.Pool      // *frame cỡ đúng cho chương trình này
 }
 
 var _ parsers.Parser = (*Program)(nil)
 
-// caseProgram là một ca: điều kiện trên một ô, các nhóm regex chép ra ô, lớp và các bước ghi.
-type caseProgram struct {
-	name     string
-	branch   string // tên nhánh của ca, như Branches trả
+// condition là một điều kiện của when: một ô, và hoặc một regex (kèm các nhóm chép ra ô) hoặc một phép so.
+type condition struct {
 	field    int
 	re       *regexp.Regexp // nil khi điều kiện không phải regex
 	match    func(string) bool
 	captures []capture
+}
+
+// caseProgram là một ca: các điều kiện (mọi cái phải đúng), lớp và các bước ghi.
+type caseProgram struct {
+	name     string
+	branch   string // tên nhánh của ca, như Branches trả
+	conds    []condition
+	writes   []string // tên các trường mà set ghi
+	keeps    []string // tên trường nguồn mà tệp khai là để ở unmapped
 	class    uint32
 	activity uint32
 	byMethod bool // activity lấy từ phương thức HTTP ở ô method
@@ -56,7 +66,7 @@ type caseProgram struct {
 	steps    []step
 	drop     bool            // bước drop: dòng khớp không ra sự kiện nào
 	oneIn    uint32          // bước sample: giữ một trong chừng này dòng; 0 là giữ hết
-	consumed map[string]bool // chỉ windows_event: trường mà set đã đọc, nên không chép thêm vào unmapped
+	consumed map[string]bool // windows_event và chuỗi bộ đọc: trường mà set đã đọc, nên không chép thêm vào unmapped
 }
 
 // capture chép nhóm thứ group của regex vào ô slot.
@@ -68,9 +78,11 @@ type step func(f *frame, ev *ocsf.Event) error
 
 // frame là chỗ làm việc của một lần Parse, lấy lại từ pool để đường nóng không cấp phát bảng ô mỗi dòng.
 type frame struct {
-	slots []string
-	time  time.Time
-	visit func(string) // khác nil chỉ trong Trace: được gọi với từng nhánh đi qua
+	slots  []string
+	fields parsers.Fields // chỉ chuỗi bộ đọc dùng
+	time   time.Time
+	loc    *time.Location // múi giờ của nguồn, cho as: time với giờ không ghi múi
+	visit  func(string)   // khác nil chỉ trong Trace: được gọi với từng nhánh đi qua
 }
 
 // Name trả id của tệp parser, khớp giá trị parser trong cấu hình nguồn.
@@ -79,8 +91,14 @@ func (p *Program) Name() string { return p.name }
 // Version trả phiên bản đầu ra ghi trong tệp.
 func (p *Program) Version() string { return p.version }
 
-// Format báo parser đọc chữ. Bộ đọc duy nhất hiện có là syslog; bộ đọc JSON (ticket 39) sẽ trả parsers.JSON.
-func (p *Program) Format() parsers.Format { return parsers.Text }
+// Format là parsers.JSON khi và chỉ khi bộ đọc đầu tiên là json: parser đó được đưa cả đối tượng, còn các parser khác
+// được Normalizer bóc vỏ của bộ chuyển log trước (ADR-0040).
+func (p *Program) Format() parsers.Format {
+	if p.readers[0].kind == readJSON {
+		return parsers.JSON
+	}
+	return parsers.Text
+}
 
 // Fields trả mọi trường mà parser có thể ghi qua set của các ca, xếp theo tên, kể cả unmapped.<tên>. Đây là danh sách
 // trường parser khai (kế hoạch 3B mục 3B.2): suy từ tệp nên không lệch được với tệp, và CI đòi mỗi trường có ít nhất một
@@ -96,9 +114,42 @@ func (p *Program) Core() []string { return p.core }
 // trước các ca: một regex che không bao giờ khớp mẫu là bí mật lọt mà không ai biết. Người gọi không được sửa.
 func (p *Program) Branches() []string { return p.branches }
 
-// ReadsStructure báo bộ đọc của tệp đọc một định dạng có cấu trúc (hôm nay là XML của windows_event), tức dòng hỏng
-// định dạng do chính bộ đọc báo lỗi. Chỉ parser như vậy được có ca lớp 0 nhận hết (ADR-0050), và cổng 4 hỏi điều này.
-func (p *Program) ReadsStructure() bool { return p.windows }
+// ReadsStructure báo bộ đọc cuối của tệp đọc một định dạng có cấu trúc (json, cef, leef, XML của windows_event), tức
+// dòng hỏng định dạng do chính bộ đọc báo lỗi. Chỉ parser như vậy được có ca lớp 0 nhận hết (ADR-0050), và cổng 4 hỏi
+// điều này. kv và csv không tính: bộ đọc của chúng nhận gần như mọi dòng chữ.
+func (p *Program) ReadsStructure() bool {
+	switch p.readers[len(p.readers)-1].kind {
+	case readJSON, readCEF, readLEEF, readWindows:
+		return true
+	}
+	return false
+}
+
+// CaseSchema là hình của một ca: lớp OCSF và mọi trường mà sự kiện của nó được khai là mang.
+type CaseSchema struct {
+	Case   string
+	Class  uint32
+	Fields []string // trường mà set ghi và unmapped.<tên> của keeps, xếp theo tên
+}
+
+// Schema trả hình của từng ca (trừ ca drop) theo thứ tự trong tệp. Bộ dịch Sigma và kho nội dung dùng nó để biết parser
+// nào cho ra trường nào (ADR-0057). Trả bản mới mỗi lần gọi.
+func (p *Program) Schema() []CaseSchema {
+	out := make([]CaseSchema, 0, len(p.cases))
+	for i := range p.cases {
+		c := &p.cases[i]
+		if c.drop {
+			continue
+		}
+		list := slices.Clone(c.writes)
+		for _, name := range c.keeps {
+			list = append(list, unmappedPrefix+name)
+		}
+		slices.Sort(list)
+		out = append(out, CaseSchema{Case: c.name, Class: c.class, Fields: slices.Compact(list)})
+	}
+	return out
+}
 
 // Trace như Parse, thêm: gọi visit với từng nhánh (tên như Branches) mà dòng này đi qua. Dùng lúc kiểm parser, không
 // dùng ở đường nóng; Parse không trả giá gì cho nó ngoài một phép so nil.
@@ -116,8 +167,12 @@ func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error)
 
 // parse là thân chung của Parse và Trace.
 func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error) {
-	if p.windows {
+	switch p.mode {
+	case modeWindows:
 		return p.parseWindows(in, visit)
+	case modeChain:
+		return p.parseChain(in, visit)
+	case modeSyslog:
 	}
 	m := syslog.Message{Msg: in.Payload}
 	if syslog.Detect(in.Payload) != 0 {
@@ -126,11 +181,12 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 			return ocsf.Event{}, err // có header mà hỏng: không đoán phần còn lại
 		}
 	}
-	f, err := p.frame(m.Time, visit)
+	f, err := p.frame(in, visit)
 	if err != nil {
 		return ocsf.Event{}, err
 	}
 	defer p.release(f)
+	f.time = m.Time
 	f.slots[slotHost], f.slots[slotApp], f.slots[slotMsg] = m.Hostname, m.AppName, string(m.Msg)
 
 	c, ev, err := p.apply(f, in)
@@ -157,11 +213,12 @@ func (p *Program) parseWindows(in parsers.Input, visit func(string)) (ocsf.Event
 	if err != nil {
 		return ocsf.Event{}, err
 	}
-	f, err := p.frame(w.Time, visit)
+	f, err := p.frame(in, visit)
 	if err != nil {
 		return ocsf.Event{}, err
 	}
 	defer p.release(f)
+	f.time = w.Time
 	if i, ok := p.slotOf[winevent.KeyField]; ok {
 		f.slots[i] = w.Key
 	}
@@ -205,7 +262,7 @@ func windowsBase(w winevent.Event) ocsf.Event {
 }
 
 // keep chép một trường của sự kiện Windows vào unmapped, trừ trường rỗng hay "-".
-func keep(ev *ocsf.Event, field winevent.Field) {
+func keep(ev *ocsf.Event, field parsers.Field) {
 	if field.Value == "" || field.Value == "-" {
 		return
 	}
@@ -215,13 +272,13 @@ func keep(ev *ocsf.Event, field winevent.Field) {
 	ev.Unmapped[field.Name] = field.Value
 }
 
-// frame lấy một khung làm việc từ pool.
-func (p *Program) frame(at time.Time, visit func(string)) (*frame, error) {
+// frame lấy một khung làm việc từ pool cho một dòng của in. Người gọi đặt time sau khi bộ đọc biết giờ của dòng.
+func (p *Program) frame(in parsers.Input, visit func(string)) (*frame, error) {
 	f, ok := p.pool.Get().(*frame)
 	if !ok {
 		return nil, fmt.Errorf("parser %s: not compiled with Compile", p.name)
 	}
-	f.time, f.visit = at, visit
+	f.time, f.loc, f.visit = time.Time{}, in.Location, visit
 	return f, nil
 }
 
@@ -230,6 +287,7 @@ func (p *Program) frame(at time.Time, visit func(string)) (*frame, error) {
 // sự kiện trước.
 func (p *Program) release(f *frame) {
 	clear(f.slots)
+	f.fields.Reset()
 	f.visit = nil
 	p.pool.Put(f)
 }
@@ -279,23 +337,37 @@ func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Eve
 	return nil, ev, nil
 }
 
-// matches xét điều kiện của ca; regex khớp thì chép các nhóm có tên ra ô ngay, để mỗi dòng chỉ chạy regex một lần.
+// matches xét mọi điều kiện của ca; tất cả đúng thì mới chép các nhóm regex ra ô, để một ca khớp nửa chừng không đổi gì
+// mà ca sau nhìn thấy. Mỗi regex chỉ chạy một lần cho một dòng.
 func (c *caseProgram) matches(f *frame) bool {
-	value := f.slots[c.field]
-	if c.re == nil {
-		return c.match(value)
-	}
-	loc := c.re.FindStringSubmatchIndex(value)
-	if loc == nil {
-		return false
-	}
-	for _, cp := range c.captures {
-		from, to := loc[2*cp.group], loc[2*cp.group+1]
-		if from < 0 {
-			f.slots[cp.slot] = "" // nhóm tuỳ chọn không khớp
+	var (
+		values [maxConditions]string
+		locs   [maxConditions][]int
+	)
+	for i := range c.conds {
+		cond := &c.conds[i]
+		value := f.slots[cond.field]
+		if cond.re == nil {
+			if !cond.match(value) {
+				return false
+			}
 			continue
 		}
-		f.slots[cp.slot] = value[from:to]
+		loc := cond.re.FindStringSubmatchIndex(value)
+		if loc == nil {
+			return false
+		}
+		values[i], locs[i] = value, loc
+	}
+	for i := range c.conds {
+		for _, cp := range c.conds[i].captures {
+			from, to := locs[i][2*cp.group], locs[i][2*cp.group+1]
+			if from < 0 {
+				f.slots[cp.slot] = "" // nhóm tuỳ chọn không khớp
+				continue
+			}
+			f.slots[cp.slot] = values[i][from:to]
+		}
 	}
 	return true
 }

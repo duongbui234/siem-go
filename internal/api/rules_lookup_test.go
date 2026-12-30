@@ -78,7 +78,7 @@ func TestRules_TableSamples_ADR0060(t *testing.T) {
 				c.Rules = f
 				c.Denials = &fakeDenials{}
 				c.Samples = detect.Runner{
-					Raw:   func(detect.RawSample) (*query.Row, error) { return nil, errors.New("không dùng") },
+					Raw:   func(detect.RawSample) ([]*query.Row, error) { return nil, errors.New("không dùng") },
 					Table: tt.read,
 				}
 				c.Session = func(*http.Request) (auth.Principal, error) { return builtin("qt-1", auth.RoleAdmin), nil }

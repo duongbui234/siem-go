@@ -20,12 +20,8 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 )
 
-// Trần của một sự kiện. Sự kiện Security nhiều trường nhất có khoảng 30 trường và sâu 4 tầng.
-const (
-	maxDepth  = 16
-	maxFields = 256
-	maxName   = 128
-)
+// Trần của một sự kiện lấy chung của các bộ đọc (parsers.MaxDepth, MaxFields, MaxName). Sự kiện Security nhiều trường
+// nhất có khoảng 30 trường và sâu 4 tầng.
 
 // Tên của bốn trường lấy từ phần System, đặt theo tên mà luật Sigma dùng. EventData trùng một trong các tên này (hay
 // trùng KeyField) bị đổi thành "Data_<tên>", để chữ của bên phát sự kiện không đè được phần do Windows ghi.
@@ -42,9 +38,6 @@ const (
 // phần tử lấy từ dòng (T-17).
 var errBad = fmt.Errorf("%w: not a well-formed windows event", parsers.ErrSyntax)
 
-// Field là một cặp tên, giá trị. Value đã giải mã thực thể XML.
-type Field struct{ Name, Value string }
-
 // Event là một sự kiện đã đọc.
 type Event struct {
 	// Key là "<kênh>/<bên phát>/<mã>", để một ca chọn đúng một loại sự kiện bằng một phép so. Phải có kênh: tài khoản
@@ -54,7 +47,7 @@ type Event struct {
 	Computer string
 	Time     time.Time // zero khi sự kiện không ghi giờ
 	// Fields là bốn trường của System (nếu có) rồi tới EventData hay UserData, theo thứ tự trong XML. Mỗi tên một lần.
-	Fields []Field
+	Fields []parsers.Field
 }
 
 // Parse đọc đúng một phần tử <Event> trong line. Lỗi bọc parsers.ErrSyntax khi không phải XML đúng cú pháp, không có mã
@@ -131,12 +124,12 @@ func Parse(line []byte) (Event, error) {
 	}
 	r.event.Key = system.channel + "/" + system.provider + "/" + system.id
 	r.event.Computer = system.computer
-	head := make([]Field, 0, 4+len(r.event.Fields))
-	for _, f := range []Field{
-		{FieldEventID, system.id},
-		{FieldChannel, system.channel},
-		{FieldProvider, system.provider},
-		{FieldComputer, system.computer},
+	head := make([]parsers.Field, 0, 4+len(r.event.Fields))
+	for _, f := range []parsers.Field{
+		{Name: FieldEventID, Value: system.id},
+		{Name: FieldChannel, Value: system.channel},
+		{Name: FieldProvider, Value: system.provider},
+		{Name: FieldComputer, Value: system.computer},
 	} {
 		if f.Value != "" {
 			head = append(head, f)
@@ -201,7 +194,7 @@ func (r *reader) children(depth int, f func(xml.StartElement) error) error {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth+1 > maxDepth {
+			if depth+1 > parsers.MaxDepth {
 				return errBad
 			}
 			if err := f(t); err != nil {
@@ -224,7 +217,7 @@ func (r *reader) text(depth int) (string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if level++; depth+level-1 > maxDepth {
+			if level++; depth+level-1 > parsers.MaxDepth {
 				return "", errBad
 			}
 		case xml.EndElement:
@@ -257,11 +250,11 @@ func (r *reader) add(name, value string) error {
 		r.repeated[i] = append(r.repeated[i], value)
 		return nil
 	}
-	if len(r.event.Fields) >= maxFields {
+	if len(r.event.Fields) >= parsers.MaxFields {
 		return errBad
 	}
 	r.index[name] = len(r.event.Fields)
-	r.event.Fields = append(r.event.Fields, Field{name, value})
+	r.event.Fields = append(r.event.Fields, parsers.Field{Name: name, Value: value})
 	return nil
 }
 
@@ -273,8 +266,8 @@ func fieldName(name string) string {
 		}
 		return '_'
 	}, name)
-	if len(name) > maxName {
-		name = name[:maxName]
+	if len(name) > parsers.MaxName {
+		name = name[:parsers.MaxName]
 	}
 	switch name {
 	case "":

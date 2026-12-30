@@ -19,11 +19,18 @@ import (
 
 // Thử một tệp parser trên vài dòng mà không đụng tới Kafka hay bản cài (LLD 11 mục 3.11). Trang "Parser" dùng nó.
 
-// TrialLine là kết quả thử một dòng: đúng một trong ba.
+// TrialLine là kết quả thử một dòng: đúng một trong bốn, như Result.
 type TrialLine struct {
-	Event    *eventv1.NormalizedEvent // nil khi parser cố ý không giữ dòng, hay panic
-	Skipped  Skip                     // khác rỗng khi bước drop hay sample bỏ dòng
-	Panicked bool                     // parser panic: dòng như vậy vào topic lỗi, không vào kho
+	Event *eventv1.NormalizedEvent // nil khi parser cố ý không giữ dòng, tách nó, hay panic
+	// Children là các sự kiện của một dòng được tách (split_array); khác nil thì Event là nil.
+	Children []*eventv1.NormalizedEvent
+	Skipped  Skip // khác rỗng khi bước drop hay sample bỏ dòng
+	Panicked bool // parser panic: dòng như vậy vào topic lỗi, không vào kho
+}
+
+// Events trả mọi sự kiện mà dòng sinh ra, rỗng khi nó bị bỏ hay parser panic.
+func (t TrialLine) Events() []*eventv1.NormalizedEvent {
+	return Result{Event: t.Event, Children: t.Children}.Events()
 }
 
 // trialInstall là mã bản cài của bản ghi giả: Normalizer đòi mã khớp, và không gì của một lượt thử rời khỏi hàm này.
@@ -99,7 +106,7 @@ func trial(
 		if err != nil {
 			return nil, fmt.Errorf("try line %d: %w", i+1, err)
 		}
-		out[i] = TrialLine{Event: res.Event, Skipped: res.Skipped, Panicked: res.DeadLetter != nil}
+		out[i] = TrialLine{Event: res.Event, Children: res.Children, Skipped: res.Skipped, Panicked: res.DeadLetter != nil}
 	}
 	return out, nil
 }

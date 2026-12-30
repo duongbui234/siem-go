@@ -108,13 +108,24 @@ func Check(source, samples, previous []byte) (name, version string, err error) {
 	return r.Name, r.Version, r.Err()
 }
 
-// parsed là kết quả chạy parser trên một dòng mẫu.
+// parsed là một sự kiện mà một dòng mẫu đọc được sinh ra, cùng điều mẫu nói về nó. Một dòng thường ra một sự kiện; parser
+// có split_array thì ra một sự kiện mỗi phần tử, và cổng 3 tới 5 xét từng cái (LLD 13 mục 3.1).
 type parsed struct {
 	sample  Sample
-	visible string // dòng của mẫu sau bước mask
-	number  int    // thứ tự của mẫu, từ 1
+	want    map[string]any // điều mẫu nói về đúng sự kiện này: Event, hay một mục của Events
+	visible string         // dòng của mẫu sau bước mask
+	number  int            // thứ tự của mẫu, từ 1
+	child   int            // vị trí của sự kiện trong các sự kiện của dòng, từ 0
+	total   int            // số sự kiện của dòng
 	flat    map[string]any
-	ok      bool // đọc được, không lỗi
+}
+
+// label là cách gọi sự kiện trong lời báo: "sample 3", thêm "event 2" khi dòng sinh nhiều sự kiện.
+func (p parsed) label() string {
+	if p.total < 2 {
+		return fmt.Sprintf("sample %d", p.number)
+	}
+	return fmt.Sprintf("sample %d event %d", p.number, p.child+1)
 }
 
 // Run chạy sáu cổng trên source với samples; previous là tệp mẫu của bản đang chạy, rỗng khi chưa có. Cổng 1 hỏng thì
@@ -149,22 +160,32 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	r := runner{ctx: ctx, program: program, limits: &g[1], visited: map[string]bool{}}
 	results := make([]parsed, 0, len(list))
 	for i, s := range list {
-		p := parsed{sample: s, number: i + 1}
-		ev, err := r.parse(s.Line, s.ReceivedAt, func(branch string) { r.visited[branch] = true })
+		number := i + 1
+		events, err := r.parse(s.Line, s.ReceivedAt, func(branch string) { r.visited[branch] = true })
 		switch {
 		case s.Dropped:
 			if !errors.Is(err, parsers.ErrDropped) {
-				g[2].fail("sample %d: the sample says this line is dropped, the parser keeps it", p.number)
+				g[2].fail("sample %d: the sample says this line is dropped, the parser keeps it", number)
 			}
 		case err != nil:
-			g[2].fail("sample %d: not read: %v", p.number, err)
+			g[2].fail("sample %d: not read: %v", number, err)
+		case len(events) != len(s.wants()):
+			g[2].fail("sample %d: the line gives %d events, the sample states %d (use \"events\" for a split line)",
+				number, len(events), len(s.wants()))
 		default:
-			p.flat, p.ok = flatten(ev), true
-			checkRequired(&g[2], p)
-			checkOutcomeStated(&g[2], p)
-			checkExpected(&g[2], fmt.Sprintf("sample %d", p.number), s.Event, p.flat)
+			// Giá trị đã che thì cổng 5 không đòi nằm ở trường nào.
+			masked, _ := program.Mask([]byte(s.Line))
+			for child, ev := range events {
+				p := parsed{
+					sample: s, want: s.wants()[child], visible: string(masked), number: number,
+					child: child, total: len(events), flat: flatten(ev),
+				}
+				checkRequired(&g[2], p)
+				checkOutcomeStated(&g[2], p)
+				checkExpected(&g[2], p.label(), p.want, p.flat)
+				results = append(results, p)
+			}
 		}
-		results = append(results, p)
 	}
 
 	r.checkIPs(&g[3], results)
@@ -176,22 +197,17 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 		}
 	}
 	for i, line := range junk() {
-		switch ev, err := r.parse(line, defaultReceived, nil); {
-		case err == nil && ev.ClassUID == ocsf.ClassBase && program.ReadsStructure():
+		switch events, err := r.parse(line, defaultReceived, nil); {
+		case err == nil && classOf(events) == ocsf.ClassBase && program.ReadsStructure():
 			// Parser đọc cấu trúc được có ca lớp 0 nhận hết (ADR-0050): dòng hỏng định dạng thì bộ đọc đã báo lỗi, nên rác
 			// duy nhất tới được đây là sự kiện XML đúng cú pháp của kênh Application, và lớp 0 không biến nó thành đăng
 			// nhập (T-81). Parser đọc chữ mà nhận được rác, kể cả bằng lớp 0, vẫn hỏng: đó là ca nhận hết bị cấm.
 		case err == nil:
-			g[3].fail("junk line %d was read as class %d", i+1, ev.ClassUID)
+			g[3].fail("junk line %d was read as class %d", i+1, classOf(events))
 		case errors.Is(err, parsers.ErrDropped):
 			// Ca drop rộng quá mức thì nuốt cả log lạ mà không ai thấy.
 			g[3].fail("junk line %d was dropped: the condition of a drop case is too wide", i+1)
 		}
-	}
-	// Giá trị đã che thì không đòi nằm ở trường nào.
-	for i := range results {
-		masked, _ := program.Mask([]byte(results[i].sample.Line))
-		results[i].visible = string(masked)
 	}
 	checkCoverage(&g[4], results)
 	r.checkPrevious(&g[5], previous)
@@ -212,25 +228,59 @@ type runner struct {
 	visited map[string]bool
 }
 
-// parse chạy chương trình trên một dòng, giờ nhận và múi giờ cố định. Panic thành lỗi và ghi vào cổng 2 mà không chép giá
-// trị panic, vì nó thường mang nguyên dòng. Quá giờ thì không chạy nữa.
-func (r *runner) parse(line string, received time.Time, visit func(string)) (ev ocsf.Event, err error) {
+// parse chạy chương trình trên một dòng, giờ nhận và múi giờ cố định, và trả các sự kiện còn lại của dòng: một, hay
+// một mỗi phần tử khi parser tách được mảng. Mọi phần tử bị drop thì trả parsers.ErrDropped như một dòng bị drop; một
+// phần tử không đọc được thì cả dòng là lỗi, vì mẫu phải đọc được trọn. Panic thành lỗi và ghi vào cổng 2 mà không chép
+// giá trị panic, vì nó thường mang nguyên dòng. Quá giờ thì không chạy nữa.
+func (r *runner) parse(line string, received time.Time, visit func(string)) (events []ocsf.Event, err error) {
 	if r.ctx.Err() != nil {
-		return ocsf.Event{}, errors.New("out of time")
+		return nil, errors.New("out of time")
 	}
 	defer func() {
 		if recover() != nil {
 			r.limits.fail("the parser panicked")
-			err = errors.New("the parser panicked")
+			events, err = nil, errors.New("the parser panicked")
 		}
 	}()
 	// Che như Normalizer làm, để mẫu được so với đúng thứ sẽ vào kho.
 	payload, _ := r.program.TraceMask([]byte(line), visit)
 	in := parsers.Input{Payload: payload, Location: time.UTC, ReceivedAt: received}
-	if visit != nil {
-		return r.program.Trace(r.ctx, in, visit)
+	// Split trước rồi mới Parse, đúng thứ tự của Normalizer. visit nil thì TraceSplit không ghi nhánh nào.
+	if parts, ok := r.program.TraceSplit(r.ctx, in, nil, visit); ok {
+		for i, part := range parts {
+			switch {
+			case errors.Is(part.Err, parsers.ErrDropped), errors.Is(part.Err, parsers.ErrSampled):
+			case part.Err != nil:
+				return nil, fmt.Errorf("element %d: %w", i+1, part.Err)
+			default:
+				events = append(events, part.Event)
+			}
+		}
+		if len(events) == 0 {
+			return nil, parsers.ErrDropped
+		}
+		return events, nil
 	}
-	return r.program.Parse(r.ctx, in)
+	var ev ocsf.Event
+	if visit != nil {
+		ev, err = r.program.Trace(r.ctx, in, visit)
+	} else {
+		ev, err = r.program.Parse(r.ctx, in)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []ocsf.Event{ev}, nil
+}
+
+// classOf trả lớp đầu tiên khác "chưa có lớp" trong các sự kiện của một dòng, hay ocsf.ClassBase khi cả dòng là lớp 0.
+func classOf(events []ocsf.Event) uint32 {
+	for _, ev := range events {
+		if ev.ClassUID != ocsf.ClassBase {
+			return ev.ClassUID
+		}
+	}
+	return ocsf.ClassBase
 }
 
 // required là trường mà OCSF đòi ở từng lớp ngoài các trường chung, trong những lớp parser ghi được hôm nay. Tên kết
@@ -255,7 +305,7 @@ func checkRequired(g *Result, p parsed) {
 	}
 	for _, field := range []string{"class_uid", "activity_id", "severity_id"} {
 		if v, ok := p.flat[field].(json.Number); !ok || v.String() == "0" {
-			g.fail("sample %d: %s is not set", p.number, field)
+			g.fail("%s: %s is not set", p.label(), field)
 		}
 	}
 	class, _ := p.flat["class_uid"].(json.Number)
@@ -266,7 +316,7 @@ func checkRequired(g *Result, p parsed) {
 			ok = slices.ContainsFunc(slices.Collect(maps.Keys(p.flat)), func(k string) bool { return strings.HasPrefix(k, field) })
 		}
 		if !ok {
-			g.fail("sample %d: class %d needs %s", p.number, n, strings.TrimSuffix(field, "."))
+			g.fail("%s: class %d needs %s", p.label(), n, strings.TrimSuffix(field, "."))
 		}
 	}
 }
@@ -275,8 +325,8 @@ func checkRequired(g *Result, p parsed) {
 // biết dòng nào là đăng nhập hỏng, nên mẫu phải nói, và checkExpected so từng dòng. class_uid và activity_id thì
 // ParseSamples đã đòi.
 func checkOutcomeStated(g *Result, p parsed) {
-	if _, set := p.flat["status_id"]; set && p.sample.Event["status_id"] == nil {
-		g.fail("sample %d: the parser sets status_id, so the sample must state what it should be", p.number)
+	if _, set := p.flat["status_id"]; set && p.want["status_id"] == nil {
+		g.fail("%s: the parser sets status_id, so the sample must state what it should be", p.label())
 	}
 }
 
@@ -348,7 +398,8 @@ func checkTimes(g *Result, results []parsed) {
 var classFields = []string{"class_uid", "category_uid", "activity_id", "type_uid", "severity_id"}
 
 // checkPrevious chạy mẫu của bản đang chạy bằng chương trình mới: trường nào mẫu cũ đòi thì vẫn phải ra đúng, để luật
-// đang dựa vào nó không lặng lẽ ngừng khớp.
+// đang dựa vào nó không lặng lẽ ngừng khớp. Mỗi sự kiện mẫu cũ nêu phải khớp một sự kiện riêng của bản mới, đúng thứ tự;
+// bản mới ra thêm sự kiện (bớt drop, hay thêm split_array) thì không mất gì, như dòng từng bị bỏ nay được giữ.
 func (r *runner) checkPrevious(g *Result, previous []byte) {
 	if len(bytes.TrimSpace(previous)) == 0 {
 		g.Note = "no earlier revision with samples"
@@ -363,27 +414,55 @@ func (r *runner) checkPrevious(g *Result, previous []byte) {
 		if s.Dropped {
 			continue // bản mới giữ lại dòng từng bỏ thì không mất gì
 		}
-		ev, err := r.parse(s.Line, s.ReceivedAt, nil)
+		events, err := r.parse(s.Line, s.ReceivedAt, nil)
 		if err != nil {
 			g.fail("old sample %d: not read any more: %v", i+1, err)
 			continue
 		}
-		want, got := s.Event, flatten(ev)
-		// Bản mới cho một dòng "chưa có lớp" một lớp là thêm thông tin. Không có ngoại lệ này thì một dòng đã khai lớp 0
-		// không bao giờ map được nữa, vì mẫu cũ nằm trong kho và không sửa được. Trường khác của mẫu cũ vẫn phải ra đúng.
-		if noClass(want) && !noClass(got) {
-			want = maps.Clone(want)
-			maps.DeleteFunc(want, func(field string, _ any) bool { return slices.Contains(classFields, field) })
+		got := make([]map[string]any, len(events))
+		for j, ev := range events {
+			got[j] = flatten(ev)
 		}
-		// Bản mới che thêm một giá trị mà mẫu cũ còn ghi rõ thì không phải đọc sai: không có ngoại lệ này thì không thêm
-		// được bước mask cho một parser đang chạy, vì mẫu cũ nằm trong kho và không sửa được.
-		if _, changed := r.program.Mask([]byte(s.Line)); changed {
-			want = maps.Clone(want)
-			maps.DeleteFunc(want, func(field string, _ any) bool {
-				v, ok := got[field].(string)
-				return ok && strings.Contains(v, "***")
+		wants := s.wants()
+		next := 0 // sự kiện đầu tiên của bản mới chưa được mẫu cũ nào nhận
+		for j, want := range wants {
+			what := fmt.Sprintf("old sample %d", i+1)
+			if len(wants) > 1 {
+				what = fmt.Sprintf("old sample %d event %d", i+1, j+1)
+			}
+			found := slices.IndexFunc(got[next:], func(fields map[string]any) bool {
+				var probe Result
+				checkExpected(&probe, what, r.stillExpected(s.Line, want, fields), fields)
+				return probe.Passed()
 			})
+			switch {
+			case found >= 0:
+				next += found + 1
+			case next < len(got):
+				checkExpected(g, what, r.stillExpected(s.Line, want, got[next]), got[next])
+			default:
+				g.fail("%s: the line gives %d events now, and none is left for it", what, len(got))
+			}
 		}
-		checkExpected(g, fmt.Sprintf("old sample %d", i+1), want, got)
 	}
+}
+
+// stillExpected bỏ khỏi want của một mẫu cũ những điều mà bản mới được phép đổi, so với sự kiện got của nó.
+func (r *runner) stillExpected(line string, want, got map[string]any) map[string]any {
+	// Bản mới cho một dòng "chưa có lớp" một lớp là thêm thông tin. Không có ngoại lệ này thì một dòng đã khai lớp 0
+	// không bao giờ map được nữa, vì mẫu cũ nằm trong kho và không sửa được. Trường khác của mẫu cũ vẫn phải ra đúng.
+	if noClass(want) && !noClass(got) {
+		want = maps.Clone(want)
+		maps.DeleteFunc(want, func(field string, _ any) bool { return slices.Contains(classFields, field) })
+	}
+	// Bản mới che thêm một giá trị mà mẫu cũ còn ghi rõ thì không phải đọc sai: không có ngoại lệ này thì không thêm
+	// được bước mask cho một parser đang chạy, vì mẫu cũ nằm trong kho và không sửa được.
+	if _, changed := r.program.Mask([]byte(line)); changed {
+		want = maps.Clone(want)
+		maps.DeleteFunc(want, func(field string, _ any) bool {
+			v, ok := got[field].(string)
+			return ok && strings.Contains(v, "***")
+		})
+	}
+	return want
 }

@@ -36,6 +36,9 @@ const (
 	// chạm ngưỡng, nên một lần đọc phải nhỏ so với phần dự trữ 10% của events.norm: với mặc định 1 MiB, bản
 	// cài khai 1 EPS (partition 16 MB) và dòng log ngắn thì một lần đọc sinh ra khoảng 2,5 MB, tức 16%.
 	partitionFetch = 256 << 10
+	// splitChunk là số sự kiện tách từ mảng gom đủ thì ghi ngay, trước khi đọc tiếp lô (LLD 13 mục 3.1): một lô 500
+	// dòng nhân 1.000 phần tử không được nằm hết trong bộ nhớ.
+	splitChunk = 10_000
 )
 
 // Config là cấu hình của target normalizer.
@@ -85,6 +88,10 @@ type Service struct {
 	loaded        <-chan struct{}
 	parsersLoaded <-chan struct{}
 	skips         skipCounter // dòng parser bỏ, chờ app lấy ra ghi
+	// chunk là splitChunk; test hạ nó xuống để có nhiều khúc từ một lô nhỏ. afterChunk, chỉ test đặt, chạy sau khi một
+	// khúc đã bền: trả lỗi là giả một tiến trình chết giữa hai khúc.
+	chunk      int
+	afterChunk func() error
 }
 
 // New đăng ký metric và tạo client Kafka. Chưa đọc gì: việc bắt đầu ở Run.
@@ -128,6 +135,7 @@ func New(cfg Config, log *slog.Logger, reg prometheus.Registerer, opts ...Option
 	return &Service{
 		cons: cons, prod: prod, n: NewNormalizer(NewSources(cfg.Table), cfg.Gate, opts...), fill: cfg.Fill, log: log,
 		out: cfg.OutputTopic, dlq: cfg.DLQTopic, loaded: cfg.Table.Loaded(), parsersLoaded: cfg.Parsers.Loaded(),
+		chunk: splitChunk,
 	}, nil
 }
 
@@ -200,9 +208,13 @@ type outgoing struct {
 }
 
 // waitForRoom chờ tới khi events.norm còn chỗ rồi mới cho đọc thêm; đang còn chỗ thì về ngay. Chỉ trả lỗi
-// khi ctx huỷ. Phải gọi lúc không cầm lô nào: Poll giữ rebalance tới khi lô được chốt, nên vừa cầm lô vừa
+// khi ctx huỷ. Gọi lúc không cầm lô nào: Poll giữ rebalance tới khi lô được chốt, nên vừa cầm lô vừa
 // chờ thì cả nhóm không chia lại partition được, có khi nhiều giờ. ingest.raw đầy lên trong lúc này, và tới
 // lượt ingest ngừng nhận.
+//
+// Ngoại lệ duy nhất là giữa hai khúc của một lô có dòng bị tách (handle): một lô nhỏ nở thành hàng trăm
+// nghìn sự kiện thì ghi nốt sẽ đẩy events.norm qua ngưỡng và Kafka xoá phần chưa vào kho (INV-01). Giữ
+// rebalance lâu là cái giá nhỏ hơn mất dữ liệu.
 func (s *Service) waitForRoom(ctx context.Context, p *health.Probe) error {
 	select {
 	case <-s.fill.Measured():
@@ -224,10 +236,15 @@ func (s *Service) waitForRoom(ctx context.Context, p *health.Probe) error {
 }
 
 // handle xử lý một lô và commit. Trả nil kể cả khi bỏ lô lúc tắt: lô chưa commit sẽ được
-// đọc lại, không mất. Trả lỗi khi lô có bản ghi của bản cài khác: cả lô được biến đổi xong mới ghi,
-// nên lúc đó chưa có gì được ghi và khởi động lại bao nhiêu lần cũng không sinh bản trùng.
+// đọc lại, không mất. Trả lỗi khi lô có bản ghi của bản cài khác.
+//
+// Cả lô được biến đổi xong mới ghi, nên gặp bản ghi của bản cài khác thì chưa có gì được ghi và khởi động lại bao nhiêu
+// lần cũng không sinh bản trùng. Riêng lô có dòng bị tách mảng: cứ đủ splitChunk sự kiện tách thì ghi khúc đó rồi đi
+// tiếp. Offset chỉ được commit sau khi mọi khúc đã bền; chết giữa chừng thì đọc lại cả lô và ra đúng các mã cũ (INV-11),
+// kho có thêm dòng trùng như mọi lần giao lại.
 func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Record) error {
 	out := make([]outgoing, 0, len(recs))
+	children := 0                    // sự kiện tách đang chờ ghi
 	set := s.n.current(ctx)          // một tập parser cho cả lô
 	var skipped map[string]SkipCount // dòng parser bỏ trong lô này; chỉ đếm khi lô đã bền
 	for _, r := range recs {
@@ -246,11 +263,43 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 			skipped = count(skipped, res.Source, res.Skipped)
 			continue // không ghi gì; offset của nó được commit cùng lô
 		}
-		o, err := s.encode(in, res)
+		if res.DeadLetter != nil {
+			o, err := s.encode(in, res)
+			if err != nil {
+				return err
+			}
+			out = append(out, o)
+			continue
+		}
+		for _, event := range res.Events() {
+			o, err := s.encode(in, Result{Event: event})
+			if err != nil {
+				return err
+			}
+			out = append(out, o)
+		}
+		if children += len(res.Children); children < s.chunk {
+			continue
+		}
+		durable, err := s.produce(ctx, p, out)
 		if err != nil {
 			return err
 		}
-		out = append(out, o)
+		if !durable {
+			s.cons.AllowRebalance()
+			return nil
+		}
+		clear(out) // khúc đã bền: thả bản mã hoá của nó
+		out, children = out[:0], 0
+		if s.afterChunk != nil {
+			if err := s.afterChunk(); err != nil {
+				return err
+			}
+		}
+		if s.waitForRoom(ctx, p) != nil {
+			s.cons.AllowRebalance()
+			return nil // đang tắt
+		}
 	}
 
 	durable, err := s.produce(ctx, p, out)

@@ -35,12 +35,13 @@ type Runner struct {
 	Table ReadTable // bảng của khoá test_tables
 }
 
-// RunRaw đưa một dòng thô qua đúng đường sản phẩm đi (parser rồi cách kho ghi sự kiện) và trả dòng để bộ lọc xét. Lỗi
-// khi không có parser đó, hay parser không đọc được dòng; lỗi không chép nội dung dòng.
+// RunRaw đưa một dòng thô qua đúng đường sản phẩm đi (parser rồi cách kho ghi sự kiện) và trả các dòng để bộ lọc xét:
+// một, hay nhiều khi parser tách dòng thành nhiều sự kiện; không lỗi thì có ít nhất một. Lỗi khi không có parser đó, hay
+// parser không đọc được dòng; lỗi không chép nội dung dòng.
 //
 // detect khai kiểu này thay vì tự chạy parser vì nó không được biết normalizer (depguard); siemctl và app đưa
 // rulesample.Run vào.
-type RunRaw func(RawSample) (*query.Row, error)
+type RunRaw func(RawSample) ([]*query.Row, error)
 
 // Sample là kết quả chạy một mục của khoá tests.
 type Sample struct {
@@ -94,7 +95,7 @@ func problemsError(file string, problems []*FieldError) error {
 }
 
 // noRawRunner đứng vào chỗ RunRaw khi người gọi không đưa gì: một mẫu không chạy được không được tính là đạt.
-func noRawRunner(RawSample) (*query.Row, error) {
+func noRawRunner(RawSample) ([]*query.Row, error) {
 	return nil, errors.New("cannot run a raw line here: no parser runner")
 }
 
@@ -280,22 +281,31 @@ func samplesOf(tests, tables *yaml.Node, tablesLine int, r Rule, run *Runner) ([
 	return out, problems, nil
 }
 
-// runRaw chạy một mẫu dòng thô: đưa dòng qua parser, xét bộ lọc, và với mẫu "match" (want) đòi sự kiện mang đủ Carried.
-// Trả lý do trượt.
+// runRaw chạy một mẫu dòng thô: đưa dòng qua parser, xét bộ lọc trên từng sự kiện của dòng. Mẫu "match" (want) đòi ít
+// nhất một sự kiện khớp, và mọi sự kiện khớp mang đủ Carried: thiếu ở một cái là có cảnh báo không thực thể. Mẫu
+// "no_match" đòi không sự kiện nào khớp. Trả lý do trượt.
 func (r Rule) runRaw(want bool, raw RawSample, run RunRaw) error {
-	row, err := run(raw)
+	rows, err := run(raw)
 	if err != nil {
 		return err
 	}
-	if err := verdict(r.Plan.MatchRow(row), want, "line"); err != nil {
+	var matched []*query.Row
+	for _, row := range rows {
+		if r.Plan.MatchRow(row) {
+			matched = append(matched, row)
+		}
+	}
+	if err := verdict(len(matched) > 0, want, "line"); err != nil {
 		return err
 	}
 	if !want {
 		return nil
 	}
-	for _, name := range r.Carried() {
-		if row.Value(name) == "" {
-			return fmt.Errorf("the event that parser %q makes from this line has no %s", raw.Parser, name)
+	for _, row := range matched {
+		for _, name := range r.Carried() {
+			if row.Value(name) == "" {
+				return fmt.Errorf("the event that parser %q makes from this line has no %s", raw.Parser, name)
+			}
 		}
 	}
 	return nil

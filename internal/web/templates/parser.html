@@ -27,7 +27,12 @@
 {{- if .Trials}}
 <h2>Dòng thử</h2>
 {{- range .Trials}}
+{{- if le .Part 1}}
 <pre class="copy">{{.Line}}</pre>
+{{- end}}
+{{- if .Parts}}
+<p>Sự kiện {{.Part}} trên {{.Parts}} của dòng.{{if and (eq .Part 20) (gt .Parts 20)}} Trang chỉ hiện 20 sự kiện đầu.{{end}}</p>
+{{- end}}
 {{- if .Panicked}}
 <p><strong>Parser sập ở dòng này.</strong> Dòng như vậy vào topic lỗi, không vào kho.</p>
 {{- else if eq .Skipped "dropped"}}

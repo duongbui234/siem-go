@@ -3,9 +3,8 @@
 // được envelope hoặc làm parser panic vào ingest.raw.dlq. Không bản ghi nào bị bỏ mà không
 // để lại dấu vết (INV-04).
 //
-// Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra, hoặc không đầu ra nào khi parser
-// cố ý bỏ dòng;
-// Service quanh nó lo đọc, ghi và commit offset.
+// Normalizer.Process là hàm thuần (không I/O) biến một bản ghi Kafka thành đúng một đầu ra, nhiều sự kiện khi parser tách
+// một mảng (split_array), hoặc không đầu ra nào khi parser cố ý bỏ dòng; Service quanh nó lo đọc, ghi và commit offset.
 package normalize
 
 import (
@@ -34,6 +33,7 @@ import (
 	dlqv1 "github.com/duongbui234/siem-go/gen/siem/dlq/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
+	"github.com/duongbui234/siem-go/internal/ids"
 	"github.com/duongbui234/siem-go/internal/normalize/decl"
 	"github.com/duongbui234/siem-go/internal/normalize/ocsf"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
@@ -65,6 +65,8 @@ const (
 	ParseErrorTooBig = "too_big"
 	// ParseErrorEnvelope: parser đọc được nhưng phần vỏ của bản ghi hỏng (RawRecord.envelope_error).
 	ParseErrorEnvelope = "envelope"
+	// ParseErrorSplitLimit: parser có split_array nhưng mảng vượt trần, nên cả dòng là một Base Event (ADR-0057).
+	ParseErrorSplitLimit = "split_limit"
 )
 
 // Lý do trong DeadLetter.error: chuỗi cố định, không bao giờ chứa nội dung bản ghi (T-17).
@@ -101,10 +103,12 @@ type Record struct {
 	Value     []byte
 }
 
-// Result là đầu ra của đúng một bản ghi: Event, hoặc DeadLetter khi bản ghi phải vào DLQ, hoặc không gì cả khi parser cố
-// ý bỏ dòng (Skipped khác SkipNone, Source là nguồn của dòng).
+// Result là đầu ra của đúng một bản ghi: Event; hoặc Children khi parser tách dòng thành nhiều sự kiện; hoặc DeadLetter
+// khi bản ghi phải vào DLQ; hoặc không gì cả khi parser cố ý bỏ dòng (Skipped khác SkipNone, Source là nguồn của dòng).
 type Result struct {
-	Event      *eventv1.NormalizedEvent
+	Event *eventv1.NormalizedEvent
+	// Children có ít nhất một sự kiện khi khác nil; phần tử bị drop hay sample không có mặt.
+	Children   []*eventv1.NormalizedEvent
 	DeadLetter *dlqv1.DeadLetter
 	Skipped    Skip
 	Source     string // chỉ có khi Skipped
@@ -240,6 +244,14 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 	return n
 }
 
+// Events trả mọi sự kiện của bản ghi, rỗng khi nó vào DLQ hay bị bỏ.
+func (r Result) Events() []*eventv1.NormalizedEvent {
+	if r.Event != nil {
+		return []*eventv1.NormalizedEvent{r.Event}
+	}
+	return r.Children
+}
+
 // Process biến một bản ghi ingest.raw thành đúng một đầu ra, hoặc trả lỗi khi không được ra đầu ra
 // nào và người gọi không được commit bản ghi: bản ghi thuộc bản cài khác (*install.MismatchError), hay
 // ctx bị huỷ trong lúc chờ một nguồn chưa thấy. Có thể chặn tới 10 giây (Sources). Các đầu ra:
@@ -250,14 +262,17 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - parser đọc được mà chưa xếp vào lớp nào (ca class 0 của parser khai báo, ADR-0050): Base Event không có
 //     parse_error, Result tính như một sự kiện thường;
 //   - ca khớp của parser có bước drop, hay bước sample loại dòng: không đầu ra nào, Result.Skipped nói lý do;
+//   - parser có split_array và dòng tách được: Result.Children, mỗi phần tử một sự kiện mang event_id
+//     ids.SplitEventID(mã dòng, chỉ số trong mảng) và raw_data là byte của phần tử (ADR-0057). drop, sample, lỗi đọc và
+//     too_big xét riêng từng phần tử; mọi phần tử bị bỏ thì là Skipped. Mảng quá trần: một Base Event "split_limit";
 //   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.
 //
 // Bản ghi đi qua HTTP (POST /ingest, HEC, OTLP) của nguồn dùng parser đọc chữ mà là vỏ JSON của bộ chuyển
 // log thì parser nhận dòng bên trong, các khoá ngoài vào unmapped dưới "envelope." (unwrap). Phần vỏ mà cửa
 // nhận đã tách (attributes, envelope_time, envelope_error) được gộp vào sự kiện ở mọi nhánh trên
-// (withShell, build). Giờ trong log ngoài khoảng tin được thì time là lúc nhận (pickTime). raw_data luôn là
-// cả bản ghi đã nhận.
+// (withShell, build). Giờ trong log ngoài khoảng tin được thì time là lúc nhận (pickTime). raw_data là cả
+// bản ghi đã nhận, trừ sự kiện tách từ mảng.
 //
 // Nguồn lấy từ envelope, do cửa nhận đặt từ danh tính kết nối (INV-03): ingest.raw không có khoá,
 // và chỉ cửa nhận được ghi topic này.
@@ -301,38 +316,49 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 	// event_id đã tính ở cửa nhận trên dòng gốc nên không đổi.
 	hidden := !src.NoMask && maskRecord(&env)
 
-	receivedAt := env.GetReceivedAt().AsTime()
-	ev, parserName, parserVersion, parseErr := ocsf.Event{}, "", "", ParseErrorNoParser
+	line := record{env: &env, id: env.GetEventId(), raw: env.GetPayload(), policy: src.Policy, hidden: hidden}
+	ev, parseErr := ocsf.Event{}, ParseErrorNoParser
 	if !known {
 		// Không parse thử: không biết parser nào thì đoán còn tệ hơn giữ nguyên dòng gốc.
 		parseErr = ParseErrorUnknownSource
 		n.m.unknownSource.Inc()
 	} else if p, ok := set.byName[src.Parser]; ok {
-		parserName, parserVersion = p.Name(), p.Version()
+		line.parser, line.version = p.Name(), p.Version()
 		// Bước mask là của người viết parser, nên chạy cả khi nguồn tắt việc che mật khẩu.
 		if m, ok := p.(parsers.Masker); ok {
-			if line, changed := m.Mask(env.GetPayload()); changed {
-				env.Payload, hidden = line, true
+			if masked, changed := m.Mask(env.GetPayload()); changed {
+				env.Payload, line.raw, line.hidden = masked, masked, true
 			}
 		}
-		var panicked bool
-		var err error
 		input := env.GetPayload()
-		var wrapper map[string]string
 		// Chỉ bóc cho bản ghi đi qua HTTP và parser đọc chữ (ADR-0040): syslog là giao thức của chính
 		// dòng log, còn parser đọc JSON cần cả đối tượng. raw_data vẫn là cả dòng đã nhận.
 		if overHTTP(env.GetChannel()) && p.Format() == parsers.Text {
 			if msg, extra, ok := unwrap(input); ok {
-				input, wrapper = msg, extra
+				input, line.wrapper = msg, extra
 			}
 		}
-		ev, panicked, err = n.safeParse(ctx, p, parsers.Input{
-			Payload: input, Location: src.Location, ReceivedAt: receivedAt,
+		in := parsers.Input{
+			Payload: input, Location: src.Location, ReceivedAt: env.GetReceivedAt().AsTime(),
 			// event_id là SHA-256 nên 32 bit bất kỳ của nó chia đều; đọc lại Kafka ra đúng số cũ (INV-11).
 			Sample: binary.BigEndian.Uint32(env.GetEventId()),
-		}, r, env.GetSourceId())
+		}
+		parts, split, panicked := n.safeSplit(ctx, p, in, ids.EventID(env.GetEventId()), r, env.GetSourceId())
 		if panicked {
 			return n.dead(r, env.GetSourceId(), StagePanic, reasonPanic), nil
+		}
+		var err error
+		switch {
+		// Quá trần thì Split trả đúng một phần mang cả dòng: nó đi đường thường, giữ mã của dòng.
+		case split && len(parts) == 1 && errors.Is(parts[0].Err, parsers.ErrSplitLimit):
+			ev, err = parts[0].Event, parts[0].Err
+		case split:
+			return n.children(line, parts), nil
+		default:
+			ev, panicked, err = n.safeParse(ctx, p, in, r, env.GetSourceId())
+			if panicked {
+				return n.dead(r, env.GetSourceId(), StagePanic, reasonPanic), nil
+			}
 		}
 		if errors.Is(err, parsers.ErrDropped) {
 			return n.skip(env.GetSourceId(), SkipDropped), nil
@@ -341,43 +367,95 @@ func (n *Normalizer) process(ctx context.Context, r Record, set *parserSet) (Res
 			return n.skip(env.GetSourceId(), SkipSampled), nil
 		}
 		parseErr = parseErrorKind(err)
-		// Khoá của vỏ có tiền tố "envelope." nên không đè khoá của parser, và không thành siem.*.
-		if len(wrapper) > 0 {
-			if ev.Unmapped == nil {
-				ev.Unmapped = make(map[string]string, len(wrapper))
-			}
-			maps.Copy(ev.Unmapped, wrapper)
-		}
 	}
-	switch {
-	case parseErr != "":
-		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
-		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
-	case env.GetEnvelopeError() != "":
-		// Phần vỏ hỏng không làm mất phần parser đã đọc được.
-		parseErr = ParseErrorEnvelope
-	}
-	event := n.build(&env, withShell(ev, &env), src.Policy, parserName, parserVersion, parseErr, hidden)
-	// Chữ parser chép từ dòng nằm trong ocsf_json, unmapped_json và cột, và một byte điều khiển thành
-	// sáu ký tự \u00XX, nên dòng 256 KiB có thể ra sự kiện 2 MB. Dựng lại không mang gì đã phân tích:
-	// còn dòng gốc, không quá trần một bản ghi, nên vừa. Để nguyên thì Kafka từ chối và dòng chỉ còn
-	// là một thư lỗi không nội dung (TooLarge, giờ chỉ là lưới cuối).
-	if proto.Size(event) > maxEventBytes {
-		parseErr = ParseErrorTooBig
-		// Phần vỏ vẫn đi theo: nó có trần (256 thuộc tính, 64 KiB) và không nằm trong dòng gốc.
-		event = n.build(&env, withShell(ocsf.Event{}, &env), src.Policy, parserName, parserVersion, parseErr, hidden)
-	}
+	event := n.event(line, ev, parseErr)
 	// Đếm sau khi đã biết kết cục, để một bản ghi vào chỉ được đếm một lần.
 	result, label := "event", env.GetSourceId()
 	if !known {
 		label = sourceUnknown
 	}
-	if parseErr != "" {
+	if event.GetParseError() != "" {
 		result = "base_event"
-		n.m.parseErrors.WithLabelValues(label, parserName, parseErr).Inc()
+		n.m.parseErrors.WithLabelValues(label, line.parser, event.GetParseError()).Inc()
 	}
 	n.m.records.WithLabelValues(label, result).Inc()
 	return Result{Event: event}, nil
+}
+
+// record là những gì của một bản ghi mà mọi sự kiện dựng từ nó dùng chung, cộng mã và dòng gốc của riêng sự kiện đang
+// dựng: với sự kiện tách từ mảng, id và raw là của phần tử.
+type record struct {
+	env             *ingestv1.RawRecord
+	id, raw         []byte
+	wrapper         map[string]string // khoá ngoài của vỏ JSON mà bộ chuyển log bọc quanh dòng
+	policy          retention.Policy
+	parser, version string
+	hidden          bool // đã che bí mật
+}
+
+// event dựng NormalizedEvent từ phần parser đã đọc: thêm phần vỏ, rút thành Base Event khi có lỗi, và dựng lại chỉ còn
+// dòng gốc khi quá to. parseErr rỗng là đọc được. Sửa map của ev.
+func (n *Normalizer) event(rec record, ev ocsf.Event, parseErr string) *eventv1.NormalizedEvent {
+	// Khoá của vỏ có tiền tố "envelope." nên không đè khoá của parser, và không thành siem.*.
+	if len(rec.wrapper) > 0 {
+		if ev.Unmapped == nil {
+			ev.Unmapped = make(map[string]string, len(rec.wrapper))
+		}
+		maps.Copy(ev.Unmapped, rec.wrapper)
+	}
+	switch {
+	case parseErr != "":
+		// Base Event giữ phần parser đã đọc được trước chỗ hỏng: thời gian, máy, header.
+		ev = ocsf.Event{Time: ev.Time, Device: ev.Device, Unmapped: ev.Unmapped}
+	case rec.env.GetEnvelopeError() != "":
+		// Phần vỏ hỏng không làm mất phần parser đã đọc được.
+		parseErr = ParseErrorEnvelope
+	}
+	event := n.build(rec, withShell(ev, rec.env), parseErr)
+	// Chữ parser chép từ dòng nằm trong ocsf_json, unmapped_json và cột, và một byte điều khiển thành
+	// sáu ký tự \u00XX, nên dòng 256 KiB có thể ra sự kiện 2 MB. Dựng lại không mang gì đã phân tích:
+	// còn dòng gốc, không quá trần một bản ghi, nên vừa. Để nguyên thì Kafka từ chối và dòng chỉ còn
+	// là một thư lỗi không nội dung (TooLarge, giờ chỉ là lưới cuối).
+	if proto.Size(event) > maxEventBytes {
+		// Phần vỏ vẫn đi theo: nó có trần (256 thuộc tính, 64 KiB) và không nằm trong dòng gốc.
+		event = n.build(rec, withShell(ocsf.Event{}, rec.env), ParseErrorTooBig)
+	}
+	return event
+}
+
+// children dựng đầu ra của một dòng đã tách. Mã của mỗi sự kiện theo chỉ số của phần tử trong mảng, kể cả những phần tử
+// đứng trước bị bỏ, nên đọc lại Kafka ra đúng mã cũ (INV-11). Bản ghi vẫn chỉ được đếm một lần ở
+// siem_normalize_records_total; số sự kiện nó sinh ra có metric riêng.
+func (n *Normalizer) children(line record, parts []parsers.Part) Result {
+	source := line.env.GetSourceId()
+	parent := ids.EventID(line.env.GetEventId())
+	out := make([]*eventv1.NormalizedEvent, 0, len(parts))
+	skipped, result := SkipSampled, "base_event"
+	for i, part := range parts {
+		switch {
+		case errors.Is(part.Err, parsers.ErrDropped):
+			skipped = SkipDropped
+			continue
+		case errors.Is(part.Err, parsers.ErrSampled):
+			continue
+		}
+		child := line
+		id := ids.SplitEventID(parent, uint64(i)) //nolint:gosec // G115: chỉ số của slice không âm
+		child.id, child.raw = id[:], part.Raw
+		event := n.event(child, part.Event, parseErrorKind(part.Err))
+		if kind := event.GetParseError(); kind != "" {
+			n.m.parseErrors.WithLabelValues(source, line.parser, kind).Inc()
+		} else {
+			result = "event"
+		}
+		out = append(out, event)
+	}
+	if len(out) == 0 {
+		return n.skip(source, skipped)
+	}
+	n.m.records.WithLabelValues(source, result).Inc()
+	n.m.splitEvents.WithLabelValues(source).Add(float64(len(out)))
+	return Result{Children: out}
 }
 
 // skip là đầu ra của một dòng parser cố ý không giữ.
@@ -418,22 +496,46 @@ func withShell(ev ocsf.Event, env *ingestv1.RawRecord) ocsf.Event {
 // Normalizer): một dòng log lạ của một nguồn không được dừng xử lý của mọi nguồn (NFR-17).
 // sourceID chỉ để ghi log.
 func (n *Normalizer) safeParse(ctx context.Context, p parsers.Parser, in parsers.Input, r Record, sourceID string) (ev ocsf.Event, panicked bool, err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			panicked = true
-			n.m.panics.WithLabelValues(StagePanic).Inc()
-			// Không ghi v: giá trị panic có thể chứa byte của bản ghi (T-17). Stack chỉ có
-			// tên hàm và địa chỉ, đủ để sửa parser.
-			n.log.ErrorContext(ctx, "parser panic",
-				logging.KeyParser, p.Name(),
-				logging.KeySourceID, sourceID,
-				logging.KeyPartition, r.Partition,
-				logging.KeyOffset, r.Offset,
-				logging.KeyStack, string(debug.Stack()))
-		}
-	}()
+	defer n.recoverParser(ctx, p, r, sourceID, &panicked)
 	ev, err = p.Parse(ctx, in)
 	return ev, false, err
+}
+
+// safeSplit hỏi parser có tách dòng này không, chặn panic như safeParse. split = false khi parser không biết tách hay
+// dòng này không tách. parent là mã của dòng: số sample của mỗi phần tử lấy từ mã sự kiện con, nên đọc lại Kafka giữ
+// đúng những phần tử cũ.
+func (n *Normalizer) safeSplit(
+	ctx context.Context, p parsers.Parser, in parsers.Input, parent ids.EventID, r Record, sourceID string,
+) (parts []parsers.Part, split, panicked bool) {
+	s, ok := p.(parsers.Splitter)
+	if !ok {
+		return nil, false, false
+	}
+	defer n.recoverParser(ctx, p, r, sourceID, &panicked)
+	parts, split = s.Split(ctx, in, func(index int) uint32 {
+		id := ids.SplitEventID(parent, uint64(index)) //nolint:gosec // G115: chỉ số của slice không âm
+		return binary.BigEndian.Uint32(id[:])
+	})
+	return parts, split, false
+}
+
+// recoverParser phải được gọi trực tiếp bằng defer: nó chặn panic của parser, đếm, và ghi một dòng ERROR không mang nội
+// dung bản ghi.
+func (n *Normalizer) recoverParser(ctx context.Context, p parsers.Parser, r Record, sourceID string, panicked *bool) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	*panicked = true
+	n.m.panics.WithLabelValues(StagePanic).Inc()
+	// Không ghi v: giá trị panic có thể chứa byte của bản ghi (T-17). Stack chỉ có
+	// tên hàm và địa chỉ, đủ để sửa parser.
+	n.log.ErrorContext(ctx, "parser panic",
+		logging.KeyParser, p.Name(),
+		logging.KeySourceID, sourceID,
+		logging.KeyPartition, r.Partition,
+		logging.KeyOffset, r.Offset,
+		logging.KeyStack, string(debug.Stack()))
 }
 
 func parseErrorKind(err error) string {
@@ -442,6 +544,8 @@ func parseErrorKind(err error) string {
 		return ""
 	case errors.Is(err, context.DeadlineExceeded):
 		return ParseErrorTimeout
+	case errors.Is(err, parsers.ErrSplitLimit):
+		return ParseErrorSplitLimit
 	default:
 		// ErrSyntax và mọi lỗi khác của parser đều do dữ liệu (nhóm Data): thử lại vô ích.
 		return ParseErrorSyntax
@@ -450,7 +554,8 @@ func parseErrorKind(err error) string {
 
 // build điền trường hệ thống từ envelope và cấu hình rồi dựng NormalizedEvent. Mọi giá trị ở
 // đây ghi đè đầu ra của parser (T-19).
-func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retention.Policy, parserName, parserVersion, parseErr string, hidden bool) *eventv1.NormalizedEvent {
+func (n *Normalizer) build(rec record, ev ocsf.Event, parseErr string) *eventv1.NormalizedEvent {
+	env, parserName, parserVersion := rec.env, rec.parser, rec.version
 	receivedAt := env.GetReceivedAt().AsTime()
 
 	// Lớp 2: khoá siem.* đến từ log bị xoá trước khi Normalizer ghi phần của nó.
@@ -477,7 +582,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 	timeSuspect := originalTime != ""
 
 	ev.Metadata.Version = ocsf.Version
-	ev.Metadata.UID = hex.EncodeToString(env.GetEventId())
+	ev.Metadata.UID = hex.EncodeToString(rec.id)
 	ev.Metadata.OriginalTime = originalTime // ghi đè cả khi rỗng: parser không được tự đặt (T-19)
 	ev.Metadata.LogName = strings.ToLower(strings.TrimPrefix(env.GetChannel().String(), "CHANNEL_"))
 	ev.Siem = &ocsf.Siem{
@@ -487,7 +592,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		ReceivedAt:    receivedAt.UnixMilli(),
 		ParseError:    parseErr,
 		TimeSuspect:   timeSuspect,
-		Masked:        hidden,
+		Masked:        rec.hidden,
 	}
 
 	cols := columns(&ev)
@@ -496,7 +601,7 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 
 	return &eventv1.NormalizedEvent{
 		SchemaVersion: schemaVersion,
-		EventId:       env.GetEventId(),
+		EventId:       rec.id,
 		SourceId:      env.GetSourceId(),
 		Time:          timestamppb.New(eventTime),
 		ReceivedAt:    env.GetReceivedAt(),
@@ -509,11 +614,11 @@ func (n *Normalizer) build(env *ingestv1.RawRecord, ev ocsf.Event, policy retent
 		OcsfVersion:   ocsf.Version,
 		Parser:        parserName,
 		ParserVersion: parserVersion,
-		StorageClass:  policy.StorageClass,
-		ExpiresAt:     timestamppb.New(policy.ExpiresAt(receivedAt)),
+		StorageClass:  rec.policy.StorageClass,
+		ExpiresAt:     timestamppb.New(rec.policy.ExpiresAt(receivedAt)),
 		Columns:       cols,
 		OcsfJson:      marshal(ev),
-		RawData:       env.GetPayload(),
+		RawData:       rec.raw,
 		UnmappedJson:  unmapped,
 		ParseError:    parseErr,
 		TimeSuspect:   timeSuspect,

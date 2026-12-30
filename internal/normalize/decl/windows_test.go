@@ -129,11 +129,11 @@ func TestCompile_Windows(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct{ src, want string }{
-		"include syslog": {head + "  - include: sshd\n", "parser \"sshd\" reads syslog, this file reads windows_event"},
+		"include syslog": {head + "  - include: sshd\n", "parser \"sshd\" does not read the same way as this file"},
 		"tên trường lạ":  {head + "  - name: c\n    when: {field: 'a b', eq: x}\n    class: 3002\n    activity: 1\n    set: {}\n", "a condition reads event_key"},
 		"hai bộ đọc": {
 			strings.Replace(head, "[windows_event]", "[syslog, windows_event]", 1) + "  - include: sshd\n",
-			"only [syslog] or [windows_event]",
+			"windows_event is the only reader",
 		},
 		"nhóm trùng event_key": {
 			head + "  - name: c\n    when: {field: X, regex: '(?P<event_key>a)'}\n    class: 3002\n    activity: 1\n    set: {}\n",

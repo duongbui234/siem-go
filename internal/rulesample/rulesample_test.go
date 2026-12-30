@@ -49,7 +49,7 @@ func TestRun(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			row, err := rulesample.Run(tt.sample)
+			rows, err := rulesample.Run(tt.sample)
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) || strings.Contains(err.Error(), "bi-mat") {
 					t.Fatalf("lỗi = %v, muốn chứa %q và không chép dòng", err, tt.err)
@@ -59,8 +59,11 @@ func TestRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if len(rows) != 1 {
+				t.Fatalf("%d dòng, muốn 1", len(rows))
+			}
 			for name, want := range tt.want {
-				if got := row.Value(name); got != want {
+				if got := rows[0].Value(name); got != want {
 					t.Errorf("%s = %q, muốn %q", name, got, want)
 				}
 			}

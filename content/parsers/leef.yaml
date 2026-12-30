@@ -1,0 +1,33 @@
+# LEEF (Log Event Extended Format của QRadar) 1.0 và 2.0 qua syslog. CHƯA THỬ với thiết bị thật: tệp và mẫu viết theo
+# tài liệu định dạng, mẫu tự viết.
+#
+# Dòng có dst thành Network Activity 4001; còn lại lớp 0, vì OCSF đòi dst_endpoint cho 4001. Khoá không dùng tới nằm ở
+# unmapped.<tên>. devTime đọc được khi là số epoch hay một dạng trong danh sách của as: time; dạng khác thì cả dòng mang
+# parse_error.
+id: leef
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, leef]
+cases:
+  - name: luu-luong
+    when: {field: dst, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [vendor, productVersion, eventId, action]
+    set:
+      severity_id: {from: sev, map: {"0": 2, "1": 2, "2": 2, "3": 2, "4": 3, "5": 3, "6": 3, "7": 4, "8": 4, "9": 5, "10": 5}}
+      time: {from: devTime, as: time}
+      device.hostname: {from: host}
+      metadata.product.name: {from: product}
+      src_endpoint.ip: {from: src, as: ip}
+      src_endpoint.port: {from: srcPort, as: port}
+      dst_endpoint.ip: {from: dst, as: ip}
+      dst_endpoint.port: {from: dstPort, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      user.name: {from: usrName}
+  - name: chua-co-lop
+    when: {field: eventId, exists: true}
+    class: 0
+    keeps: [vendor, product, productVersion, eventId, usrName, role]
+core: [dst_endpoint.ip]

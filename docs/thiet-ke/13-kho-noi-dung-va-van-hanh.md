@@ -69,7 +69,7 @@ siemctl install --demo -dir /etc/siem-go-demo
 internal/normalize/parsers/{jsonrec,kv,csvrec,cef,leef}
 ```
 
-Mỗi gói có cùng hình: nhận byte, trả danh sách `parsers.Field{Name, Value}` theo đúng thứ tự trong dòng, tên không trùng. `winevent.Field` chuyển thành `parsers.Field`. Lỗi bọc `parsers.ErrSyntax` và không mang chữ nào của dòng (T-17). Mỗi gói có fuzz riêng.
+Mỗi gói có cùng hình: nhận byte và ghi từng `parsers.Field{Name, Value}` vào `*parsers.Fields` dùng chung của dòng, theo đúng thứ tự trong dòng. Trùng tên, trần số trường và trần tên được lo ở một chỗ đó, và không bộ nào phải dựng một danh sách rồi chép lại. `winevent.Field` chuyển thành `parsers.Field`. Lỗi bọc `parsers.ErrSyntax` và không mang chữ nào của dòng (T-17). Mỗi gói có fuzz riêng.
 
 **Nối.** `read` là danh sách tối đa ba bộ đọc. Bộ đầu nhận cả payload; bộ sau nhận giá trị một trường của bộ trước, khai ở `from` (sau `syslog` thì mặc định `msg`). Mọi trường của mọi bộ chung một không gian tên; trùng thì tên sau thêm `_2`, `_3`.
 
@@ -79,6 +79,12 @@ read: [syslog, {kv: {sep: " "}}]
 read: [syslog, {csv: {columns: [rule, sub_rule, anchor, tracker, interface, reason, action, direction, ip_version]}}]
 read: [syslog, json]        # Suricata: dòng không có header syslog đi thẳng vào msg
 ```
+
+Chỗ đứng được xét lúc biên dịch: `windows_event` đứng một mình; `syslog` chỉ đứng đầu; bộ đầu không khai `from`; bộ sau phải khai `from`, trừ khi đứng ngay sau `syslog`. Lúc chạy:
+
+- Sau `syslog`, `cef` và `leef` không khai `from` thì đọc **cả dòng** (bảng dưới). Header syslog hỏng thì bỏ header và đọc tiếp; `host`, `app` chứa `|` là đầu header CEF bị đọc nhầm, cũng bỏ.
+- Trường `from` vắng hay rỗng thì bỏ qua bộ đọc đó (auditd không phải dòng nào cũng có `msg='…'`).
+- `host`, `app`, `msg` của header đọc được bằng `when` và `set`, nhưng không bao giờ vào `unmapped`: máy đã ở `device.hostname`, ứng dụng nằm trong dòng gốc.
 
 | Bộ đọc | Đọc | Tên trường | Luật riêng |
 |---|---|---|---|
@@ -96,7 +102,7 @@ Tên trường được thu về chữ, số, `_`, `.`; tên bắt đầu bằng
 - `as: time` thử lần lượt một danh sách đóng: RFC 3339, giờ access log, `2006-01-02T15:04:05.999999999-0700` (Suricata), `Jan 02 2006 15:04:05` (CEF), `02-Jan-2006 15:04:05.000` (BIND), và số nguyên hay số thực epoch giây, mili, micro, nano. Không có múi giờ thì dùng múi giờ của nguồn.
 - Khoá `keeps` của một ca: tên những trường nguồn mà ca đó để ở `unmapped`. Nó **khai**, không lọc: trường lạ vẫn vào `unmapped`. CI (`TestContent_DeclaredFields`) đòi mỗi tên đã khai có trong ít nhất một mẫu, và mỗi khoá `unmapped` mà mẫu sinh ra đã được khai. `Program.Schema()` trả, cho từng ca, lớp và danh sách trường.
 
-**`split_array`.** Khai ở đầu tệp, chỉ khi bộ đọc cuối là `json`:
+**`split_array`.** Khai ở đầu tệp, chỉ khi `json` đọc thẳng từ dòng: `read: [json]` hay `[syslog, json]`. `json` đọc giá trị của một bộ đọc khác thì giá trị đã được giải mã, không còn là đoạn byte của dòng, nên không giữ được `raw_data` của con như ADR-0057 đòi. Ví dụ:
 
 ```yaml
 read: [json]
@@ -111,7 +117,8 @@ con 1   raw_data={"eventName":"B"}   eventName=B  account=111              # eve
 
 - `raw_data` của con là **đúng các byte của phần tử** trong dòng đã che, không phải cả dòng. Đây là ngoại lệ của ADR-0040, nằm trong ADR-0057. Cái mất: phần vỏ quanh mảng không còn nguyên văn; các trường của nó được chép vào từng con.
 - Cả dòng thành một Base Event, `parse_error = split_limit`, khi: quá 1.000 phần tử; trường ngoài mảng cộng lại quá 4 KiB; mảng rỗng. Trường không có hay không phải mảng thì đi đường thường.
-- `drop`, `sample`, lỗi đổi giá trị xét theo **từng con**. Mọi con bị bỏ thì bản ghi tính là `Skipped`.
+- `drop`, `sample`, lỗi đổi giá trị xét theo **từng con**. Mọi con bị bỏ thì bản ghi tính là `Skipped`. Chỉ một vài con bị bỏ thì số dòng bị bỏ của nguồn không đếm chúng.
+- Con có `host`, `app` của header nhưng không có `msg`: chép cả dòng vào từng con là cấp phát theo tích số phần tử nhân độ dài dòng.
 
 Interface mới, để `normalizer` không phải biết `decl`:
 
@@ -125,15 +132,24 @@ type Part struct {
 
 // Splitter là parser có split_array. ok = false: dòng này không tách, gọi Parse như thường.
 type Splitter interface {
-	Split(ctx context.Context, in Input, sample func(index int) uint32) (parts []Part, ok bool, err error)
+	Split(ctx context.Context, in Input, sample func(index int) uint32) (parts []Part, ok bool)
 }
 ```
 
+Không có `err` riêng: lỗi của cả dòng là lỗi mà `Parse` nói (`ok = false`), lỗi của một phần tử nằm ở `Part.Err`.
+
 `normalize.Result` thêm `Children []*eventv1.NormalizedEvent` (khi có thì `Event` rỗng). `Service.handle` ghi ra Kafka mỗi khi gom đủ 10.000 bản ghi, rồi đi tiếp, và **chỉ commit offset sau khi mọi khúc đã bền**: một lô 500 dòng × 1.000 phần tử không được nằm hết trong bộ nhớ. Chết giữa chừng thì đọc lại và ra đúng các mã cũ. Kho và đối soát không đổi: mỗi con là một bản ghi riêng của `events.norm`, và đối soát đếm offset của topic đó.
 
-`trial`, sáu cổng và `rulesample` nhận một dòng mẫu ra nhiều sự kiện; cổng 3 tới 5 xét từng con.
+Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡng đĩa như giữa hai lô), vì một lô tách có thể ghi thêm hàng triệu bản ghi sau lần xét đầu lô; ghi tiếp khi đĩa đầy là để Kafka xoá phần chưa vào kho (INV-01). Cái giá: trong lúc đợi, nhóm không chia lại được partition.
 
-**Parser CEF, LEEF:** ca có `src` hay `dst` ra lớp 4001; còn lại lớp 0. `severity` 0 tới 3 thành `severity_id` 2, 4 tới 6 thành 3, 7 và 8 thành 4, 9 và 10 thành 5. `act` ở `unmapped.act`.
+`trial`, sáu cổng và `rulesample` nhận một dòng mẫu ra nhiều sự kiện:
+
+- Tệp mẫu: dòng được tách viết `"events": [{…}, {…}]` thay cho `"event"`, mỗi mục một con còn lại sau `drop`, đúng thứ tự.
+- Cổng 3 và 4 xét từng con; cổng 5 tính chung cả dòng, vì mỗi con chỉ mang phần của nó. Cổng 6 đòi mỗi sự kiện mà mẫu cũ nêu khớp một con riêng của bản mới, theo thứ tự; bản mới ra thêm con thì không hỏng.
+- Mẫu thô của luật: `match` cần ít nhất một con khớp bộ lọc và mọi con khớp mang đủ thực thể; `no_match` cần không con nào khớp.
+- Trang thử parser hiện tối đa 20 con của một dòng.
+
+**Parser CEF, LEEF:** ca có `dst` ra lớp 4001; còn lại lớp 0. Dòng chỉ có `src` (hay `dhost`) ở lại lớp 0: OCSF đòi `dst_endpoint` cho 4001 và cổng 3 của ADR-0032 kiểm điều đó. `severity` 0 tới 3 thành `severity_id` 2, 4 tới 6 thành 3, 7 và 8 thành 4, 9 và 10 thành 5. `act` ở `unmapped.act`.
 
 ### 3.2 Parser thiết bị, DNS, DHCP, auditd, PowerShell, System (ticket 40 tới 42)
 
@@ -442,6 +458,7 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `
 | Trường mỗi dòng của một bộ đọc; tên; độ sâu JSON | 256; 128 byte; 16 | Base Event, `parse_error` |
 | Cột CSV | 256 | Base Event |
 | Bộ đọc nối | 3 | Lỗi biên dịch |
+| Điều kiện của một `when` dạng danh sách | 8 | Lỗi biên dịch |
 | Phần tử `split_array`; trường ngoài mảng | 1.000; 4 KiB | Cả dòng một Base Event, `split_limit` |
 | Bản ghi gom trước khi ghi ra Kafka | 10.000 | Ghi khúc đó rồi đi tiếp |
 | Zip SigmaHQ: cỡ, số mục | 16 MiB, 10.000 | `sigma.Load` lỗi; kho trống kèm câu báo, phần còn lại chạy |

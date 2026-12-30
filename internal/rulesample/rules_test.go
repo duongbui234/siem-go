@@ -53,24 +53,26 @@ type kind struct{ parser, key string }
 func kindsOf(t *testing.T, r detect.Rule) (samples []detect.Sample, byLine map[int][]kind) {
 	t.Helper()
 	var seen [][]kind
-	samples = samplesOf(t, r, func(s detect.RawSample) (*query.Row, error) {
-		row, err := rulesample.Run(s)
+	samples = samplesOf(t, r, func(s detect.RawSample) ([]*query.Row, error) {
+		rows, err := rulesample.Run(s)
 		if err != nil {
 			seen = append(seen, nil)
 			return nil, err
 		}
 		var kinds []kind
-		if class := row.Value("class_uid"); class != "0" {
-			kinds = append(kinds, kind{s.Parser, "class " + class})
-		}
-		if id := row.Value("unmapped.EventID"); id != "" {
-			kinds = append(kinds, kind{s.Parser, "event " + id})
+		for _, row := range rows {
+			if class := row.Value("class_uid"); class != "0" {
+				kinds = append(kinds, kind{s.Parser, "class " + class})
+			}
+			if id := row.Value("unmapped.EventID"); id != "" {
+				kinds = append(kinds, kind{s.Parser, "event " + id})
+			}
 		}
 		if len(kinds) == 0 {
 			kinds = []kind{{s.Parser, "base"}}
 		}
 		seen = append(seen, kinds)
-		return row, nil
+		return rows, nil
 	})
 	byLine = map[int][]kind{}
 	n := 0
@@ -133,12 +135,16 @@ func unnoticed(t *testing.T, r detect.Rule, run detect.RunRaw) []string {
 	}
 	var out []string
 	for _, field := range fields {
-		broken := func(s detect.RawSample) (*query.Row, error) {
-			row, err := run(s)
+		broken := func(s detect.RawSample) ([]*query.Row, error) {
+			rows, err := run(s)
 			if err != nil {
 				return nil, err
 			}
-			return row.Without(field), nil
+			out := make([]*query.Row, len(rows))
+			for i, row := range rows {
+				out[i] = row.Without(field)
+			}
+			return out, nil
 		}
 		red := slices.ContainsFunc(samplesOf(t, r, broken), func(s detect.Sample) bool { return s.Err != nil })
 		if !red {

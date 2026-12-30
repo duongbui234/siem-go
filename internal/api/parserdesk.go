@@ -92,14 +92,21 @@ const (
 	TrialSampled = "sampled" // bước sample của parser
 )
 
-// TrialResult là kết quả thử một dòng.
+// MaxTrialParts là số sự kiện nhiều nhất của một dòng được tách mà trang thử hiện ra: một dòng tách được tới 1.000 sự
+// kiện, và một trang 20.000 khối không ai đọc.
+const MaxTrialParts = 20
+
+// TrialResult là kết quả thử một dòng, hay một sự kiện của một dòng được tách.
 type TrialResult struct {
-	Line       string // dòng đã gõ
-	Event      string // sự kiện OCSF dạng JSON thụt lề; rỗng khi parser không giữ dòng
-	Unmapped   string // các trường chưa có chỗ trong OCSF, JSON thụt lề; rỗng khi không có
-	ParseError string // khác rỗng là dòng thành Base Event
-	Skipped    string // TrialDropped, TrialSampled, hay rỗng
-	Panicked   bool
+	// Part, Parts khác 0 khi dòng được tách: sự kiện thứ Part (từ 1) trong Parts sự kiện của dòng. Các mục của một dòng
+	// đứng liền nhau và mang cùng Line.
+	Part, Parts int
+	Line        string // dòng đã gõ
+	Event       string // sự kiện OCSF dạng JSON thụt lề; rỗng khi parser không giữ dòng
+	Unmapped    string // các trường chưa có chỗ trong OCSF, JSON thụt lề; rỗng khi không có
+	ParseError  string // khác rỗng là dòng thành Base Event
+	Skipped     string // TrialDropped, TrialSampled, hay rỗng
+	Panicked    bool
 }
 
 // ParserTrial là kết quả thử một tệp: sáu cổng trên mẫu của nó, và từng dòng thử.

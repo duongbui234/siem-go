@@ -15,6 +15,7 @@ const sourceUnknown = "_unknown"
 // có hạn, không có định danh nào (quy-tac-code mục 10).
 type Metrics struct {
 	records          *prometheus.CounterVec // source; result: event, base_event, dlq
+	splitEvents      *prometheus.CounterVec // source
 	parseErrors      *prometheus.CounterVec // source, parser, kind
 	dlq              *prometheus.CounterVec // topic, stage
 	panics           *prometheus.CounterVec // stage
@@ -32,6 +33,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_normalize_records_total",
 			Help: "Records read from ingest.raw by source and outcome (event, base_event, dlq, dropped, sampled).",
 		}, []string{"source", "result"}),
+		splitEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_normalize_split_events_total",
+			Help: "Events produced by parsers that split one record into many (split_array), by source.",
+		}, []string{"source"}),
 		parseErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_normalize_parse_errors_total",
 			Help: "Records turned into Base Event because parsing failed, by source, parser and kind.",
@@ -62,7 +67,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	var errs []error
 	for _, c := range []**prometheus.CounterVec{
-		&m.records, &m.parseErrors, &m.dlq, &m.panics, &m.reservedStripped, &m.compileErrors,
+		&m.records, &m.parseErrors, &m.dlq, &m.panics, &m.reservedStripped, &m.compileErrors, &m.splitEvents,
 	} {
 		var err error
 		*c, err = register(reg, *c)

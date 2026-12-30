@@ -28,13 +28,25 @@ type Sample struct {
 	// activity_id bắt buộc, status_id bắt buộc khi parser ghi nó (cổng 3). Mẫu của dòng "đọc được, chưa có lớp" nêu
 	// "class_uid": 0 và không cần activity_id. Trường khác không nêu thì không bị xét. "time" viết được dạng RFC 3339.
 	Event map[string]any `json:"event"`
-	// Dropped nói parser phải bỏ dòng này (bước drop); khi đó không có Event.
+	// Events thay cho Event khi parser tách dòng thành nhiều sự kiện (split_array): mỗi mục nói về một sự kiện còn lại
+	// sau drop, theo thứ tự trong mảng, cùng luật như Event. Chỉ một trong hai khoá.
+	Events []map[string]any `json:"events,omitempty"`
+	// Dropped nói parser phải bỏ dòng này (bước drop, hay mọi phần tử đều bị drop); khi đó không có Event.
 	Dropped bool `json:"dropped,omitempty"`
 	// Source và License nói dòng này từ đâu ra. Bắt buộc với mẫu của parser đi kèm (F-22).
 	Source  string `json:"source,omitempty"`
 	License string `json:"license,omitempty"`
 	// ReceivedAt là giờ nhận giả; bỏ trống thì defaultReceived.
 	ReceivedAt time.Time `json:"received_at,omitzero"`
+}
+
+// wants trả điều mẫu nói về từng sự kiện của dòng, theo thứ tự: các mục của Events, hay đúng một mục là Event. Mẫu
+// Dropped không được gọi hàm này.
+func (s Sample) wants() []map[string]any {
+	if s.Events != nil {
+		return s.Events
+	}
+	return []map[string]any{s.Event}
 }
 
 // ParseSamples đọc tệp mẫu NDJSON: mỗi dòng không trống là một Sample. Khoá lạ là lỗi, để một chữ gõ nhầm ("evnet")
@@ -82,10 +94,19 @@ func parseSample(line []byte) (Sample, error) {
 		return Sample{}, errors.New(`missing "line"`)
 	case len(s.Line) > maxLine:
 		return Sample{}, fmt.Errorf("line is longer than %d bytes", maxLine)
-	case s.Dropped && s.Event != nil:
+	case s.Dropped && (s.Event != nil || s.Events != nil):
 		return Sample{}, errors.New(`a dropped line has no "event"`)
-	case !s.Dropped && (s.Event["class_uid"] == nil || (s.Event["activity_id"] == nil && !noClass(s.Event))):
-		return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line; a line with no class yet states "class_uid": 0`)
+	case s.Event != nil && s.Events != nil:
+		return Sample{}, errors.New(`give "event" or "events", not both`)
+	case s.Events != nil && len(s.Events) == 0:
+		return Sample{}, errors.New(`"events" must not be empty; a line that keeps no event states "dropped": true`)
+	}
+	if !s.Dropped {
+		for _, want := range s.wants() {
+			if want["class_uid"] == nil || (want["activity_id"] == nil && !noClass(want)) {
+				return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line; a line with no class yet states "class_uid": 0`)
+			}
+		}
 	}
 	if s.ReceivedAt.IsZero() {
 		s.ReceivedAt = defaultReceived

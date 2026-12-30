@@ -35,7 +35,7 @@ const (
 )
 
 // Parser trả tên parser đi kèm siem-go đọc được dạng log của k, để người khai nguồn (hay bài thử) chọn đúng; rỗng khi
-// chưa parser đi kèm nào đọc nó (tường lửa dạng CEF, ticket 39). Chỉ là tên: loggen không import phần chuẩn hoá. Cả hai
+// chưa parser đi kèm nào đọc nó (loại không khai ở đây). Chỉ là tên: loggen không import phần chuẩn hoá. Cả hai
 // loại sự kiện Windows dùng parser "windows", vì một máy gửi Security và Sysmon qua một kết nối.
 func (k Kind) Parser() string {
 	switch k {
@@ -48,7 +48,7 @@ func (k Kind) Parser() string {
 	case KindLinuxAuth:
 		return "linux-auth"
 	case KindFirewall:
-		return ""
+		return "cef"
 	}
 	return ""
 }

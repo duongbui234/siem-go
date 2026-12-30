@@ -120,11 +120,11 @@ func securityEvent(id string, data ...string) string {
 // rowOf đưa một dòng qua parser windows thật và trả dòng như trong kho.
 func rowOf(tb testing.TB, line string) *query.Row {
 	tb.Helper()
-	row, err := rulesample.Run(detect.RawSample{Parser: "windows", Line: line})
+	rows, err := rulesample.Run(detect.RawSample{Parser: "windows", Line: line})
 	if err != nil {
 		tb.Fatalf("Run() error = %v", err)
 	}
-	return row
+	return rows[0] // một sự kiện Windows là đúng một dòng kho
 }
 
 // process dựng sự kiện Sysmon tạo tiến trình với dòng lệnh cmd và các trường khác.
@@ -610,7 +610,7 @@ func TestSigma_Webserver(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Run(%q) error = %v", l, err)
 				}
-				return got
+				return got[0] // một dòng access log là đúng một dòng kho
 			}
 			for _, l := range tt.match {
 				if !matchRow(t, r.Query, row(l)) {

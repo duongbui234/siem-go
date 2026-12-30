@@ -65,7 +65,7 @@ func TestProcess_InstallID(t *testing.T) {
 						t.Errorf("lỗi %q không nêu %s", err, w)
 					}
 				}
-				if res != (normalize.Result{}) {
+				if res.Events() != nil || res.DeadLetter != nil || res.Skipped != normalize.SkipNone {
 					t.Errorf("Result = %+v, muốn rỗng: không được ghi gì", res)
 				}
 			case err != nil:

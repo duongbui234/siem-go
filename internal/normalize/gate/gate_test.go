@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"slices"
@@ -91,6 +92,39 @@ var masking = strings.Replace(good, "cases:\n", "mask: ['user=(\\S+) ']\ncases:\
 
 var maskedSamples = strings.NewReplacer(`"user.name":"an"`, `"user.name":"***"`, `"user.name":"binh"`, `"user.name":"***"`).Replace(goodSamples)
 
+// splitting là một parser tách mảng records: mỗi phần tử là một lần đăng nhập, phần tử ping bị drop. splitSamples là
+// hai dòng, dòng đầu ra hai sự kiện (và một phần tử bị drop), dòng sau ra một.
+const splitting = `id: demo-split
+version: 1.0.0
+author: test
+license: MIT
+read: [json]
+split_array: records
+cases:
+  - name: ping
+    when: {field: kq, eq: ping}
+    drop: true
+  - name: login
+    when: {field: kq, in: [ok, bad]}
+    class: 3002
+    activity: 1
+    set:
+      time: {from: at, as: time}
+      severity_id: {from: kq, map: {ok: 1, bad: 2}}
+      user.name: {from: user}
+      src_endpoint.ip: {from: src, as: ip}
+core: [user.name]
+`
+
+const splitSamples = `{"line":"{\"records\":[{\"kq\":\"ok\",\"at\":\"2026-12-03T10:00:00Z\",\"user\":\"an\",\"src\":\"10.0.0.1\"},{\"kq\":\"ping\"},{\"kq\":\"bad\",\"at\":\"2026-12-03T10:05:00Z\",\"user\":\"binh\",\"src\":\"10.0.0.2\"}]}","events":[{"class_uid":3002,"activity_id":1,"severity_id":1,"user.name":"an","src_endpoint.ip":"10.0.0.1"},{"class_uid":3002,"activity_id":1,"severity_id":2,"user.name":"binh","src_endpoint.ip":"10.0.0.2"}]}
+{"line":"{\"records\":[{\"kq\":\"ok\",\"at\":\"2026-12-03T11:00:00Z\",\"user\":\"chi\",\"src\":\"10.0.0.3\"}]}","event":{"class_uid":3002,"activity_id":1,"user.name":"chi"}}
+`
+
+// wholeArray là splitting trước khi có split_array: cả dòng một sự kiện, trường lấy từ chính đối tượng gốc. Dùng để thử
+// cổng 6 khi một parser đang chạy được thêm split_array.
+var wholeArray = `{"line":"{\"records\":[{\"kq\":\"ok\",\"at\":\"2026-12-03T11:00:00Z\",\"user\":\"chi\",\"src\":\"10.0.0.3\"}]}","event":{"class_uid":3002,"activity_id":1,"user.name":"%s"}}
+`
+
 // failed trả số của các cổng hỏng.
 func failed(r Report) []int {
 	var out []int
@@ -115,6 +149,36 @@ func TestGates_EachCatches(t *testing.T) {
 	}{
 		{name: "parser đúng", source: good, samples: goodSamples},
 		{name: "parser đúng, mẫu cũ vẫn khớp", source: good, samples: goodSamples, old: goodSamples},
+		{name: "tách mảng: parser đúng", source: splitting, samples: splitSamples},
+		{name: "tách mảng: mẫu cũ vẫn khớp", source: splitting, samples: splitSamples, old: splitSamples},
+		{
+			name: "tách mảng: số sự kiện không khớp", source: strings.Replace(splitting, "eq: ping", "eq: khac", 1), samples: splitSamples,
+			want: []int{3, 4}, message: "not read",
+		},
+		{
+			name: "tách mảng: mẫu nêu thiếu một sự kiện", source: splitting,
+			samples: strings.Replace(splitSamples, `,{"class_uid":3002,"activity_id":1,"severity_id":2,"user.name":"binh","src_endpoint.ip":"10.0.0.2"}`, "", 1),
+			// Dòng sai số sự kiện không được tính là mẫu đọc được, nên chỉ còn một giờ cho cổng 4.
+			want: []int{3, 4}, message: "the line gives 2 events, the sample states 1",
+		},
+		{
+			name: "tách mảng: sự kiện thứ hai sai", source: splitting,
+			samples: strings.Replace(splitSamples, `"user.name":"binh"`, `"user.name":"khac"`, 1),
+			want:    []int{3}, message: `sample 1 event 2: user.name = "binh", want "khac"`,
+		},
+		{
+			name: "tách mảng: một con mất địa chỉ so với bản trước", source: strings.Replace(splitting, "      src_endpoint.ip: {from: src, as: ip}\n", "", 1),
+			samples: strings.NewReplacer(`,"src_endpoint.ip":"10.0.0.1"`, "", `,"src_endpoint.ip":"10.0.0.2"`, "").Replace(splitSamples),
+			old:     splitSamples, want: []int{6}, message: "old sample 1 event 1: src_endpoint.ip is missing",
+		},
+		{
+			name: "thêm split_array: con mang đủ trường mẫu cũ đòi", source: splitting, samples: splitSamples,
+			old: fmt.Sprintf(wholeArray, "chi"),
+		},
+		{
+			name: "thêm split_array: không con nào ra đúng", source: splitting, samples: splitSamples,
+			old: fmt.Sprintf(wholeArray, "khac"), want: []int{6}, message: `old sample 1: user.name = "chi", want "khac"`,
+		},
 		{
 			name: "tệp không biên dịch được", source: "id: demo\n", samples: goodSamples,
 			want: []int{1, 2, 3, 4, 5, 6}, message: "does not compile",
@@ -409,6 +473,11 @@ func TestParseSamples_Limits(t *testing.T) {
 		{name: "không có class_uid", data: `{"line":"x","event":{"activity_id":1}}`, want: "class_uid"},
 		{name: "không có activity_id", data: `{"line":"x","event":{"class_uid":3002}}`, want: "activity_id"},
 		{name: "lớp 0 không cần activity_id", data: `{"line":"x","event":{"class_uid":0}}`},
+		{name: "events thay cho event", data: `{"line":"x","events":[{"class_uid":0},{"class_uid":3002,"activity_id":1}]}`},
+		{name: "cả event lẫn events", data: `{"line":"x","event":{"class_uid":0},"events":[{"class_uid":0}]}`, want: "not both"},
+		{name: "events rỗng", data: `{"line":"x","events":[]}`, want: "must not be empty"},
+		{name: "một mục của events thiếu class_uid", data: `{"line":"x","events":[{"class_uid":0},{}]}`, want: "class_uid"},
+		{name: "dòng bỏ mà vẫn nêu events", data: `{"line":"x","dropped":true,"events":[{"class_uid":0}]}`, want: "has no"},
 		{name: "hai đối tượng một dòng", data: line + line, want: "one JSON object per line"},
 		{name: "không phải JSON", data: "x", want: "samples line 1"},
 	}

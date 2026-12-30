@@ -63,7 +63,7 @@ func TestCompile_Rejects(t *testing.T) {
 		{"bad id", strings.Replace(oneCase(msg, ok), "id: thu", "id: Thu Log", 1), "line 1: id must be"},
 		{"bad version", strings.Replace(oneCase(msg, ok), "1.0.0", "1", 1), "line 2: version must look like"},
 		{"missing read", "id: thu\nversion: 1.0.0\nauthor: a\nlicense: MIT\ncases: []\n", `missing key "read"`},
-		{"other reader", strings.Replace(oneCase(msg, ok), "[syslog]", "[json]", 1), "only [syslog]"},
+		{"unknown reader", strings.Replace(oneCase(msg, ok), "[syslog]", "[xml]", 1), `unknown reader "xml"`},
 		{"missing cases", header, `missing key "cases"`},
 		{"no case", header + "cases: []\n", "line 6: cases must be a non-empty list"},
 		{"unknown case key", oneCase(msg, ok) + "    stop: true\n", `line 13: unknown key "stop"`},
@@ -166,7 +166,7 @@ func TestCompile_Limits(t *testing.T) {
 		{"regex size at limit", regexes(4998), ""},
 		{"regex size over limit", regexes(4999), "more than 5000 instructions"},
 		{"regex sizes add up over cases", regexes(2500, 2500), "more than 5000 instructions"},
-		{"three readers are within the cap", readers(3), "only [syslog]"},
+		{"three readers are within the cap", strings.Replace(cases(1), "[syslog]", "[syslog, kv, {kv: {from: msg_2}}]", 1), ""},
 		{"four readers", readers(4), "at most 3 readers"},
 	}
 	for _, tt := range tests {

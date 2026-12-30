@@ -45,7 +45,7 @@ const BadIP = "203.0.113.66"
 func DefaultScenarios() []Scenario {
 	return []Scenario{
 		{Name: "ssh-bruteforce", Build: sshBruteforce, Answer: sshBruteforceAnswer},
-		// Chưa luật nào bắt: chưa parser đi kèm nào đọc CEF (ticket 39).
+		// Chưa luật nào bắt: parser cef đọc được dòng tường lửa, nhưng chưa luật đi kèm nào xét kết nối mạng.
 		{Name: "port-scan", Build: portScan, Answer: func([]Record) []Detection { return nil }},
 		{Name: "web-attack", Build: webAttack, Answer: bySrcIP("web-chen-ma")},
 		{Name: "encoded-powershell", Build: encodedPowershell, Answer: encodedPowershellAnswer},

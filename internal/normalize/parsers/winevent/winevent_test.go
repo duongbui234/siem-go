@@ -26,7 +26,7 @@ const system = `<Provider Name='Microsoft-Windows-Security-Auditing' Guid='{x}'/
 // đè được phần Windows ghi.
 func TestParse(t *testing.T) {
 	t.Parallel()
-	head := []winevent.Field{
+	head := []parsers.Field{
 		{Name: "EventID", Value: "4624"},
 		{Name: "Channel", Value: "Security"},
 		{Name: "Provider_Name", Value: "Microsoft-Windows-Security-Auditing"},
@@ -35,34 +35,34 @@ func TestParse(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		rest string
-		want []winevent.Field // phần đứng sau bốn trường của System
+		want []parsers.Field // phần đứng sau bốn trường của System
 	}{
 		{name: "không có dữ liệu", rest: ""},
 		{
 			name: "EventData, thực thể, giá trị rỗng",
 			rest: `<EventData><Data Name='TargetUserName'>an</Data><Data Name='CommandLine'>&quot;a b.exe&quot; &lt;in &amp;x</Data><Data Name='Empty'/></EventData>`,
-			want: []winevent.Field{{Name: "TargetUserName", Value: "an"}, {Name: "CommandLine", Value: `"a b.exe" <in &x`}, {Name: "Empty"}},
+			want: []parsers.Field{{Name: "TargetUserName", Value: "an"}, {Name: "CommandLine", Value: `"a b.exe" <in &x`}, {Name: "Empty"}},
 		},
 		{
 			name: "Data không tên và tên lặp nối lại",
 			rest: `<EventData><Data>một</Data><Data>hai</Data><Binary>00</Binary></EventData>`,
-			want: []winevent.Field{{Name: "Data", Value: "một\nhai"}},
+			want: []parsers.Field{{Name: "Data", Value: "một\nhai"}},
 		},
 		{
 			name: "tên lạ và tên dành riêng",
 			rest: `<EventData><Data Name='a b.c'>1</Data><Data Name='Channel'>Application</Data><Data Name='event_key'>x</Data></EventData>`,
-			want: []winevent.Field{{Name: "a_b_c", Value: "1"}, {Name: "Data_Channel", Value: "Application"}, {Name: "Data_event_key", Value: "x"}},
+			want: []parsers.Field{{Name: "a_b_c", Value: "1"}, {Name: "Data_Channel", Value: "Application"}, {Name: "Data_event_key", Value: "x"}},
 		},
 		{
 			name: "UserData và phần lạ",
 			rest: `<RenderingInfo><Message>x</Message></RenderingInfo><UserData><LogFileCleared xmlns='x'>` +
 				`<SubjectUserName>admin</SubjectUserName><Nested><a>1</a><b>2</b></Nested></LogFileCleared></UserData>`,
-			want: []winevent.Field{{Name: "SubjectUserName", Value: "admin"}, {Name: "Nested", Value: "12"}},
+			want: []parsers.Field{{Name: "SubjectUserName", Value: "admin"}, {Name: "Nested", Value: "12"}},
 		},
 		{
 			name: "ký tự XML cấm và byte không phải UTF-8 thành U+FFFD",
 			rest: "<EventData><Data Name='CommandLine'>a\x01b\xffc&#1;d&#x1F;e&#xD800;f&#9999999999;g&#10;h</Data></EventData>",
-			want: []winevent.Field{{Name: "CommandLine", Value: "a\uFFFDb\uFFFDc\uFFFDd\uFFFDe\uFFFDf\uFFFDg\nh"}},
+			want: []parsers.Field{{Name: "CommandLine", Value: "a\uFFFDb\uFFFDc\uFFFDd\uFFFDe\uFFFDf\uFFFDg\nh"}},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestParse(t *testing.T) {
 			want := winevent.Event{
 				Key: "Security/Microsoft-Windows-Security-Auditing/4624", Computer: "WIN-01",
 				Time:   time.Date(2026, 12, 30, 3, 0, 0, 123456700, time.UTC),
-				Fields: append(append([]winevent.Field{}, head...), tt.want...),
+				Fields: append(append([]parsers.Field{}, head...), tt.want...),
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("sai (-muốn +được):\n%s", diff)

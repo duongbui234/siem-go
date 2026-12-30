@@ -24,19 +24,24 @@ query: class_uid=3002 | stats count() as lan by src_endpoint.ip
 tests:
 `
 
-// fakeRun đứng thay parser: dòng là "lớp địa-chỉ tên" cách nhau bằng dấu cách, "-" là trường không có.
-func fakeRun(s detect.RawSample) (*query.Row, error) {
-	parts := strings.Fields(s.Line)
-	if s.Parser != "gia" || len(parts) != 3 {
-		return nil, errors.New("cannot read")
-	}
-	row := &query.Row{}
-	for i, f := range []query.Field{query.FieldClassUID, query.FieldSrcIP, query.FieldUserName} {
-		if parts[i] != "-" {
-			row.Values[f] = parts[i]
+// fakeRun đứng thay parser: dòng là "lớp địa-chỉ tên" cách nhau bằng dấu cách, "-" là trường không có. Nhiều sự kiện
+// của một dòng tách được viết cách nhau bằng ";".
+func fakeRun(s detect.RawSample) ([]*query.Row, error) {
+	var rows []*query.Row
+	for part := range strings.SplitSeq(s.Line, ";") {
+		parts := strings.Fields(part)
+		if s.Parser != "gia" || len(parts) != 3 {
+			return nil, errors.New("cannot read")
 		}
+		row := &query.Row{}
+		for i, f := range []query.Field{query.FieldClassUID, query.FieldSrcIP, query.FieldUserName} {
+			if parts[i] != "-" {
+				row.Values[f] = parts[i]
+			}
+		}
+		rows = append(rows, row)
 	}
-	return row, nil
+	return rows, nil
 }
 
 // TestCheck_RawSamples: dạng của mẫu dòng thô, phép chạy, và đòi hỏi sự kiện mang đủ thực thể, khoá gom và requires.
@@ -56,6 +61,11 @@ func TestCheck_RawSamples(t *testing.T) {
 		{name: "thiếu khoá gom", tests: good + `  - match: {parser: gia, raw: "3002 - root"}`, check: "has no src_endpoint.ip"},
 		{name: "thiếu requires", tests: good + `  - match: {parser: gia, raw: "3002 45.9.1.2 -"}`, check: "has no user.name"},
 		{name: "parser không đọc được", tests: good + `  - no_match: {parser: khac, raw: "x"}`, check: "cannot read"},
+		// Dòng tách ra nhiều sự kiện: một cái khớp là đủ cho match, không cái nào được khớp cho no_match, và mọi cái khớp
+		// phải mang đủ thực thể.
+		{name: "dòng tách, một sự kiện khớp", tests: good + `  - match: {parser: gia, raw: "1001 - -; 3002 45.9.1.2 root"}`},
+		{name: "dòng tách, no_match mà có cái khớp", tests: good + `  - no_match: {parser: gia, raw: "1001 - -; 3002 45.9.1.2 root"}`, check: "matches this line"},
+		{name: "dòng tách, cái khớp thiếu thực thể", tests: good + `  - match: {parser: gia, raw: "3002 45.9.1.2 root; 3002 - root"}`, check: "has no src_endpoint.ip"},
 		{name: "thiếu parser", tests: good + `  - match: {raw: "x"}`, check: "needs both parser and raw", parse: true},
 		{name: "khoá thừa", tests: good + `  - match: {parser: gia, raw: "x", user.name: a}`, check: "takes only parser, raw and source_id", parse: true},
 	} {

@@ -30,33 +30,39 @@ const sampleSource = "sample"
 // sampleNow là "giờ nhận" của mọi mẫu: cố định để cùng một dòng luôn ra cùng sự kiện, kể cả dòng RFC 3164 không ghi năm.
 var sampleNow = time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-// Run đưa một mẫu dòng thô qua parser của nó và trả dòng mà kho sẽ có, cho bộ lọc của luật xét. Múi giờ của nguồn giả là
-// UTC. Lỗi khi không có parser đó, parser không giữ dòng, hay không đọc được dòng; lỗi không chép nội dung dòng. Không
-// I/O, gọi đồng thời được.
-func Run(s detect.RawSample) (*query.Row, error) {
-	var ev *eventv1.NormalizedEvent
+// Run đưa một mẫu dòng thô qua parser của nó và trả các dòng mà kho sẽ có, cho bộ lọc của luật xét: một dòng log ra một
+// dòng kho, hay nhiều khi parser tách mảng (split_array). Múi giờ của nguồn giả là UTC. Lỗi khi không có parser đó, parser
+// không giữ dòng, hay không đọc được dòng; lỗi không chép nội dung dòng. Không I/O, gọi đồng thời được.
+func Run(s detect.RawSample) ([]*query.Row, error) {
+	var events []*eventv1.NormalizedEvent
 	var err error
 	if s.Parser == AuditParser {
+		var ev *eventv1.NormalizedEvent
 		ev, err = auditEvent(s)
+		events = []*eventv1.NormalizedEvent{ev}
 	} else {
-		ev, err = parsedEvent(s)
+		events, err = parsedEvents(s)
 	}
 	if err != nil {
 		return nil, err
 	}
-	row := new(query.Row)
-	match.EventRow(row, ev)
-	return row, nil
+	rows := make([]*query.Row, len(events))
+	for i, ev := range events {
+		rows[i] = new(query.Row)
+		match.EventRow(rows[i], ev)
+	}
+	return rows, nil
 }
 
-// parsedEvent chạy dòng của s qua parser đi kèm s.Parser. Dòng parser không đọc được vẫn thành Base Event trong kho,
-// nhưng ở đây là lỗi: một mẫu "no_match" không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì.
+// parsedEvents chạy dòng của s qua parser đi kèm s.Parser. Dòng parser không đọc được vẫn thành Base Event trong kho,
+// nhưng ở đây là lỗi: một mẫu "no_match" không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì. Dòng được
+// tách thì mọi phần tử đều phải đọc được, vì cùng lý do.
 //
 // "Không đọc được" là có parse_error VÀ không ra trường nào. Một dòng Windows đọc đủ mà chưa có lớp OCSF (như 4732)
 // là Base Event không có parse_error (ADR-0050), nên đi thẳng qua điều kiện này. Vế "không ra trường nào" còn cần cho
 // dòng parser không nhận (một sự kiện kênh Application gửi cho windows-security): nó mang parse_error nhưng trường vẫn
 // nằm trong unmapped, và luật theo trường unmapped chạy được trên kho, nên mẫu như vậy được nhận.
-func parsedEvent(s detect.RawSample) (*eventv1.NormalizedEvent, error) {
+func parsedEvents(s detect.RawSample) ([]*eventv1.NormalizedEvent, error) {
 	source := s.SourceID
 	if source == "" {
 		source = sampleSource
@@ -66,14 +72,16 @@ func parsedEvent(s detect.RawSample) (*eventv1.NormalizedEvent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parser %q: %w", s.Parser, err)
 	}
-	switch ev := tried[0].Event; {
-	case ev == nil:
+	events := tried[0].Events()
+	if len(events) == 0 {
 		return nil, fmt.Errorf("parser %q keeps no event for this line", s.Parser)
-	case ev.GetParseError() != "" && ev.GetUnmappedJson() == "":
-		return nil, fmt.Errorf("parser %q cannot read this line (parse_error %s)", s.Parser, ev.GetParseError())
-	default:
-		return ev, nil
 	}
+	for _, ev := range events {
+		if ev.GetParseError() != "" && ev.GetUnmappedJson() == "" {
+			return nil, fmt.Errorf("parser %q cannot read this line (parse_error %s)", s.Parser, ev.GetParseError())
+		}
+	}
+	return events, nil
 }
 
 // auditEvent dựng sự kiện từ một dòng của bản sao kiểm toán, đúng như jobs chép nó vào kho.

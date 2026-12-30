@@ -191,7 +191,7 @@ func (p replay) alerts(t *testing.T, rows []query.Row) map[string]bool {
 }
 
 // parseEvents đưa các bản ghi qua đúng parser đi kèm của từng loại và trả sự kiện đã chuẩn hoá; bài trong bộ nhớ và bài
-// integration cùng dùng. Bản ghi loại chưa có parser (tường lửa) bị bỏ, đúng như sản phẩm hiện không hiểu chúng. Một
+// integration cùng dùng. Bản ghi loại chưa có parser bị bỏ, đúng như sản phẩm không hiểu chúng. Một
 // dòng loggen mà parser không đọc được làm bài hỏng, để loggen và parser không lặng lẽ lệch nhau. now là giờ nhận. next
 // là số dùng để đặt event_id: câu đếm bỏ trùng theo mã sự kiện, nên mỗi dòng phải có mã riêng. Parser đi theo thứ tự
 // tên, để cùng dữ liệu vào luôn ra cùng mã.
@@ -250,22 +250,28 @@ func eventKind(row *query.Row) string {
 // kindsRead trả những loại sự kiện mà luật r đọc, lấy từ chính các mẫu "match" của nó.
 func kindsRead(t *testing.T, r detect.Rule, run detect.RunRaw) map[string]bool {
 	t.Helper()
-	var seen []string
-	samples := samplesOf(t, r, func(s detect.RawSample) (*query.Row, error) {
-		row, err := run(s)
+	var seen [][]string // các loại sự kiện của từng mẫu dòng thô: một dòng tách ra nhiều sự kiện thì nhiều loại
+	samples := samplesOf(t, r, func(s detect.RawSample) ([]*query.Row, error) {
+		rows, err := run(s)
 		if err != nil {
-			seen = append(seen, "")
+			seen = append(seen, nil)
 			return nil, err
 		}
-		seen = append(seen, eventKind(row))
-		return row, nil
+		kinds := make([]string, len(rows))
+		for i, row := range rows {
+			kinds[i] = eventKind(row)
+		}
+		seen = append(seen, kinds)
+		return rows, nil
 	})
 	out := map[string]bool{}
 	n := 0
 	for _, s := range samples {
 		if s.Raw && n < len(seen) {
 			if s.Match {
-				out[seen[n]] = true
+				for _, kind := range seen[n] {
+					out[kind] = true
+				}
 			}
 			n++
 		}

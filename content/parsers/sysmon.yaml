@@ -13,6 +13,7 @@ read: [windows_event]
 cases:
   - name: sysmon-tien-trinh
     when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/1}
+    keeps: [Channel, Company, CurrentDirectory, EventID, FileVersion, Hashes, IntegrityLevel, LogonId, OriginalFileName, ParentCommandLine, ParentUser, ProcessGuid, Provider_Name, UtcTime]
     class: 1007
     activity: 1
     set:
@@ -32,6 +33,7 @@ cases:
       metadata.product.name: {const: Sysmon}
   - name: sysmon-ket-noi
     when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/3}
+    keeps: [Channel, DestinationIsIpv6, EventID, ProcessGuid, Provider_Name, SourceIsIpv6, UtcTime]
     class: 4001
     activity: 1
     set:
@@ -58,6 +60,7 @@ cases:
       metadata.product.name: {const: Sysmon}
   - name: sysmon-tao-tep
     when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/11}
+    keeps: [Channel, CreationUtcTime, EventID, ProcessGuid, Provider_Name, UtcTime]
     class: 1001
     activity: 1
     set:
@@ -76,6 +79,7 @@ cases:
   - name: sysmon-gia-tri-registry
     # Đặt một giá trị registry: chỗ mã độc hay dùng để tự chạy lại sau khi khởi động.
     when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/13}
+    keeps: [Channel, EventID, EventType, Provider_Name, UtcTime]
     class: 201002
     activity: 2
     set:
@@ -96,6 +100,7 @@ cases:
   - name: sysmon-hoi-dns
     # Một sự kiện mang cả câu hỏi và câu trả lời, nên hành động là Traffic (6).
     when: {field: event_key, eq: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/22}
+    keeps: [Channel, EventID, ProcessGuid, Provider_Name, QueryResults, QueryStatus, UtcTime]
     class: 4003
     activity: 6
     set:
@@ -115,5 +120,6 @@ cases:
     # Mọi mã sự kiện khác của Sysmon: đọc đủ trường, chưa có lớp OCSF. Chỉ kênh và bên phát của Sysmon (xem ca cuối của
     # windows-security.yaml).
     when: {field: event_key, prefix: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/}
+    keeps: [Channel, EventID, Image, ProcessId, Provider_Name, User]
     class: 0
 core: [device.hostname]

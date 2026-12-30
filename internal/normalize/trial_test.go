@@ -40,3 +40,33 @@ func TestTrial_SamePath_T39(t *testing.T) {
 		t.Error("tệp hỏng không báo lỗi")
 	}
 }
+
+// TestTrial_Split_T39: dòng được tách thì trang thử thấy mọi sự kiện của nó, mỗi cái mang đúng byte của phần tử.
+func TestTrial_Split_T39(t *testing.T) {
+	t.Parallel()
+	const src = `id: thu-tach
+version: 1.0.0
+author: test
+license: MIT
+read: [json]
+split_array: Records
+cases:
+  - name: all
+    when: {field: eventName, exists: true}
+    class: 0
+`
+	got, err := normalize.Trial(t.Context(), []byte(src), time.UTC, time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC),
+		[][]byte{[]byte(`{"Records":[{"eventName":"A"},{"eventName":"B"}]}`)})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Trial = %d dòng, %v", len(got), err)
+	}
+	events := got[0].Events()
+	if got[0].Event != nil || len(got[0].Children) != 2 || len(events) != 2 {
+		t.Fatalf("Event=%v, %d con", got[0].Event, len(got[0].Children))
+	}
+	for i, want := range []string{`{"eventName":"A"}`, `{"eventName":"B"}`} {
+		if string(events[i].GetRawData()) != want {
+			t.Errorf("con %d raw = %q", i, events[i].GetRawData())
+		}
+	}
+}

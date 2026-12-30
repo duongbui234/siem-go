@@ -1,6 +1,7 @@
 package content_test
 
 import (
+	"encoding/json"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -41,5 +42,52 @@ func TestShippedSSHD_ReadsLoggen_TD39(t *testing.T) {
 		if classes[3002] < lines/4 || classes[0] < lines/4 || classes[3002]+classes[0] != lines {
 			t.Errorf("%s: số dòng theo lớp = %v", parser, classes)
 		}
+	}
+}
+
+// TestShippedCEF_ReadsLoggen_T39: bộ sinh tường lửa của loggen (CEF) đi qua parser cef đi kèm, dù đến bằng RFC 5424,
+// RFC 3164 hay không có header: mọi dòng là Network Activity có đủ đích, cổng và địa chỉ, không dòng nào mang
+// parse_error. Đây là chỗ luật quét cổng đọc dst_endpoint.port.
+func TestShippedCEF_ReadsLoggen_T39(t *testing.T) {
+	t.Parallel()
+	const lines = 600
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	for name, encoder := range map[string]loggen.Encoder{
+		"rfc5424": loggen.RFC5424{}, "rfc3164": loggen.RFC3164{}, "raw": loggen.Raw{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rng := rand.New(rand.NewPCG(39, 3)) //nolint:gosec // G404: dữ liệu thử, cần lặp lại được
+			raw := make([][]byte, lines)
+			for i := range raw {
+				raw[i] = encoder.Encode(nil, loggen.Firewall{}.Next(now.Add(-time.Duration(i)*time.Second), rng))
+			}
+			tried, err := normalize.TrialShipped(t.Context(), "cef", "tuong-lua", time.UTC, now, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, line := range tried {
+				ev := line.Event
+				if ev == nil || ev.GetParseError() != "" || ev.GetClassUid() != 4001 {
+					t.Fatalf("dòng %d: %+v: %s", i, ev, raw[i])
+				}
+				var got struct {
+					Src struct {
+						IP   string `json:"ip"`
+						Port int    `json:"port"`
+					} `json:"src_endpoint"`
+					Dst struct {
+						IP   string `json:"ip"`
+						Port int    `json:"port"`
+					} `json:"dst_endpoint"`
+				}
+				if err := json.Unmarshal(ev.GetOcsfJson(), &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Src.IP == "" || got.Src.Port == 0 || got.Dst.IP == "" || got.Dst.Port == 0 {
+					t.Fatalf("dòng %d thiếu đầu mạng %+v: %s", i, got, raw[i])
+				}
+			}
+		})
 	}
 }

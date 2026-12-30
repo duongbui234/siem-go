@@ -20,7 +20,7 @@ const healthWithin = 24 * time.Hour
 
 // brokenKinds nói loại hỏng cho người đọc; khoá là cột parse_error của kho.
 var brokenKinds = map[string]string{
-	"syntax": "parser không đọc được", "no_parser": "không có parser", "timeout": "parser quá lâu", "too_big": "quá to", "unknown_source": "nguồn chưa khai", "envelope": "phần vỏ hỏng",
+	"syntax": "parser không đọc được", "no_parser": "không có parser", "timeout": "parser quá lâu", "too_big": "quá to", "split_limit": "tách quá trần", "unknown_source": "nguồn chưa khai", "envelope": "phần vỏ hỏng",
 }
 
 // sourceHealth chạy `siemctl source health [-config path]`: mỗi nguồn im bao lâu, ngưỡng bao nhiêu, gửi hỏng bao nhiêu, bao nhiêu dòng đọc được mà chưa có lớp OCSF, và định dạng của nó có đổi không. Hỏi PostgreSQL bằng tài khoản quản trị và ClickHouse bằng tài khoản chỉ đọc.

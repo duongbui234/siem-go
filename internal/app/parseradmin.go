@@ -116,22 +116,38 @@ func (a parserAdmin) Try(ctx context.Context, src, samples []byte, location *tim
 	if err != nil {
 		return api.ParserTrial{}, err
 	}
-	out.Lines = make([]api.TrialResult, len(tried))
+	out.Lines = make([]api.TrialResult, 0, len(tried))
 	for i, t := range tried {
-		r := api.TrialResult{Line: string(lines[i]), Panicked: t.Panicked}
-		switch t.Skipped {
-		case normalize.SkipDropped:
-			r.Skipped = api.TrialDropped
-		case normalize.SkipSampled:
-			r.Skipped = api.TrialSampled
-		case normalize.SkipNone:
-		}
-		if ev := t.Event; ev != nil {
-			r.Event, r.Unmapped, r.ParseError = indented(ev.GetOcsfJson()), indented([]byte(ev.GetUnmappedJson())), ev.GetParseError()
-		}
-		out.Lines[i] = r
+		out.Lines = append(out.Lines, trialResults(string(lines[i]), t)...)
 	}
 	return out, nil
+}
+
+// trialResults đổi kết quả thử dòng line thành các mục của trang: một mục, hay một mục mỗi sự kiện khi dòng được tách,
+// nhiều nhất api.MaxTrialParts mục.
+func trialResults(line string, t normalize.TrialLine) []api.TrialResult {
+	r := api.TrialResult{Line: line, Panicked: t.Panicked}
+	switch t.Skipped {
+	case normalize.SkipDropped:
+		r.Skipped = api.TrialDropped
+	case normalize.SkipSampled:
+		r.Skipped = api.TrialSampled
+	case normalize.SkipNone:
+	}
+	events := t.Events()
+	if len(events) == 0 {
+		return []api.TrialResult{r}
+	}
+	out := make([]api.TrialResult, 0, min(len(events), api.MaxTrialParts))
+	for i, ev := range events[:cap(out)] {
+		one := r
+		if t.Children != nil {
+			one.Part, one.Parts = i+1, len(events)
+		}
+		one.Event, one.Unmapped, one.ParseError = indented(ev.GetOcsfJson()), indented([]byte(ev.GetUnmappedJson())), ev.GetParseError()
+		out = append(out, one)
+	}
+	return out
 }
 
 // Add cài api.ParserStore.

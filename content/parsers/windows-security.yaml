@@ -15,6 +15,7 @@ read: [windows_event]
 cases:
   - name: dang-nhap
     when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4624}
+    keeps: [Channel, EventID, KeyLength, LmPackageName, LogonProcessName, LogonType, ProcessId, ProcessName, Provider_Name, SubjectDomainName, SubjectLogonId, SubjectUserName, SubjectUserSid, TargetDomainName, TargetLogonId, TargetUserSid]
     class: 3002
     activity: 1
     set:
@@ -31,6 +32,7 @@ cases:
       metadata.product.name: {const: Windows}
   - name: dang-nhap-hong
     when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4625}
+    keeps: [Channel, EventID, FailureReason, LogonType, Provider_Name, Status, SubStatus, SubjectDomainName, SubjectLogonId, SubjectUserName, SubjectUserSid, TargetDomainName, TargetUserSid]
     class: 3002
     activity: 1
     set:
@@ -48,6 +50,7 @@ cases:
   - name: tien-trinh-moi
     # CommandLine chỉ có khi máy bật "Include command line in process creation events".
     when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4688}
+    keeps: [Channel, EventID, Provider_Name, SubjectDomainName, SubjectLogonId, SubjectUserSid, TokenElevationType]
     class: 1007
     activity: 1
     set:
@@ -66,6 +69,7 @@ cases:
       metadata.product.name: {const: Windows}
   - name: tao-tai-khoan
     when: {field: event_key, eq: Security/Microsoft-Windows-Security-Auditing/4720}
+    keeps: [Channel, EventID, Provider_Name, SamAccountName, SubjectDomainName, SubjectUserName, SubjectUserSid, TargetDomainName, TargetSid]
     class: 3007
     activity: 1
     set:
@@ -76,6 +80,7 @@ cases:
   - name: xoa-nhat-ky
     # Ai đó xoá nhật ký Security: gần như luôn đáng xem.
     when: {field: event_key, eq: Security/Microsoft-Windows-Eventlog/1102}
+    keeps: [EventID, Provider_Name, SubjectDomainName, SubjectLogonId, SubjectUserSid]
     class: 1008
     activity: 1
     set:
@@ -89,5 +94,6 @@ cases:
     # kiện hỏng định dạng thì chính bộ đọc báo lỗi (ADR-0050). Chỉ kênh này, không nhận hết mọi kênh: kênh Application thì
     # tài khoản thường ghi được, và một ca nhận hết ở đây sẽ che mọi ca của sysmon khi parser windows gộp hai tệp.
     when: {field: event_key, prefix: Security/}
+    keeps: [Channel, EventID, PrivilegeList, Provider_Name, SubjectDomainName, SubjectUserName]
     class: 0
 core: [user.name]

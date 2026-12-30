@@ -1,6 +1,6 @@
 # 10: Che mật khẩu trước khi vào kho; bỏ, che, tách, lấy mẫu
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** normalize, web
 **Thiết kế:** mục 3B.1; T-39, ADR-0032 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -14,8 +14,8 @@
 
 - [x] `TestMask_AllSurfaces_T39`: không còn ở `raw_data`, `ocsf_json`, `unmapped`, `events.norm`
 - [x] `sample` chọn theo `event_id`: đọc lại Kafka giữ đúng những dòng cũ
-- [ ] `split_array`: mỗi sự kiện con có `event_id` theo ADR-0036 mục 1; quá 1.000 phần tử thì cả dòng là Base Event
-- [ ] `TestDecl_DottedKeyConflict` (ca nano 3) và `TestDecl_NaiveTime` (ca nano 23)
+- [x] `split_array`: mỗi sự kiện con có `event_id` theo ADR-0036 mục 1; quá 1.000 phần tử thì cả dòng là Base Event
+- [x] `TestDecl_DottedKeyConflict` (ca nano 3) và `TestDecl_NaiveTime` (ca nano 23)
 - [x] Tắt được theo nguồn; trang nguồn ghi "che theo mẫu, không phải che hết"
 
 ## Comments
@@ -31,3 +31,5 @@
 30/12/2026 (Claude). **Xong `mask`** (LLD 11 mục 3.8). `split_array` và `TestDecl_DottedKeyConflict` chuyển sang ticket 39, vì cần bộ đọc `json` mà đợt A không parser nào dùng. `TestDecl_NaiveTime`: giờ theo múi của nguồn đã có từ trước; báo động lệch từ 30 phút chuyển sang ticket 36 cùng các việc canh theo nguồn. Ticket này giữ mở tới khi hai việc đó xong.
 
 30/12/2026 (Claude). Báo động lệch giờ (nửa sau của `TestDecl_NaiveTime`) **xong ở ticket 36**. Còn `split_array` và `TestDecl_DottedKeyConflict` ở ticket 39.
+
+30/12/2026 (Claude). `split_array` và `TestDecl_DottedKeyConflict` **xong ở ticket 39**. Việc canh giờ lệch đã xong ở ticket 36; giờ không ghi múi lấy theo múi của nguồn được thử lại cho các dạng giờ mới ở `TestDecl_TimeForms`. "Kiểm nhanh" của ticket này (gửi log thật vào bản cài) vẫn chưa chạy.

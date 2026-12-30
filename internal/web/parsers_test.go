@@ -69,10 +69,19 @@ func (f *fakeParsers) Try(_ context.Context, _, _ []byte, location *time.Locatio
 		if i == 1 {
 			r = api.TrialResult{Line: string(line), Skipped: api.TrialDropped}
 		}
+		if string(line) == splitLine {
+			// Một dòng được tách thành 25 sự kiện; cổng chỉ đưa lên mục đầu và mục thứ 20.
+			out.Lines = append(out.Lines, api.TrialResult{Line: string(line), Part: 1, Parts: 25, Event: "{}"},
+				api.TrialResult{Line: string(line), Part: 20, Parts: 25, Event: "{}"})
+			continue
+		}
 		out.Lines = append(out.Lines, r)
 	}
 	return out, nil
 }
+
+// splitLine là dòng thử mà cổng giả trả lời như một dòng được tách.
+const splitLine = "dong duoc tach"
 
 // Add cài api.ParserStore: tệp có chữ "bad" bị cổng từ chối.
 func (f *fakeParsers) Add(_ context.Context, _ api.Caller, source, samples []byte) (api.ParserInfo, error) {
@@ -206,5 +215,24 @@ func TestWeb_Parsers_Save(t *testing.T) {
 	}
 	if len(denials.lines) == 0 {
 		t.Error("không có dòng kiểm toán bị từ chối")
+	}
+}
+
+// TestWeb_Parsers_TrySplit_T39: trang thử đánh số sự kiện của một dòng được tách, chỉ in dòng một lần và nói khi còn sự
+// kiện không hiện.
+func TestWeb_Parsers_TrySplit_T39(t *testing.T) {
+	t.Parallel()
+	h, _ := newParsers(t, admin(), &fakeParsers{})
+	code, _, _, body := post(t, h, "/parser-try", url.Values{"source": {"id: moi"}, "lines": {splitLine}})
+	if code != http.StatusOK {
+		t.Fatalf("thử = %d %s", code, body)
+	}
+	for _, want := range []string{"Sự kiện 1 trên 25", "Sự kiện 20 trên 25", "Trang chỉ hiện 20 sự kiện đầu"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("trang thử thiếu %q:\n%s", want, body)
+		}
+	}
+	if got := strings.Count(body, `<pre class="copy">`+splitLine); got != 1 {
+		t.Errorf("dòng thử in %d lần, muốn 1", got)
 	}
 }

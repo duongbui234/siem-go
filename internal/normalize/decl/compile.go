@@ -36,8 +36,8 @@ const (
 	maxRegexSize = 5000
 	// maxOneIn là mẫu số lớn nhất của bước sample.
 	maxOneIn = 1_000_000
-	// accessLogTime là dạng giờ của access log nginx và Apache, mà as: time nhận ngoài RFC 3339.
-	accessLogTime = "02/Jan/2006:15:04:05 -0700"
+	// maxConditions là số điều kiện nhiều nhất của một when dạng danh sách.
+	maxConditions = 8
 )
 
 // httpMethods đổi phương thức HTTP sang activity_id của HTTP Activity (OCSF 1.10.0); phương thức khác là 99 (Other).
@@ -45,12 +45,6 @@ const (
 var httpMethods = map[string]uint32{
 	"CONNECT": 1, "DELETE": 2, "GET": 3, "HEAD": 4, "OPTIONS": 5, "POST": 6, "PUT": 7, "TRACE": 8, "PATCH": 9,
 }
-
-// Hai bộ đọc của khoá read.
-const (
-	readSyslog  = "syslog"
-	readWindows = "windows_event"
-)
 
 // windowsField là hình của một tên trường mà parser windows_event đọc được: tên trong EventData, bốn tên của phần System
 // và event_key. Tên không có trong sự kiện thì đọc ra rỗng; gõ nhầm tên thì cổng 3 bắt vì mẫu thiếu trường.
@@ -72,7 +66,7 @@ var classes = []uint32{
 }
 
 // topKeys là các khoá ngoài cùng của một tệp parser.
-var topKeys = []string{"id", "version", "author", "license", "read", "mask", "cases", "core"}
+var topKeys = []string{"id", "version", "author", "license", "read", "split_array", "mask", "cases", "core"}
 
 // Compile biên dịch nội dung một tệp parser. Mọi lỗi nêu số dòng của tệp. Khoá lạ, trường lạ, kiểu sai, tên nhóm regex
 // không có và alias YAML đều là lỗi ở đây, để không lỗi nào đợi tới lúc có log mới lộ. Thuần, không I/O.
@@ -101,10 +95,14 @@ func Compile(src []byte) (*Program, error) {
 	if !versionForm.MatchString(p.version) {
 		return nil, at(top["version"], "version must look like 1.2.0")
 	}
-	if c.reader, err = readerOf(root, top["read"]); err != nil {
+	if c.readers, err = readersOf(root, top["read"]); err != nil {
 		return nil, err
 	}
-	if c.reader == readSyslog {
+	p.readers, p.mode = c.readers, chainMode(c.readers)
+	if p.split, err = splitKey(top["split_array"], c.readers); err != nil {
+		return nil, err
+	}
+	if p.mode == modeSyslog {
 		c.slots["host"], c.slots["app"], c.slots["msg"] = slotHost, slotApp, slotMsg
 	}
 	if p.maskSteps, err = c.masks(top["mask"]); err != nil {
@@ -120,8 +118,8 @@ func Compile(src []byte) (*Program, error) {
 	p.branches = c.branches
 	p.maskSteps = append(p.maskSteps, c.includedMasks...)
 	p.fields = slices.Sorted(maps.Keys(c.fields))
-	if c.reader == readWindows {
-		p.windows, p.slotOf = true, c.slots
+	if p.mode != modeSyslog {
+		p.slotOf = c.slots
 	}
 	p.pool.New = func() any { return &frame{slots: make([]string, n)} }
 	return p, nil
@@ -234,27 +232,9 @@ func integer(n *yaml.Node) (uint32, error) {
 	return uint32(v), nil
 }
 
-// readerOf đọc chuỗi bộ đọc và trả tên bộ đọc của tệp. Hôm nay mỗi tệp đúng một bộ: syslog hay windows_event; các bộ
-// còn lại và việc nối bộ đọc đến ở ticket 39.
-func readerOf(root, n *yaml.Node) (string, error) {
-	if n == nil {
-		return "", at(root, "missing key %q", "read")
-	}
-	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 {
-		return "", at(n, "read must be a list of readers")
-	}
-	if len(n.Content) > maxReaders {
-		return "", at(n, "at most %d readers", maxReaders)
-	}
-	if v := n.Content[0].Value; len(n.Content) == 1 && (v == readSyslog || v == readWindows) {
-		return v, nil
-	}
-	return "", at(n, "only [%s] or [%s] is supported", readSyslog, readWindows)
-}
-
 // compiler giữ bảng ô chung của cả tệp: mỗi tên trường đọc được hay nhóm regex một chỉ số.
 type compiler struct {
-	reader    string // readSyslog hay readWindows, của tệp đang biên dịch; parser được include phải cùng bộ đọc
+	readers   []reader // chuỗi bộ đọc của tệp đang biên dịch; parser được include phải cùng chuỗi
 	slots     map[string]int
 	branches  []string // mọi nhánh của tệp, theo thứ tự trong tệp; cổng kiểm đòi mẫu đi qua đủ
 	regexSize int      // số lệnh của các regex đã nhận, để giữ maxRegexSize
@@ -365,12 +345,15 @@ func (c *compiler) include(item *yaml.Node) ([]caseProgram, error) {
 	if err != nil {
 		return nil, fmt.Errorf("included parser %s: %w", id, err)
 	}
-	reader, err := readerOf(root, top["read"])
+	chain, err := readersOf(root, top["read"])
 	if err != nil {
 		return nil, fmt.Errorf("included parser %s: %w", id, err)
 	}
-	if reader != c.reader {
-		return nil, at(m["include"], "parser %q reads %s, this file reads %s", id, reader, c.reader)
+	if !slices.EqualFunc(chain, c.readers, reader.same) {
+		return nil, at(m["include"], "parser %q does not read the same way as this file", id)
+	}
+	if top["split_array"] != nil {
+		return nil, at(m["include"], "parser %q splits an array, so it cannot be included", id)
 	}
 	masks, err := c.masks(top["mask"])
 	if err != nil {
@@ -391,7 +374,7 @@ func (c *compiler) include(item *yaml.Node) ([]caseProgram, error) {
 // bao giờ có giá trị lúc chạy.
 func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	var cp caseProgram
-	m, err := fields(n, "name", "when", "class", "activity", "set", "drop", "sample")
+	m, err := fields(n, "name", "when", "class", "activity", "set", "drop", "sample", "keeps")
 	if err != nil {
 		return cp, err
 	}
@@ -443,18 +426,46 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		if err != nil {
 			return cp, err
 		}
-		cp.steps = append(cp.steps, s)
+		cp.steps, cp.writes = append(cp.steps, s), append(cp.writes, name.Value)
 	}
-	if c.reader == readWindows {
-		// Trường nào set đã chép đi thì không chép thêm vào unmapped; phần còn lại của sự kiện thì chép hết (mục 3.10).
+	if chainMode(c.readers) != modeSyslog {
+		// Trường nào set đã chép đi thì không chép thêm vào unmapped; phần còn lại của sự kiện thì chép hết (mục 3.10). Tên
+		// là nhóm regex thì không phải trường của bộ đọc: trường cùng tên vẫn được giữ ở chuỗi bộ đọc.
 		cp.consumed = map[string]bool{}
 		for _, spec := range specs {
-			if from := fromOf(spec); from != "" {
+			if from := fromOf(spec); from != "" && (chainMode(c.readers) == modeWindows || !slices.Contains(groups, from)) {
 				cp.consumed[from] = true
 			}
 		}
 	}
-	return cp, nil
+	return cp, c.keeps(m["keeps"], &cp)
+}
+
+// keeps đọc khoá keeps: tên những trường của bộ đọc mà ca để ở unmapped. Nó khai, không lọc: trường lạ vẫn vào
+// unmapped. Kê một trường mà set đã lấy đi là nói sai, nên là lỗi.
+func (c *compiler) keeps(n *yaml.Node, cp *caseProgram) error {
+	if n == nil {
+		return nil
+	}
+	if chainMode(c.readers) == modeSyslog {
+		return at(n, "keeps needs a reader that names fields; syslog alone has none")
+	}
+	if n.Kind != yaml.SequenceNode || len(n.Content) == 0 || len(n.Content) > parsers.MaxFields {
+		return at(n, "keeps must be a list of 1 to %d field names", parsers.MaxFields)
+	}
+	for _, item := range n.Content {
+		name := item.Value
+		switch {
+		case item.Kind != yaml.ScalarNode || !c.readerField(name):
+			return at(item, "%q is not a field name", name)
+		case slices.Contains(cp.keeps, name):
+			return at(item, "%q appears twice in keeps", name)
+		case cp.consumed[name]:
+			return at(item, "set reads %q, so it does not stay in unmapped", name)
+		}
+		cp.keeps = append(cp.keeps, name)
+	}
+	return nil
 }
 
 // fromOf trả giá trị khoá from của một mục set, rỗng khi mục đó dùng const. step đã kiểm mục này nên không xét lỗi.
@@ -467,10 +478,15 @@ func fromOf(spec *yaml.Node) string {
 	return ""
 }
 
-// readerField báo name là một trường bộ đọc của tệp cho ra.
+// readerField báo name là một trường bộ đọc của tệp cho ra được. Với chuỗi bộ đọc, tên nào hợp lệ cũng được: log nói có
+// trường gì; gõ nhầm tên thì cổng 3 bắt vì mẫu thiếu trường.
 func (c *compiler) readerField(name string) bool {
-	if c.reader == readWindows {
+	switch chainMode(c.readers) {
+	case modeWindows:
 		return windowsField.MatchString(name)
+	case modeChain:
+		return parsers.ValidName(name)
+	case modeSyslog:
 	}
 	return name == "host" || name == "app" || name == "msg"
 }
@@ -517,7 +533,7 @@ func (c *compiler) dropCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgr
 		return at(v, "drop must be true; remove the key to keep the lines")
 	}
 	cp.drop = true
-	for _, key := range []string{"class", "activity", "set", "sample"} {
+	for _, key := range []string{"class", "activity", "set", "sample", "keeps"} {
 		if m[key] != nil {
 			return at(m[key], "case %q drops its lines, so it cannot have %q", cp.name, key)
 		}
@@ -543,8 +559,10 @@ func (c *compiler) classlessCase(n *yaml.Node, m map[string]*yaml.Node, cp *case
 	if m["when"] == nil {
 		return at(n, "case %q: missing key %q", cp.name, "when")
 	}
-	_, err := c.condition(m["when"], cp)
-	return err
+	if _, err := c.condition(m["when"], cp); err != nil {
+		return err
+	}
+	return c.keeps(m["keeps"], cp)
 }
 
 // sampling đọc bước sample {one_in: N} và trả N: giữ một trong N dòng khớp ca.
@@ -566,92 +584,113 @@ func sampling(n *yaml.Node) (uint32, error) {
 	return oneIn, nil
 }
 
-// condition biên dịch when vào cp và trả tên các nhóm mà regex của nó đặt.
+// condition biên dịch when vào cp và trả tên các nhóm mà các regex của nó đặt. when là một điều kiện, hay một danh sách
+// điều kiện mà mọi cái phải đúng (ADR-0057).
 func (c *compiler) condition(n *yaml.Node, cp *caseProgram) ([]string, error) {
+	items := []*yaml.Node{n}
+	if n.Kind == yaml.SequenceNode {
+		if items = n.Content; len(items) == 0 || len(items) > maxConditions {
+			return nil, at(n, "a when list holds 1 to %d conditions", maxConditions)
+		}
+	}
+	var names []string
+	for _, item := range items {
+		if err := c.oneCondition(item, cp, &names); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
+}
+
+// oneCondition biên dịch một điều kiện {field, <phép>} và thêm nó vào cp; names gom tên nhóm của cả ca.
+func (c *compiler) oneCondition(n *yaml.Node, cp *caseProgram, names *[]string) error {
 	m, err := fields(n, "field", "regex", "eq", "in", "prefix", "exists")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	name, err := required(n, m, "field")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !c.readerField(name) {
-		return nil, at(m["field"], "unknown field %q; %s", name, map[string]string{
-			readSyslog:  "a condition reads host, app or msg",
-			readWindows: "a condition reads event_key or a field name of the event",
-		}[c.reader])
+		return at(m["field"], "unknown field %q; %s", name, map[mode]string{
+			modeSyslog:  "a condition reads host, app or msg",
+			modeWindows: "a condition reads event_key or a field name of the event",
+			modeChain:   "a condition reads a field name of a reader",
+		}[chainMode(c.readers)])
 	}
-	cp.field = c.slot(name)
+	cond := condition{field: c.slot(name)}
 	if len(m) != 2 {
-		return nil, at(n, "want exactly one of regex, eq, in, prefix, exists")
+		return at(n, "want exactly one of regex, eq, in, prefix, exists")
 	}
 	switch {
 	case m["regex"] != nil:
-		return c.regex(m["regex"], cp)
+		if err := c.regex(m["regex"], &cond, names); err != nil {
+			return err
+		}
 	case m["eq"] != nil:
 		want, err := text(m["eq"])
 		if err != nil {
-			return nil, err
+			return err
 		}
-		cp.match = func(s string) bool { return s == want }
+		cond.match = func(s string) bool { return s == want }
 	case m["prefix"] != nil:
 		want, err := text(m["prefix"])
 		if err != nil {
-			return nil, err
+			return err
 		}
-		cp.match = func(s string) bool { return strings.HasPrefix(s, want) }
+		cond.match = func(s string) bool { return strings.HasPrefix(s, want) }
 	case m["in"] != nil:
 		list := m["in"]
 		if list.Kind != yaml.SequenceNode || len(list.Content) == 0 {
-			return nil, at(list, "in must be a non-empty list")
+			return at(list, "in must be a non-empty list")
 		}
 		set := make(map[string]bool, len(list.Content))
 		for _, item := range list.Content {
 			want, err := text(item)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			set[want] = true
 		}
-		cp.match = func(s string) bool { return set[s] }
+		cond.match = func(s string) bool { return set[s] }
 	default:
 		want, err := strconv.ParseBool(m["exists"].Value)
 		if err != nil {
-			return nil, at(m["exists"], "exists must be true or false")
+			return at(m["exists"], "exists must be true or false")
 		}
-		cp.match = func(s string) bool { return (s != "") == want }
+		cond.match = func(s string) bool { return (s != "") == want }
 	}
-	return nil, nil
+	cp.conds = append(cp.conds, cond)
+	return nil
 }
 
 // regex biên dịch biểu thức bằng RE2, nên thời gian khớp tuyến tính theo độ dài dòng dù dòng do kẻ tấn công viết
 // (T-09). Mỗi nhóm có tên thành một trường đọc được.
-func (c *compiler) regex(n *yaml.Node, cp *caseProgram) ([]string, error) {
+func (c *compiler) regex(n *yaml.Node, cond *condition, names *[]string) error {
 	expr, err := text(n)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := c.addRegexSize(expr); err != nil {
-		return nil, at(n, "%v", err)
+		return at(n, "%v", err)
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return nil, at(n, "bad regular expression: %v", err)
+		return at(n, "bad regular expression: %v", err)
 	}
-	cp.re = re
-	var names []string
+	cond.re = re
 	for i, name := range re.SubexpNames() {
 		if name == "" {
 			continue
 		}
-		if name == "host" || name == "app" || name == "msg" || name == winevent.KeyField || slices.Contains(names, name) {
-			return nil, at(n, "group name %q is already taken", name)
+		if name == "host" || name == "app" || name == "msg" || name == winevent.KeyField || slices.Contains(*names, name) {
+			return at(n, "group name %q is already taken", name)
 		}
-		names = append(names, name)
-		cp.captures = append(cp.captures, capture{group: i, slot: c.slot(name)})
+		*names = append(*names, name)
+		cond.captures = append(cond.captures, capture{group: i, slot: c.slot(name)})
 	}
-	return names, nil
+	return nil
 }
 
 // step biên dịch một dòng của set thành closure ghi đúng một trường. branch là tên nhánh của ca đang biên dịch, key là
@@ -737,7 +776,7 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable func(string) 
 		if s == "" && !keepEmpty {
 			return nil
 		}
-		v, err := convert(s)
+		v, err := convert(s, f.loc)
 		if err != nil {
 			return err
 		}
@@ -786,7 +825,8 @@ func lookupTable(k kind, n *yaml.Node) (map[string]value, error) {
 
 // converter chọn hàm đổi chữ sang kiểu của trường theo as. Kiểu số, IP và giờ bắt buộc khai as tương ứng, để tệp nói rõ
 // nó chờ gì. Lỗi đổi bọc parsers.ErrSyntax và không chép giá trị vào thông điệp (T-17).
-func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, error), error) {
+// Hàm đổi nhận cả múi giờ của nguồn; chỉ as: time dùng.
+func converter(k kind, field string, n, as *yaml.Node) (func(string, *time.Location) (value, error), error) {
 	name := ""
 	if as != nil {
 		var err error
@@ -795,8 +835,8 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, err
 		}
 	}
 	fail := func() error { return fmt.Errorf("%w: %s is not a valid %s", parsers.ErrSyntax, field, name) }
-	number := func(bits int) func(string) (value, error) {
-		return func(s string) (value, error) {
+	number := func(bits int) func(string, *time.Location) (value, error) {
+		return func(s string, _ *time.Location) (value, error) {
 			// Windows ghi số hiệu tiến trình và cổng có khi dạng thập lục "0x1a4". Số có 0 đứng đầu vẫn là thập phân.
 			base, digits := 10, s
 			if len(s) > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
@@ -809,12 +849,12 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, err
 			return value{num: v}, nil
 		}
 	}
-	change := func(f func(string) string) func(string) (value, error) {
-		return func(s string) (value, error) { return value{text: f(s)}, nil }
+	change := func(f func(string) string) func(string, *time.Location) (value, error) {
+		return func(s string, _ *time.Location) (value, error) { return value{text: f(s)}, nil }
 	}
 	switch {
 	case k == kindIP && name == "ip":
-		return func(s string) (value, error) {
+		return func(s string, _ *time.Location) (value, error) {
 			addr, err := netip.ParseAddr(s)
 			if err != nil {
 				return value{}, fail()
@@ -830,16 +870,12 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, err
 	case k == kindLong && name == "int":
 		return number(64), nil
 	case k == kindTime && name == "time":
-		return func(s string) (value, error) {
-			at, err := time.Parse(time.RFC3339Nano, s)
-			if err != nil {
-				// Dạng của access log nginx và Apache: 30/Dec/2026:10:00:00 +0700.
-				at, err = time.Parse(accessLogTime, s)
-			}
-			if err != nil || at.UnixMilli() <= 0 {
+		return func(s string, loc *time.Location) (value, error) {
+			ms, ok := parseTime(s, loc)
+			if !ok {
 				return value{}, fail()
 			}
-			return value{num: uint64(at.UnixMilli())}, nil //nolint:gosec // G115: vừa kiểm là dương
+			return value{num: ms}, nil
 		}, nil
 	case k == kindText && name == "":
 		return change(func(s string) string { return s }), nil
@@ -865,6 +901,55 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string) (value, err
 		kindCode: "int", kindLong: "int",
 	}
 	return nil, at(where, "field %q wants as: %s", field, want[k])
+}
+
+// timeLayouts là danh sách đóng các dạng giờ mà as: time thử lần lượt (ADR-0057): RFC 3339, access log của nginx và
+// Apache, Suricata, CEF và BIND. Dạng không ghi múi giờ thì lấy múi của nguồn.
+var timeLayouts = []string{
+	time.RFC3339Nano,
+	"02/Jan/2006:15:04:05 -0700",
+	"2006-01-02T15:04:05.999999999-0700",
+	"Jan _2 2006 15:04:05",
+	"02-Jan-2006 15:04:05.000",
+}
+
+// parseTime đổi s thành mili giây epoch dương. Ngoài timeLayouts còn nhận số epoch.
+func parseTime(s string, loc *time.Location) (uint64, bool) {
+	if ms, ok := parseEpoch(s); ok {
+		return ms, true
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	for _, layout := range timeLayouts {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil && t.UnixMilli() > 0 {
+			return uint64(t.UnixMilli()), true //nolint:gosec // G115: vừa kiểm là dương
+		}
+	}
+	return 0, false
+}
+
+// parseEpoch đọc số epoch. Đơn vị suy từ số chữ số của phần nguyên, vì tệp parser không khai đơn vị: 9 tới 11 là giây,
+// 12 tới 14 mili, 15 tới 17 micro, 18 và 19 nano. Ngắn hơn thế không phải một thời điểm hợp lý. Phần thập phân chỉ có
+// nghĩa với giây; với đơn vị nhỏ hơn nó dưới mili giây nên bỏ.
+func parseEpoch(s string) (uint64, bool) {
+	whole, fraction, dotted := strings.Cut(s, ".")
+	n, err := strconv.ParseUint(whole, 10, 64)
+	if err != nil || (dotted && fraction == "") || strings.Trim(fraction, "0123456789") != "" {
+		return 0, false
+	}
+	switch digits := len(whole); {
+	case n == 0 || digits < 9 || digits > 19:
+		return 0, false
+	case digits <= 11:
+		millis, _ := strconv.ParseUint((fraction + "000")[:3], 10, 16) // vừa kiểm là toàn chữ số
+		return n*1000 + millis, true
+	case digits <= 14:
+		return n, true
+	case digits <= 17:
+		return n / 1_000, true
+	}
+	return n / 1_000_000, true
 }
 
 // splitter biên dịch split: {by, take}, lấy phần thứ take (từ 0) sau khi cắt theo by; nil khi không khai.

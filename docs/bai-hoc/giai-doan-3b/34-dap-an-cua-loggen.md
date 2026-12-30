@@ -33,7 +33,7 @@ Bản ghi thứ nhất là sự kiện mã 1 (tiến trình mới) với dòng l
 
 ```go
 for _, r := range records {
-	if parser := r.Kind.Parser(); parser != "" { // KindSysmon → "windows"; tường lửa → "", bỏ
+	if parser := r.Kind.Parser(); parser != "" { // KindSysmon → "windows"; tường lửa → "cef"
 		lines[parser] = append(lines[parser], loggen.RFC5424{}.Encode(nil, r))
 		// Encode thấy r.Kind.windowsXML() nên trả nguyên <Event>…</Event>, không header syslog
 	}
@@ -129,7 +129,7 @@ if len(want) != len(DefaultScenarios()) {
 <details>
 <summary>Đáp án</summary>
 
-1. Chưa parser đi kèm nào đọc CEF (ticket 39). Giữ nó thì ngày có parser và luật quét cổng, chỗ thiếu đáp án nằm sẵn đó; bảng ba số ghi rõ "chưa luật nào bắt".
+1. Chưa luật đi kèm nào xét kết nối mạng. Parser `cef` đọc được dòng tường lửa từ ticket 39, nên đợt này đã đi qua đường thật và không được gây cảnh báo nào; ngày có luật quét cổng thì chỗ thiếu đáp án nằm sẵn đó.
 2. Địa chỉ thuộc dải tài liệu (RFC 5737) nên không danh sách thật nào có. Nạp nó vào bảng `ip_xau` bằng `siemctl lookup load`.
 3. Cảnh báo **thừa** tới sau sẽ không được thấy: bài xanh trước khi luật kêu nhầm kịp kêu.
 
