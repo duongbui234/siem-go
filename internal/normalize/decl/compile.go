@@ -63,7 +63,8 @@ var (
 	versionForm = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
 )
 
-// classes là các lớp OCSF một ca được khai. Lớp 0 là Base Event, chỉ Normalizer tạo; 2004 là tín hiệu của luật.
+// classes là các lớp OCSF mà một ca có set được khai. Lớp 0 không nằm đây vì nó có hình riêng (classlessCase): "đọc được,
+// chưa có lớp" (ADR-0050). 2004 là tín hiệu của luật.
 var classes = []uint32{
 	ocsf.ClassFileActivity, ocsf.ClassProcessActivity, ocsf.ClassEventLogActivity, ocsf.ClassAuthentication,
 	ocsf.ClassUserManagement, ocsf.ClassNetworkActivity, ocsf.ClassHTTPActivity, ocsf.ClassDNSActivity, 4004,
@@ -385,8 +386,9 @@ func (c *compiler) include(item *yaml.Node) ([]caseProgram, error) {
 	return list, nil
 }
 
-// oneCase biên dịch một ca. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca
-// khác không bao giờ có giá trị lúc chạy.
+// oneCase biên dịch một ca. Ca có bước drop và ca lớp 0 có hình riêng, ít khoá hơn; ca còn lại phải đủ when, class,
+// activity, set. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca khác không
+// bao giờ có giá trị lúc chạy.
 func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	var cp caseProgram
 	m, err := fields(n, "name", "when", "class", "activity", "set", "drop", "sample")
@@ -401,6 +403,15 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	if m["drop"] != nil {
 		return cp, c.dropCase(n, m, &cp)
 	}
+	// Đọc class trước mọi khoá khác, vì nó quyết định ca được mang những khoá nào.
+	if m["class"] != nil {
+		if cp.class, err = integer(m["class"]); err != nil {
+			return cp, err
+		}
+		if cp.class == ocsf.ClassBase {
+			return cp, c.classlessCase(n, m, &cp)
+		}
+	}
 	if m["sample"] != nil {
 		if cp.oneIn, err = sampling(m["sample"]); err != nil {
 			return cp, err
@@ -410,9 +421,6 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		if m[key] == nil {
 			return cp, at(n, "case %q: missing key %q", cp.name, key)
 		}
-	}
-	if cp.class, err = integer(m["class"]); err != nil {
-		return cp, err
 	}
 	if !slices.Contains(classes, cp.class) {
 		return cp, at(m["class"], "class %d is not one a parser may produce", cp.class)
@@ -512,6 +520,24 @@ func (c *compiler) dropCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgr
 	for _, key := range []string{"class", "activity", "set", "sample"} {
 		if m[key] != nil {
 			return at(m[key], "case %q drops its lines, so it cannot have %q", cp.name, key)
+		}
+	}
+	if m["when"] == nil {
+		return at(n, "case %q: missing key %q", cp.name, "when")
+	}
+	_, err := c.condition(m["when"], cp)
+	return err
+}
+
+// classlessCase biên dịch một ca lớp 0, "đọc được, chưa có lớp OCSF" (ADR-0050): chỉ có name, when và class. Dòng khớp
+// thành Base Event không có parse_error, giữ đúng phần bộ đọc đã đọc được, nên activity, set hay sample đều là lỗi: ai
+// viết chúng đang nghĩ ca này làm việc khác. Parser đọc chữ phải liệt kê từng dạng dòng nó hiểu chứ không viết ca nhận
+// hết, để dòng đăng nhập đổi dạng vẫn mang syntax. Trình biên dịch không kiểm được điều đó; cổng 4 chỉ bắt được ca rộng
+// tới mức nhận cả dòng rác.
+func (c *compiler) classlessCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgram) error {
+	for _, key := range []string{"activity", "set", "sample"} {
+		if m[key] != nil {
+			return at(m[key], "case %q has class 0 (read, but no class yet), so it cannot have %q", cp.name, key)
 		}
 	}
 	if m["when"] == nil {

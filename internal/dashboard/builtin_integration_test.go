@@ -90,6 +90,12 @@ func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web strin
 			web = r.Host
 		}
 	}
+	// Vài dòng sshd không ca nào nhận, để hai ô "dòng đọc không được" có số mà vẫn bắt được câu gõ sai. Phải tự chèn:
+	// từ ADR-0050 dữ liệu của loggen không còn dòng hỏng nào, dòng sshd không phải đăng nhập là "chưa có lớp".
+	strange := []byte("<86>1 " + now.Add(-time.Hour).Format(time.RFC3339) + " " + bastion + " sshd 811 - - dong khong ca nao nhan")
+	for range 5 {
+		lines[loggen.KindSSHD] = append(lines[loggen.KindSSHD], strange)
+	}
 	var n uint64
 	for _, f := range feeds {
 		tried, err := normalize.TrialShipped(t.Context(), f.parser, f.name, time.UTC, now, lines[f.source.Kind()])

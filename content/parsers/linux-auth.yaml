@@ -1,8 +1,9 @@
 # Tệp auth.log của một máy Linux: OpenSSH và sudo gửi qua cùng một kết nối (LLD 11 mục 3.9). Các ca của sshd được lấy
-# nguyên từ sshd.yaml bằng include, nên hai parser không lệch nhau được. Dòng pam_unix không có ca: sshd và sudo đã ghi
-# cùng việc đó bằng dòng riêng, đọc cả hai là đếm một lần đăng nhập hỏng hai lần.
+# nguyên từ sshd.yaml bằng include, nên hai parser không lệch nhau được. Dòng pam_unix không bao giờ thành đăng nhập: sshd
+# và sudo đã ghi cùng việc đó bằng dòng riêng, đọc cả hai là đếm một lần đăng nhập hỏng hai lần. Chúng là "đọc được, chưa
+# có lớp" (class 0, ADR-0050).
 id: linux-auth
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [syslog]
@@ -72,4 +73,19 @@ cases:
       unmapped.sudo_run_as: {from: runas}
       unmapped.sudo_tty: {from: tty}
       unmapped.sudo_pwd: {from: pwd}
+  # Đọc được mà chưa có lớp (ADR-0050), đứng sau mọi ca trên. Chỉ liệt kê đúng những dạng này: dòng lạ vẫn mang syntax.
+  # Dòng "auth" của su, login và chương trình khác cố ý không có ở đây: không dòng nào khác ghi lần hỏng đó, nên để nó
+  # còn hiện ở số dòng hỏng.
+  - name: phien-pam
+    # "pam_unix(sudo:session): session opened for user root(uid=0) by an(uid=1000)", cũng thế với cron, su, login.
+    when: {field: msg, regex: '^pam_unix\([a-z0-9._-]+:session\): session (?:opened|closed) for user '}
+    class: 0
+  - name: sudo-pam-hong
+    # Đi kèm dòng "incorrect password attempts" của chính sudo.
+    when: {field: msg, regex: '^pam_unix\(sudo:auth\): (?:authentication failure;|conversation failed|auth could not identify password for )'}
+    class: 0
+  - name: phien-logind
+    # systemd-logind: "New session 5 of user an.", "Removed session 5.", "Session 5 logged out. Waiting for processes to exit."
+    when: {field: msg, regex: '^(?:New session \S+ of user |Removed session |Session \S+ logged out\.)'}
+    class: 0
 core: [user.name]

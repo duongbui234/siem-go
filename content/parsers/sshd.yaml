@@ -1,7 +1,8 @@
 # Dòng xác thực của OpenSSH qua syslog thành OCSF Authentication 3002; golden ở internal/normalize/testdata so từng byte.
 # 1.2.0: tên đăng nhập có dấu cách không còn làm dòng thành Base Event.
+# 1.3.0: dòng không phải đăng nhập mà sshd vẫn ghi là "đọc được, chưa có lớp", không còn mang parse_error (ADR-0050).
 id: sshd
-version: 1.2.0
+version: 1.3.0
 author: siem-go
 license: MIT
 read: [syslog]
@@ -57,4 +58,28 @@ cases:
       dst_endpoint.hostname: {from: host}
       service.name: {from: app}
       metadata.product.name: {const: OpenSSH}
+  # Từ đây là các dạng dòng đọc được mà chưa có lớp OCSF (ADR-0050): class 0, thành Base Event không có parse_error.
+  # Chúng đứng SAU mọi ca đăng nhập, mỗi nhánh liệt kê đúng đầu dòng mà sshd viết, neo bằng ^, và không ca nào nhận hết:
+  # một dòng đăng nhập đổi dạng ("Failed …", "Accepted …") không khớp nhánh nào nên vẫn mang syntax và hiện ở số dòng
+  # hỏng. Dạng nào chưa liệt kê cũng vẫn mang syntax; thêm vào đây thì thêm mẫu và tăng version.
+  - name: ket-noi
+    # "Connection closed by 10.0.1.5 port 51514", "Disconnected from user deploy 10.0.1.5 port 51514"
+    when: {field: msg, regex: '^(?:error: )?(?:Connection (?:closed|reset) by |Connection from |Disconnected from |Disconnecting |Received disconnect from |Closing connection to |Read error from remote host |Timeout, client not responding)'}
+    class: 0
+  - name: truoc-xac-thuc
+    # Máy quét và máy khách cũ đứt trước khi thử đăng nhập.
+    when: {field: msg, regex: '^(?:(?:error|fatal): )?(?:kex_exchange_identification: |kex_protocol_error: |banner exchange: |Did not receive identification string from |Unable to negotiate with |Bad protocol version identification |Protocol major versions differ |ssh_dispatch_run_fatal: |Corrupted MAC on input|Timeout before authentication |drop connection #\d|(?:beginning|exited) MaxStartups throttling)'}
+    class: 0
+  - name: phien
+    # Mở, đóng và ghi chép của phiên. Chính lần đăng nhập đã có dòng Accepted riêng.
+    when: {field: msg, regex: '^(?:pam_unix\(sshd:session\): session (?:opened|closed) for user |pam_(?:env|systemd|limits|loginuid|keyinit|motd|mail|lastlog)\(sshd:session\): |Starting session: |Close session: |Transferred: sent |subsystem request for |User child is on pid |Accepted key \S+ SHA256:\S+ found at |Postponed (?:publickey|keyboard-interactive(?:/pam)?) for )'}
+    class: 0
+  - name: kem-xac-thuc
+    # Dòng đi kèm một lần đăng nhập bị từ chối. Lần đó đã có dòng Failed hay Invalid user riêng, nên đọc cả hai là đếm đôi.
+    when: {field: msg, regex: '^(?:pam_unix\(sshd:auth\): (?:authentication failure;|check pass; user unknown)|PAM \d+ more authentication failures?;|PAM service\(sshd\) ignoring max retries;|(?:error: )?maximum authentication attempts exceeded for |input_userauth_request: invalid user |userauth_pubkey: |User \S+ from \S+ not allowed because |Authentication refused: bad ownership or modes for )'}
+    class: 0
+  - name: may-chu
+    # Dịch vụ sshd khởi động, nạp lại, dừng.
+    when: {field: msg, regex: '^(?:Server listening on |Received signal \d+|Received SIGHUP; |(?:error: )?Could not load host key: )'}
+    class: 0
 core: [user.name, src_endpoint.ip]

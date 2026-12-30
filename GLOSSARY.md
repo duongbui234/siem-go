@@ -65,7 +65,7 @@ Log đã qua chuẩn hoá: có lớp OCSF và trường hệ thống. Một log 
 _Tránh_: event (trong văn bản tiếng Việt), bản ghi chuẩn hoá
 
 **Base Event**:
-Sự kiện của một log mà siem-go không hiểu được. Nó giữ nguyên bản gốc và lý do trong `parse_error`.
+Sự kiện chưa được xếp vào lớp OCSF nào (`class_uid` 0), giữ nguyên bản gốc. Có hai loại: log siem-go không đọc được, với lý do trong `parse_error` (gọi là dòng hỏng), và log đọc được mà chưa có lớp, `parse_error` rỗng.
 _Tránh_: sự kiện lỗi, DLQ
 
 **Chuẩn hoá**:

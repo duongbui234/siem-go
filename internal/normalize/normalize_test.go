@@ -263,7 +263,8 @@ func TestProcess_SSHDFailedPassword(t *testing.T) {
 }
 
 // Bản ghi không parse được vẫn thành sự kiện: Base Event class 0 có siem.parse_error, raw_data
-// giữ nguyên văn. Không bản ghi nào biến mất vì parser kém.
+// giữ nguyên văn. Không bản ghi nào biến mất vì parser kém. Dòng đọc được mà chưa có lớp OCSF cũng là Base Event, nhưng
+// không có parse_error (ADR-0050).
 func TestProcess_BaseEvent(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -273,9 +274,14 @@ func TestProcess_BaseEvent(t *testing.T) {
 	}{
 		{name: "dòng không có header syslog", source: "web01", payload: "garbage \x00\xff not syslog", wantError: "syntax", wantParser: "sshd"},
 		{
-			name: "header đọc được, MSG không phải xác thực", source: "web01",
-			payload:   "<86>1 2026-11-25T02:15:15Z acme-bastion-01 sshd 1 - - Disconnected from user deploy 10.0.1.5 port 51514",
+			name: "header đọc được, MSG parser không hiểu", source: "web01",
+			payload:   "<86>1 2026-11-25T02:15:15Z acme-bastion-01 sshd 1 - - Login failed for deploy",
 			wantError: "syntax", wantParser: "sshd", wantHost: "acme-bastion-01",
+		},
+		{
+			name: "dòng sshd không phải đăng nhập là đọc được, chưa có lớp", source: "web01",
+			payload:    "<86>1 2026-11-25T02:15:15Z acme-bastion-01 sshd 1 - - Disconnected from user deploy 10.0.1.5 port 51514",
+			wantParser: "sshd", wantHost: "acme-bastion-01",
 		},
 		{name: "nguồn chưa có parser (auto chưa hỗ trợ ở Phase 1)", source: "nop", payload: "<86>1 - h a - - - x", wantError: "no_parser"},
 		{name: "syslog5424 thuần thành Base Event không lỗi", source: "plain", payload: "<86>1 2026-11-25T02:15:15Z web-9 nginx 7 - - GET /", wantParser: "syslog5424", wantHost: "web-9"},

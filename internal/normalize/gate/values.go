@@ -284,12 +284,13 @@ func valuesIn(line string, received time.Time) []seenValue {
 }
 
 // checkCoverage là cổng 5: ít nhất 80% số giá trị quan trọng của mọi mẫu nằm ở một trường nào đó của sự kiện, kể cả
-// unmapped.
+// unmapped. Mẫu "chưa có lớp" không tính: ca lớp 0 không được set trường nào (ADR-0050), nên địa chỉ trong một dòng
+// đứt kết nối chỉ còn ở raw_data, và đó là điều tệp đã nói.
 func checkCoverage(g *Result, results []parsed) {
 	total, mapped := 0, 0
 	var missing []string
 	for _, p := range results {
-		if !p.ok {
+		if !p.ok || noClass(p.flat) {
 			continue
 		}
 		produced := map[string]bool{}

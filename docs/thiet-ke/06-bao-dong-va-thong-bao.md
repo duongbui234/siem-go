@@ -245,7 +245,7 @@ Khi viết mã, việc này tên `source-check`:
 - Quãng im dài nhất giữ mỗi ngày một dòng ở `source_gaps`, bảy ngày. Một cột duy nhất thì không biết khi nào con số cũ hết hạn. Độ mịn là một phút, vì ghi ở mỗi lượt.
 - `siemctl source update -silent-after 38h`; để trống thì thôi canh. Nguồn có sẵn nhận ngưỡng 8 phút lúc lên bản mới, nên nguồn vốn thưa log sẽ báo ngay: `source health` in sẵn lệnh nới.
 - `smoke` không canh: sự kiện thử có ngân sách lỗi của riêng nó.
-- Cột log hỏng của `source health` đếm mọi sự kiện có `parse_error`. Với nguồn sshd con số luôn cao, vì parser gọi cả những dòng không phải đăng nhập là sai cú pháp (TD-39).
+- Cột log hỏng của `source health` đếm mọi sự kiện có `parse_error`. Cột bên cạnh đếm riêng dòng đọc được mà chưa có lớp OCSF, là thứ tới 30/12/2026 còn bị tính là hỏng (TD-39; [LLD 11](11-noi-dung-va-cai-dat.md) mục 3.12).
 
 ### 3.7 Gửi đi
 

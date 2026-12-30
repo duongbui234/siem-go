@@ -110,6 +110,11 @@ func TestCompile_Rejects(t *testing.T) {
 		{"sample keeps all", oneCase(msg, ok) + "    sample: {one_in: 1}\n", "one_in must be between 2"},
 		{"sample too rare", oneCase(msg, ok) + "    sample: {one_in: 1000001}\n", "one_in must be between 2"},
 		{"sample unknown key", oneCase(msg, ok) + "    sample: {keep: 2}\n", `unknown key "keep"`},
+		{"class 0 with set", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    set: {}\n", `line 10: case "ca" has class 0 (read, but no class yet), so it cannot have "set"`},
+		{"class 0 with activity", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    activity: 1\n", `cannot have "activity"`},
+		{"class 0 with sample", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    sample: {one_in: 2}\n", `cannot have "sample"`},
+		{"class 0 without when", header + "cases:\n  - name: ca\n    class: 0\n", `missing key "when"`},
+		{"class not a number", strings.Replace(oneCase(msg, ok), "3002", "base", 1), "line 9: want a number"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -463,6 +468,41 @@ func TestProgram_DropAndSample(t *testing.T) {
 	}
 }
 
+// TestProgram_ClasslessCase (ADR-0050, TD-39): dòng khớp ca lớp 0 thành Base Event không có lỗi, giữ đúng phần header
+// đã đọc; dòng không khớp ca nào vẫn là ErrSyntax với cùng phần header. Chỉ lỗi phân biệt "chưa có lớp" với "không đọc
+// được".
+func TestProgram_ClasslessCase(t *testing.T) {
+	p := compile(t, header+`cases:
+  - name: dut
+    when: {field: msg, prefix: "Connection closed by "}
+    class: 0
+`)
+	read, readErr := p.Parse(t.Context(), input("<86>Dec 30 10:00:00 web-01 sshd[7]: Connection closed by 10.0.1.5 port 5"))
+	if readErr != nil {
+		t.Fatalf("dòng khớp ca lớp 0: %v", readErr)
+	}
+	strange, err := p.Parse(t.Context(), input("<86>Dec 30 10:00:00 web-01 sshd[7]: Connection was closed by 10.0.1.5"))
+	if !errors.Is(err, parsers.ErrSyntax) {
+		t.Fatalf("dòng lạ: %v, muốn ErrSyntax", err)
+	}
+	if diff := cmp.Diff(strange, read); diff != "" {
+		t.Errorf("Base Event của hai dòng khác nhau (-dòng lạ +chưa có lớp):\n%s", diff)
+	}
+	if read.ClassUID != 0 || read.Time == 0 || read.Device == nil || read.Device.Hostname != "web-01" || read.Unmapped["app_name"] != "sshd" {
+		t.Errorf("Base Event mất giờ, máy hay ứng dụng: %+v", read)
+	}
+	if got := p.Branches(); !slices.Equal(got, []string{`case "dut"`}) {
+		t.Errorf("Branches = %q", got)
+	}
+	var visited []string
+	if _, err := p.Trace(t.Context(), input("Connection closed by x"), func(b string) { visited = append(visited, b) }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(visited, []string{`case "dut"`}) || len(p.Fields()) != 0 {
+		t.Errorf("Trace = %q, Fields = %q", visited, p.Fields())
+	}
+}
+
 // TestProgram_Mask_T39: nhóm thứ nhất của mỗi chỗ khớp thành "***", regex sau thấy kết quả của regex trước, dòng đầu vào
 // không bị sửa, và quá nhiều chỗ khớp thì che hết phần còn lại chứ không để lọt.
 func TestProgram_Mask_T39(t *testing.T) {
@@ -519,7 +559,10 @@ func TestProgram_Include(t *testing.T) {
       user.name: {from: a}
       unmapped.rieng: {from: a}
 `)
-	want := []string{`case "xac-thuc"`, `case "hong-ten-co-dau-cach"`, `case "sai-ten-nguoi-dung"`, `case "rieng"`}
+	want := []string{
+		`case "xac-thuc"`, `case "hong-ten-co-dau-cach"`, `case "sai-ten-nguoi-dung"`, `case "ket-noi"`, `case "truoc-xac-thuc"`,
+		`case "phien"`, `case "kem-xac-thuc"`, `case "may-chu"`, `case "rieng"`,
+	}
 	var got []string
 	for _, b := range p.Branches() {
 		if strings.HasPrefix(b, "case ") && !strings.Contains(b, ":") {

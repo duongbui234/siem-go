@@ -11,7 +11,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// TestSourceHealth: ngưỡng có ba trạng thái qua dòng lệnh (không gõ, rỗng, một số), ngưỡng quá ngắn hay không phải thời gian bị từ chối, và bảng nói rõ nguồn nào không canh, nguồn nào chưa gửi, bao nhiêu log hỏng vì gì, kèm lệnh nới ngưỡng cho nguồn từng im lâu hơn ngưỡng của nó.
+// TestSourceHealth: ngưỡng có ba trạng thái qua dòng lệnh (không gõ, rỗng, một số), ngưỡng quá ngắn hay không phải thời gian bị từ chối, và bảng nói rõ nguồn nào không canh, nguồn nào chưa gửi, bao nhiêu log hỏng vì gì, bao nhiêu log chưa có lớp, kèm lệnh nới ngưỡng cho nguồn từng im lâu hơn ngưỡng của nó.
 func TestSourceHealth(t *testing.T) {
 	t.Parallel()
 	pg, db := testkit.MigratedPostgres(t), chtest.Database(t)
@@ -44,7 +44,8 @@ func TestSourceHealth(t *testing.T) {
 		INSERT INTO siem.source_gaps VALUES ('bastion', current_date, '3 minutes'), ('may-in', current_date, '19 hours')`); err != nil {
 		t.Fatal(err)
 	}
-	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, parse_error) SELECT 'may-in', now64(3), now64(3), now() + 864000, if(number < 3, 'syntax', '') FROM numbers(12)")
+	// 12 dòng: 3 hỏng, 6 đọc được mà chưa có lớp, 3 có lớp.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, parse_error, class_uid) SELECT 'may-in', now64(3), now64(3), now() + 864000, if(number < 3, 'syntax', ''), if(number < 9, 0, 3002) FROM numbers(12)")
 
 	out := must("source", "health")
 	rows := map[string]string{}
@@ -53,10 +54,10 @@ func TestSourceHealth(t *testing.T) {
 		rows[name] = strings.Join(strings.Fields(rest), " ")
 	}
 	for name, want := range map[string]string{
-		"bastion": "1 phút 3 phút 8 phút 0/0",
-		"may-in":  "2 giờ 19 giờ 30 phút 3/12 (25,0%, parser không đọc được)",
-		"kho-cu":  "chưa gửi lần nào - không canh 0/0",
-		"thu-hoi": "chưa gửi lần nào - đã thu hồi 0/0",
+		"bastion": "1 phút 3 phút 8 phút 0/0 0/0",
+		"may-in":  "2 giờ 19 giờ 30 phút 3/12 (25,0%, parser không đọc được) 6/12 (50,0%)",
+		"kho-cu":  "chưa gửi lần nào - không canh 0/0 0/0",
+		"thu-hoi": "chưa gửi lần nào - đã thu hồi 0/0 0/0",
 	} {
 		if rows[name] != want {
 			t.Errorf("%s: %q, muốn %q", name, rows[name], want)

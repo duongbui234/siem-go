@@ -51,6 +51,41 @@ var dropping = strings.Replace(good, "cases:\n", `cases:
 const droppedSample = `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: healthcheck ok","dropped":true}
 `
 
+// readable là good thêm một ca "đọc được, chưa có lớp" (ADR-0050), và readSample là mẫu của ca đó. Dòng mẫu mang một địa
+// chỉ và một tên người mà ca không được set trường nào: cổng 5 không được tính chúng là giá trị bỏ sót.
+var readable = strings.Replace(good, "core:", `  - name: closed
+    when: {field: msg, prefix: "closed "}
+    class: 0
+core:`, 1)
+
+const readSample = `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: closed user=an src=10.0.0.1 dst=10.0.0.2","event":{"class_uid":0,"device.hostname":"web-01","unmapped.app_name":"app"}}
+`
+
+// windowsDemo là một parser đọc cấu trúc với ca lớp 0 nhận hết, thứ ADR-0050 cho phép: mọi sự kiện XML đúng cú pháp mà ca
+// đăng nhập không nhận đều là "đọc được". windowsSamples có hai lần đăng nhập và một sự kiện của ca nhận hết.
+const windowsDemo = `id: demo-win
+version: 1.0.0
+author: test
+license: MIT
+read: [windows_event]
+cases:
+  - name: login
+    when: {field: event_key, eq: Security/P/4624}
+    class: 3002
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      user.name: {from: TargetUserName}
+  - name: other
+    when: {field: event_key, exists: true}
+    class: 0
+`
+
+const windowsSamples = `{"line":"<Event><System><Provider Name='P'/><EventID>4624</EventID><TimeCreated SystemTime='2026-12-03T10:00:00Z'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>an</Data></EventData></Event>","event":{"class_uid":3002,"activity_id":1,"user.name":"an"}}
+{"line":"<Event><System><Provider Name='P'/><EventID>4624</EventID><TimeCreated SystemTime='2026-12-03T11:00:00Z'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>binh</Data></EventData></Event>","event":{"class_uid":3002,"activity_id":1,"user.name":"binh"}}
+{"line":"<Event><System><Provider Name='P'/><EventID>4672</EventID><Channel>Security</Channel></System></Event>","event":{"class_uid":0,"unmapped.EventID":"4672"}}
+`
+
 // masking là good thêm bước mask che tên người, và maskedSamples là goodSamples với tên đã che.
 var masking = strings.Replace(good, "cases:\n", "mask: ['user=(\\S+) ']\ncases:\n", 1)
 
@@ -186,6 +221,56 @@ core:`, 1), samples: goodSamples + `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: 
 			name: "dòng bỏ mà có event", source: dropping,
 			samples: `{"line":"x","dropped":true,"event":{"class_uid":3002,"activity_id":1}}`,
 			want:    []int{2, 3, 4, 5, 6}, message: `a dropped line has no "event"`,
+		},
+		// Từ đây là ca "đọc được, chưa có lớp" (ADR-0050).
+		{name: "ca lớp 0 có mẫu", source: readable, samples: goodSamples + readSample},
+		{name: "ca lớp 0 không có mẫu", source: readable, samples: goodSamples, want: []int{4}, message: `no sample reaches case "closed"`},
+		{
+			name: "mẫu chờ một lớp mà parser chỉ đọc được", source: readable,
+			samples: goodSamples + strings.Replace(readSample, `"class_uid":0`, `"class_uid":3002,"activity_id":1`, 1),
+			want:    []int{3}, message: "class_uid = \"0\", want \"3002\"",
+		},
+		{
+			name: "mẫu nói chưa có lớp mà parser cho một lớp", source: good,
+			samples: strings.Replace(goodSamples, `"class_uid":3002,"activity_id":1,"user.name":"an",`, `"class_uid":0,"user.name":"an",`, 1),
+			want:    []int{3}, message: "class_uid",
+		},
+		{
+			name: "ca lớp 0 nhận hết ở parser đọc chữ", source: strings.Replace(readable, `prefix: "closed "`, `exists: true`, 1),
+			samples: goodSamples + readSample, want: []int{4}, message: "was read as class 0",
+		},
+		{name: "ca lớp 0 nhận hết ở parser đọc cấu trúc", source: windowsDemo, samples: windowsSamples},
+		{
+			name: "dòng từng chưa có lớp nay được map", source: strings.Replace(readable, "    class: 0\n", `    class: 3002
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      user.name: {const: an}
+      dst_endpoint.hostname: {from: host}
+      unmapped.app_name: {from: app}
+      device.hostname: {from: host}
+`, 1), samples: goodSamples + strings.Replace(readSample, `"class_uid":0`, `"class_uid":3002,"activity_id":2`, 1),
+			old: goodSamples + readSample,
+		},
+		{
+			name: "dòng từng chưa có lớp nay được map mà mất trường", source: strings.Replace(readable, "    class: 0\n", `    class: 3002
+    activity: 2
+    set:
+      severity_id: {const: 1}
+      user.name: {const: an}
+`, 1), samples: goodSamples + `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: closed x","event":{"class_uid":3002,"activity_id":2}}`,
+			old:  goodSamples + readSample,
+			want: []int{6}, message: "old sample 3: device.hostname is missing",
+		},
+		{
+			name: "bản mới thôi đọc dòng từng chưa có lớp", source: good, samples: goodSamples,
+			old: goodSamples + readSample, want: []int{6}, message: "old sample 3: not read any more",
+		},
+		{
+			name: "bản mới hạ một lớp xuống chưa có lớp", source: strings.Replace(good, "    class: 3002\n    activity: 1\n    set:\n      severity_id: {from: kq, map: {ok: 1, bad: 2}}\n      user.name: {from: user}\n      src_endpoint.ip: {from: src, as: ip}\n      dst_endpoint.ip: {from: dst, as: ip}\n      dst_endpoint.hostname: {from: host}\n", "    class: 0\n", 1),
+			samples: `{"line":"<86>Dec  3 10:00:00 web-01 app[1]: login ok user=an src=10.0.0.1 dst=10.0.0.2","event":{"class_uid":0}}
+{"line":"<86>Dec  3 11:00:00 web-01 app[1]: login bad user=binh src=10.0.0.3 dst=10.0.0.4","event":{"class_uid":0}}`,
+			old: goodSamples, want: []int{6}, message: "old sample 1: class_uid",
 		},
 	}
 	for _, tc := range cases {
@@ -323,6 +408,7 @@ func TestParseSamples_Limits(t *testing.T) {
 		{name: "không có line", data: `{"event":{"class_uid":1,"activity_id":1}}`, want: `missing "line"`},
 		{name: "không có class_uid", data: `{"line":"x","event":{"activity_id":1}}`, want: "class_uid"},
 		{name: "không có activity_id", data: `{"line":"x","event":{"class_uid":3002}}`, want: "activity_id"},
+		{name: "lớp 0 không cần activity_id", data: `{"line":"x","event":{"class_uid":0}}`},
 		{name: "hai đối tượng một dòng", data: line + line, want: "one JSON object per line"},
 		{name: "không phải JSON", data: "x", want: "samples line 1"},
 	}

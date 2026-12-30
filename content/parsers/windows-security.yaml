@@ -6,9 +6,9 @@
 #
 # Trường của EventData mà ca không chép đi đâu thì tự vào unmapped.<tên của Windows>. Trường nào được chép vào chỗ OCSF mà
 # ô tìm không đọc (như process.file.path) thì chép thêm vào unmapped, để còn tìm được theo tên Windows. Loại sự kiện
-# không có ca thì thành Base Event, mọi trường ở unmapped.
+# chưa map thì thành Base Event, mọi trường ở unmapped, và không mang parse_error (ca cuối, ADR-0050).
 id: windows-security
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [windows_event]
@@ -84,4 +84,10 @@ cases:
       device.hostname: {from: Computer}
       log_name: {from: Channel}
       metadata.product.name: {const: Windows}
+  - name: security-chua-co-lop
+    # Mọi loại sự kiện khác của kênh Security: đọc đủ trường, chưa có lớp OCSF. Parser đọc cấu trúc được nhận hết vì sự
+    # kiện hỏng định dạng thì chính bộ đọc báo lỗi (ADR-0050). Chỉ kênh này, không nhận hết mọi kênh: kênh Application thì
+    # tài khoản thường ghi được, và một ca nhận hết ở đây sẽ che mọi ca của sysmon khi parser windows gộp hai tệp.
+    when: {field: event_key, prefix: Security/}
+    class: 0
 core: [user.name]

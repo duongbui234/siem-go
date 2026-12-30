@@ -59,19 +59,24 @@ func TestWinEvent_XML(t *testing.T) {
 	}
 }
 
-// TestWinEvent_ForgedAndUnknown: sự kiện ở kênh khác mang mã đăng nhập không thành đăng nhập; sự kiện chưa có ca thành
-// Base Event mà mọi trường vẫn tìm được; XML hỏng thì không đọc được gì.
+// TestWinEvent_ForgedAndUnknown (T-81, ADR-0050): sự kiện mang mã đăng nhập mà sai kênh hay sai bên phát không thành đăng
+// nhập. Loại sự kiện chưa có ca của kênh Security là "đọc được, chưa có lớp", không lỗi; kênh mà parser không nhận thì
+// vẫn ErrSyntax. Cả hai là Base Event mà mọi trường vẫn tìm được. XML hỏng thì không đọc được gì.
 func TestWinEvent_ForgedAndUnknown(t *testing.T) {
 	p := compile(t, shippedSource(t, "windows-security"))
-	// Tài khoản thường ghi được sự kiện như thế này vào kênh Application.
-	for _, line := range []string{
-		winEvent("Application", auditing, "4624", "TargetUserName", "admin", "IpAddress", "45.9.1.2"),
-		winEvent("Security", "Ung-dung-la", "4624", "TargetUserName", "admin"),
-		winEvent("Security", auditing, "4672", "SubjectUserName", "an", "PrivilegeList", "SeDebugPrivilege"),
+	for _, tt := range []struct {
+		line string
+		err  error
+	}{
+		// Tài khoản thường ghi được sự kiện như thế này vào kênh Application.
+		{winEvent("Application", auditing, "4624", "TargetUserName", "admin", "IpAddress", "45.9.1.2"), parsers.ErrSyntax},
+		{winEvent("System", "Service Control Manager", "7045", "ServiceName", "x"), parsers.ErrSyntax},
+		{winEvent("Security", "Ung-dung-la", "4624", "TargetUserName", "admin"), nil},
+		{winEvent("Security", auditing, "4672", "SubjectUserName", "an", "PrivilegeList", "SeDebugPrivilege"), nil},
 	} {
-		ev, err := p.Parse(t.Context(), input(line))
-		if !errors.Is(err, parsers.ErrSyntax) || ev.ClassUID != 0 || ev.User != nil {
-			t.Errorf("%.80s…: %+v, %v; muốn Base Event", line, ev, err)
+		ev, err := p.Parse(t.Context(), input(tt.line))
+		if !errors.Is(err, tt.err) || ev.ClassUID != 0 || ev.User != nil {
+			t.Errorf("%.80s…: %+v, %v; muốn Base Event, lỗi %v", tt.line, ev, err, tt.err)
 		}
 		if ev.Device == nil || ev.Device.Hostname != "WIN-01" || ev.Time != 1798599600123 || ev.Unmapped["EventID"] == "" {
 			t.Errorf("Base Event mất giờ, máy hay trường: %+v", ev)
@@ -164,17 +169,22 @@ func TestWinEvent_XML_Sysmon(t *testing.T) {
 		}
 	}
 	ev, err := p.Parse(t.Context(), input(winEvent(channel, provider, "5", "Image", `C:\a.exe`)))
-	if !errors.Is(err, parsers.ErrSyntax) || ev.Unmapped["Image"] != `C:\a.exe` || ev.Unmapped["EventID"] != "5" {
-		t.Errorf("Sysmon 5 chưa có ca: %+v, %v", ev, err)
+	if err != nil || ev.ClassUID != 0 || ev.Unmapped["Image"] != `C:\a.exe` || ev.Unmapped["EventID"] != "5" {
+		t.Errorf("Sysmon 5 chưa có lớp: %+v, %v", ev, err)
 	}
-	// Parser gộp đọc được cả hai kênh.
+	// Parser gộp đọc được cả hai kênh, và ca "chưa có lớp" của kênh này không che ca của kênh kia.
 	both := compile(t, shippedSource(t, "windows"))
-	for _, line := range []string{
-		winEvent(channel, provider, "1", "Image", `C:\a.exe`),
-		winEvent("Security", auditing, "4625", "TargetUserName", "an"),
+	for _, tt := range []struct {
+		line  string
+		class uint32
+	}{
+		{winEvent(channel, provider, "1", "Image", `C:\a.exe`), 1007},
+		{winEvent(channel, provider, "5", "Image", `C:\a.exe`), 0},
+		{winEvent("Security", auditing, "4625", "TargetUserName", "an"), 3002},
+		{winEvent("Security", auditing, "4672", "SubjectUserName", "an"), 0},
 	} {
-		if _, err := both.Parse(t.Context(), input(line)); err != nil {
-			t.Errorf("parser windows: %v", err)
+		if ev, err := both.Parse(t.Context(), input(tt.line)); err != nil || ev.ClassUID != tt.class {
+			t.Errorf("parser windows: class %d, %v; muốn %d: %.80s…", ev.ClassUID, err, tt.class, tt.line)
 		}
 	}
 }

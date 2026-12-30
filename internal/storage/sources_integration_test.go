@@ -13,7 +13,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
 )
 
-// TestLastReceived: giờ nhận mới nhất của từng nguồn, chỉ trong phần vào kho từ since; log cũ mà mới vào kho vẫn được thấy. Đếm log hỏng nhìn cùng một quãng và nêu loại hay gặp nhất.
+// TestLastReceived: giờ nhận mới nhất của từng nguồn, chỉ trong phần vào kho từ since; log cũ mà mới vào kho vẫn được thấy. Đếm log hỏng nhìn cùng một quãng và nêu loại hay gặp nhất. Base Event không có parse_error được đếm riêng là "chưa có lớp" (ADR-0050), và sự kiện vào kho trước đó, có parse_error, vẫn tính là hỏng.
 func TestLastReceived(t *testing.T) {
 	t.Parallel()
 	db := chtest.Database(t)
@@ -22,7 +22,10 @@ func TestLastReceived(t *testing.T) {
 		testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, ingest_time, parse_error) SELECT '"+source+"', now64(3), now64(3) - INTERVAL "+received+
 			", now() + 864000, now64(3) - INTERVAL "+stored+", '"+broken+"' FROM numbers("+n+")")
 	}
-	put("bastion", "5 MINUTE", "4 MINUTE", "", "3")
+	// Ba sự kiện đọc được có lớp, nhận trước hai dòng cuối để không đổi "gửi lần cuối". Mọi dòng do put chèn thì
+	// class_uid bằng 0, tức "chưa có lớp" khi parse_error rỗng.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, ingest_time, class_uid) SELECT 'bastion', now64(3), now64(3) - INTERVAL 5 MINUTE, now() + 864000, now64(3) - INTERVAL 4 MINUTE, 3002 FROM numbers(3)")
+	put("bastion", "5 MINUTE", "4 MINUTE", "", "2")
 	put("bastion", "1 MINUTE", "30 SECOND", "syntax", "1")
 	put("tre", "3 HOUR", "1 MINUTE", "too_big", "1")
 	put("tre", "3 HOUR", "1 MINUTE", "syntax", "2")
@@ -47,7 +50,8 @@ func TestLastReceived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff(map[string]storage.SourceErrors{"bastion": {Events: 4, Broken: 1, Kind: "syntax"}, "tre": {Events: 3, Broken: 3, Kind: "syntax"}}, got); diff != "" {
+	want := map[string]storage.SourceErrors{"bastion": {Events: 6, Broken: 1, NoClass: 2, Kind: "syntax"}, "tre": {Events: 3, Broken: 3, Kind: "syntax"}}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("SourceErrors (-muốn +được):\n%s", diff)
 	}
 }

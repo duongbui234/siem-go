@@ -54,7 +54,8 @@ const (
 // stage ở siem_dlq_records_total, để người vận hành thấy riêng loại này.
 const reasonTooLarge = "too_large"
 
-// Lý do parse_error của Base Event.
+// Lý do parse_error của Base Event. Base Event không có lý do nào là dòng đọc được mà chưa có lớp OCSF (ADR-0050): nó
+// không hỏng, nên chỗ nào đếm dòng hỏng phải đếm theo parse_error, không theo class_uid 0.
 const (
 	ParseErrorNoParser      = "no_parser"
 	ParseErrorSyntax        = "syntax"
@@ -238,6 +239,8 @@ func NewNormalizer(src Sources, gate *install.Gate, opts ...Option) *Normalizer 
 //   - parser panic: DeadLetter stage "normalize-panic", log ERROR không kèm nội dung bản ghi;
 //   - nguồn không tra được, parser lỗi hoặc không có parser: Base Event có parse_error, giữ nguyên
 //     dòng gốc;
+//   - parser đọc được mà chưa xếp vào lớp nào (ca class 0 của parser khai báo, ADR-0050): Base Event không có
+//     parse_error, Result tính như một sự kiện thường;
 //   - ca khớp của parser có bước drop, hay bước sample loại dòng: không đầu ra nào, Result.Skipped nói lý do;
 //   - sự kiện mã hoá ra quá maxEventBytes: Base Event parse_error "too_big", chỉ còn dòng gốc;
 //   - còn lại: sự kiện OCSF của parser.

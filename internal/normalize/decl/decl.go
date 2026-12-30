@@ -96,6 +96,10 @@ func (p *Program) Core() []string { return p.core }
 // trước các ca: một regex che không bao giờ khớp mẫu là bí mật lọt mà không ai biết. Người gọi không được sửa.
 func (p *Program) Branches() []string { return p.branches }
 
+// ReadsStructure báo bộ đọc của tệp đọc một định dạng có cấu trúc (hôm nay là XML của windows_event), tức dòng hỏng
+// định dạng do chính bộ đọc báo lỗi. Chỉ parser như vậy được có ca lớp 0 nhận hết (ADR-0050), và cổng 4 hỏi điều này.
+func (p *Program) ReadsStructure() bool { return p.windows }
+
 // Trace như Parse, thêm: gọi visit với từng nhánh (tên như Branches) mà dòng này đi qua. Dùng lúc kiểm parser, không
 // dùng ở đường nóng; Parse không trả giá gì cho nó ngoài một phép so nil.
 func (p *Program) Trace(_ context.Context, in parsers.Input, visit func(branch string)) (ocsf.Event, error) {
@@ -103,8 +107,9 @@ func (p *Program) Trace(_ context.Context, in parsers.Input, visit func(branch s
 }
 
 // Parse đọc header syslog rồi thử các ca theo thứ tự trong tệp; ca đầu khớp thì dừng. Dòng không có header nào được coi
-// là MSG trần, vì bộ chuyển log đọc journald chỉ gửi phần thông điệp. Không ca nào khớp, hay một giá trị không đổi được,
-// thì trả parsers.ErrSyntax kèm phần header đã đọc để Base Event còn máy và giờ.
+// là MSG trần, vì bộ chuyển log đọc journald chỉ gửi phần thông điệp. Ca khớp là lớp 0 thì trả phần header làm Base Event
+// và không có lỗi. Không ca nào khớp, hay một giá trị không đổi được, thì trả parsers.ErrSyntax kèm phần header đã đọc để
+// Base Event còn máy và giờ.
 func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {
 	return p.parse(in, nil)
 }
@@ -137,13 +142,16 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		return ocsf.Event{}, err
 	case err != nil:
 		return syslog.BaseEvent(m), err
+	case c.class == ocsf.ClassBase:
+		return syslog.BaseEvent(m), nil
 	}
 	return ev, nil
 }
 
 // parseWindows đọc XML rồi thử các ca. Trường của sự kiện mà ca khớp không chép đi đâu thì vào unmapped với đúng tên của
-// Windows; không ca nào khớp thì mọi trường vào unmapped của Base Event, nên loại sự kiện chưa có ca vẫn tìm được theo
-// EventID hay theo trường (mục 3.10). "-" là cách Windows ghi "không có", nên được coi là rỗng.
+// Windows; ca lớp 0 khớp, hay không ca nào khớp, thì mọi trường vào unmapped của Base Event, nên loại sự kiện chưa có lớp
+// vẫn tìm được theo EventID hay theo trường (mục 3.10). Hai trường hợp chỉ khác nhau ở lỗi: ca lớp 0 nói "đọc được",
+// không ca nào khớp là parsers.ErrSyntax (ADR-0050). "-" là cách Windows ghi "không có", nên được coi là rỗng.
 func (p *Program) parseWindows(in parsers.Input, visit func(string)) (ocsf.Event, error) {
 	w, err := winevent.Parse(in.Payload)
 	if err != nil {
@@ -171,6 +179,8 @@ func (p *Program) parseWindows(in parsers.Input, visit func(string)) (ocsf.Event
 		return ocsf.Event{}, err
 	case err != nil:
 		return windowsBase(w), err
+	case c.class == ocsf.ClassBase:
+		return windowsBase(w), nil
 	}
 	for _, field := range w.Fields {
 		if !c.consumed[field.Name] {
@@ -225,7 +235,8 @@ func (p *Program) release(f *frame) {
 }
 
 // apply thử các ca theo thứ tự trong tệp và dựng sự kiện của ca đầu khớp. c là nil khi không ca nào khớp. Lỗi là
-// ErrDropped, ErrSampled, hay một giá trị không đổi được sang kiểu của trường.
+// ErrDropped, ErrSampled, hay một giá trị không đổi được sang kiểu của trường. Ca lớp 0 khớp thì ev rỗng: người gọi dựng
+// Base Event từ phần bộ đọc đã đọc.
 func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Event, err error) {
 	for i := range p.cases {
 		c = &p.cases[i]
@@ -240,6 +251,9 @@ func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Eve
 		}
 		if c.oneIn > 0 && in.Sample%c.oneIn != 0 {
 			return c, ev, parsers.ErrSampled
+		}
+		if c.class == ocsf.ClassBase {
+			return c, ev, nil
 		}
 		activity := c.activity
 		if c.byMethod {

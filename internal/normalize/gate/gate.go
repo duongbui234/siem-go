@@ -177,6 +177,10 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	}
 	for i, line := range junk() {
 		switch ev, err := r.parse(line, defaultReceived, nil); {
+		case err == nil && ev.ClassUID == ocsf.ClassBase && program.ReadsStructure():
+			// Parser đọc cấu trúc được có ca lớp 0 nhận hết (ADR-0050): dòng hỏng định dạng thì bộ đọc đã báo lỗi, nên rác
+			// duy nhất tới được đây là sự kiện XML đúng cú pháp của kênh Application, và lớp 0 không biến nó thành đăng
+			// nhập (T-81). Parser đọc chữ mà nhận được rác, kể cả bằng lớp 0, vẫn hỏng: đó là ca nhận hết bị cấm.
 		case err == nil:
 			g[3].fail("junk line %d was read as class %d", i+1, ev.ClassUID)
 		case errors.Is(err, parsers.ErrDropped):
@@ -243,8 +247,12 @@ var required = map[uint32][]string{
 	ocsf.ClassEventLogActivity: {"log_name"},
 }
 
-// checkRequired kiểm các trường OCSF bắt buộc của sự kiện một mẫu. Kiểu thì trình biên dịch đã giữ.
+// checkRequired kiểm các trường OCSF bắt buộc của sự kiện một mẫu. Kiểu thì trình biên dịch đã giữ. Sự kiện "chưa có
+// lớp" (ca lớp 0, ADR-0050) không có hành động hay mức nào để đòi; mẫu chờ một lớp mà nhận lớp 0 thì checkExpected bắt.
 func checkRequired(g *Result, p parsed) {
+	if noClass(p.flat) {
+		return
+	}
 	for _, field := range []string{"class_uid", "activity_id", "severity_id"} {
 		if v, ok := p.flat[field].(json.Number); !ok || v.String() == "0" {
 			g.fail("sample %d: %s is not set", p.number, field)
@@ -336,6 +344,9 @@ func checkTimes(g *Result, results []parsed) {
 	}
 }
 
+// classFields là các trường mà một dòng đổi khi nó từ "chưa có lớp" thành có lớp.
+var classFields = []string{"class_uid", "category_uid", "activity_id", "type_uid", "severity_id"}
+
 // checkPrevious chạy mẫu của bản đang chạy bằng chương trình mới: trường nào mẫu cũ đòi thì vẫn phải ra đúng, để luật
 // đang dựa vào nó không lặng lẽ ngừng khớp.
 func (r *runner) checkPrevious(g *Result, previous []byte) {
@@ -358,6 +369,12 @@ func (r *runner) checkPrevious(g *Result, previous []byte) {
 			continue
 		}
 		want, got := s.Event, flatten(ev)
+		// Bản mới cho một dòng "chưa có lớp" một lớp là thêm thông tin. Không có ngoại lệ này thì một dòng đã khai lớp 0
+		// không bao giờ map được nữa, vì mẫu cũ nằm trong kho và không sửa được. Trường khác của mẫu cũ vẫn phải ra đúng.
+		if noClass(want) && !noClass(got) {
+			want = maps.Clone(want)
+			maps.DeleteFunc(want, func(field string, _ any) bool { return slices.Contains(classFields, field) })
+		}
 		// Bản mới che thêm một giá trị mà mẫu cũ còn ghi rõ thì không phải đọc sai: không có ngoại lệ này thì không thêm
 		// được bước mask cho một parser đang chạy, vì mẫu cũ nằm trong kho và không sửa được.
 		if _, changed := r.program.Mask([]byte(s.Line)); changed {

@@ -5,7 +5,7 @@
 {{- if .Rows}}
 <div class="scroll">
 <table class="rules">
-<thead><tr><th>Nguồn</th><th>Parser</th><th>Trạng thái</th><th>Log cuối</th><th>Đọc không ra (24 giờ)</th><th>Không có mã lô (7 ngày)</th></tr></thead>
+<thead><tr><th>Nguồn</th><th>Parser</th><th>Trạng thái</th><th>Log cuối</th><th>Đọc không ra (24 giờ)</th><th>Chưa có lớp (24 giờ)</th><th>Không có mã lô (7 ngày)</th></tr></thead>
 <tbody>
 {{- range .Rows}}
 <tr>
@@ -14,6 +14,7 @@
 <td>{{if .Bad}}<strong>{{.Status}}</strong>{{else}}{{.Status}}{{end}}</td>
 <td>{{.LastSeen}}</td>
 <td>{{.Errors}}</td>
+<td>{{.NoClass}}</td>
 <td>{{.Unnamed}}</td>
 </tr>
 {{- end}}

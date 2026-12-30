@@ -137,9 +137,10 @@ type SourceStore interface {
 	WeakSources(ctx context.Context) ([]string, error)
 }
 
-// SourceErrorCount là số sự kiện và số sự kiện hỏng của một nguồn trong SourceErrorsWithin.
+// SourceErrorCount là số sự kiện, số sự kiện hỏng và số sự kiện chưa có lớp OCSF của một nguồn trong SourceErrorsWithin.
 type SourceErrorCount struct {
 	Events, Broken uint64
+	NoClass        uint64 // đọc được mà chưa có lớp (ADR-0050); không phải lỗi
 	Kind           string // loại hỏng hay gặp nhất; rỗng khi không có cái nào hỏng
 }
 
@@ -171,11 +172,12 @@ type SourceInfo struct {
 	Silent time.Duration `json:"-"` // SilentAfter dạng số, cho trang
 }
 
-// SourceErrorInfo là số sự kiện hỏng trong phản hồi.
+// SourceErrorInfo là số sự kiện hỏng và chưa có lớp trong phản hồi. NoClass luôn có mặt, kể cả khi bằng 0.
 type SourceErrorInfo struct {
-	Events uint64 `json:"events"`
-	Broken uint64 `json:"broken"`
-	Kind   string `json:"kind,omitempty"`
+	Events  uint64 `json:"events"`
+	Broken  uint64 `json:"broken"`
+	NoClass uint64 `json:"no_class"`
+	Kind    string `json:"kind,omitempty"`
 }
 
 // SourceDesk làm các việc trên nguồn. Không giữ trạng thái nên dùng đồng thời được khi các phụ thuộc dùng đồng thời
@@ -234,7 +236,7 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 		}
 		if broken != nil {
 			b := broken[r.ID]
-			out[i].Errors = &SourceErrorInfo{Events: b.Events, Broken: b.Broken, Kind: b.Kind}
+			out[i].Errors = &SourceErrorInfo{Events: b.Events, Broken: b.Broken, NoClass: b.NoClass, Kind: b.Kind}
 		}
 	}
 	return out, nil

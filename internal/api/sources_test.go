@@ -147,6 +147,38 @@ func TestSources_List(t *testing.T) {
 	}
 }
 
+// TestSources_List_Counts: errors_24h mang hai số tách nhau, và no_class có mặt cả khi bằng 0 để bên đọc không phải đoán
+// (ADR-0050).
+func TestSources_List_Counts(t *testing.T) {
+	t.Parallel()
+	f := &fakeSourceStore{records: []api.SourceRecord{{ID: "bastion", Parser: "sshd"}, {ID: "web-1", Parser: "sshd"}}}
+	counts := func(context.Context, time.Duration) (map[string]api.SourceErrorCount, error) {
+		return map[string]api.SourceErrorCount{"bastion": {Events: 10, Broken: 1, NoClass: 4, Kind: "syntax"}}, nil
+	}
+	h, err := api.NewHandler(api.HandlerConfig{
+		Alerts: &fakeStore{}, Triage: &fakeStore{}, Sources: api.NewSourceDesk(f, counts, &fakeDenials{}), Denials: &fakeDenials{},
+		Log:     slog.New(slog.DiscardHandler),
+		Session: func(*http.Request) (auth.Principal, error) { return builtin("truc-1", auth.RoleAnalyst), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ruleRequest(t, h, http.MethodGet, "/v1/sources", "")
+	var out struct {
+		Sources []struct {
+			Errors json.RawMessage `json:"errors_24h"`
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Sources) != 2 {
+		t.Fatalf("GET = %d %s", w.Code, w.Body)
+	}
+	for i, want := range []string{`{"events":10,"broken":1,"no_class":4,"kind":"syntax"}`, `{"events":0,"broken":0,"no_class":0}`} {
+		if got := string(out.Sources[i].Errors); got != want {
+			t.Errorf("errors_24h của nguồn %d = %s, muốn %s", i, got, want)
+		}
+	}
+}
+
 // TestSources_Create: silent_after vắng là ngưỡng mặc định, "" là không canh; thân sai là 400 và không tới kho; chỉ người
 // có sources.write mới tạo được.
 func TestSources_Create(t *testing.T) {

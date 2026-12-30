@@ -1,6 +1,6 @@
 # Một máy Windows gửi cả kênh Security và Sysmon qua một kết nối: parser này gộp hai tệp. Một nguồn chỉ khai một parser.
 id: windows
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [windows_event]

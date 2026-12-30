@@ -167,7 +167,7 @@ Ba gói đầu nối với nhau ở `internal/rulesample`; `siemctl` và `app` �
 
 Một mẫu dòng thô trượt khi: không có parser đó, parser bỏ dòng, parser ghi `parse_error` mà không đọc ra trường nào (mẫu `no_match` không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì), bộ lọc trả lời ngược với mẫu, hoặc mẫu `match` cho ra sự kiện thiếu khoá gom, trường được đếm, thực thể hay trường của `requires`.
 
-Vì sao không trượt mọi dòng có `parse_error`: tới khi có ADR-0050, dòng đọc được mà chưa có lớp OCSF (sự kiện Windows 4732 chẳng hạn) vẫn mang `parse_error=syntax` kèm `unmapped` đầy đủ (TD-39), và luật đọc đúng những trường đó.
+Vì sao không trượt mọi dòng có `parse_error`: dòng parser không nhận (một sự kiện kênh `Application` gửi cho `windows-security`) mang `parse_error=syntax` mà `unmapped` vẫn đầy đủ, và luật đọc những trường đó chạy được trên kho. Dòng đọc được mà chưa có lớp của kênh parser nhận (sự kiện Windows 4732 chẳng hạn) thì không còn mang `parse_error` từ ticket 07 ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.12).
 
 **Ai chạy dòng thô.** `rule validate`, `test`, `diff`, `sync` và lúc lưu luật qua REST hay trang (`api.RuleDesk`). `detect.Parse` chỉ kiểm dạng, nên `migrate up` và `jobs` không phụ thuộc parser: một bản parser mới làm mẫu cũ trượt không được làm tắt một luật đang canh.
 

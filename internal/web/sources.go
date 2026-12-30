@@ -50,9 +50,9 @@ type sourceListData struct {
 
 // sourceRow là một nguồn trong danh sách.
 type sourceRow struct {
-	ID, Parser, Status, LastSeen, Errors, Unnamed string
-	Bad                                           bool // trạng thái cần người xem
-	Weak                                          bool // có khai địa chỉ syslog không mã hoá: danh tính yếu
+	ID, Parser, Status, LastSeen, Errors, NoClass, Unnamed string
+	Bad                                                    bool // trạng thái cần người xem
+	Weak                                                   bool // có khai địa chỉ syslog không mã hoá: danh tính yếu
 }
 
 // sourceForm là form tạo hay sửa một nguồn. Sau một lần gửi hỏng, ô chữ mang slot của typed chứ không mang chữ.
@@ -225,6 +225,21 @@ func errorText(info api.SourceInfo) (text string, bad bool) {
 	}
 }
 
+// noClassText viết số sự kiện đọc được mà chưa có lớp OCSF của một nguồn trong 24 giờ. Đó không phải lỗi nên không bao
+// giờ tô đậm; nó đứng riêng cạnh số hỏng để số hỏng chỉ nói về dòng hỏng thật (ADR-0050).
+func noClassText(info api.SourceInfo) string {
+	switch e := info.Errors; {
+	case e == nil:
+		return "không đếm được"
+	case e.Events == 0:
+		return "chưa có sự kiện"
+	case e.NoClass == 0:
+		return fmt.Sprintf("0 trên %d sự kiện", e.Events)
+	default:
+		return fmt.Sprintf("%d trên %d sự kiện (%s%%)", e.NoClass, e.Events, percent(e.NoClass, e.Events))
+	}
+}
+
 // percent viết part trên whole theo phần trăm, một chữ số lẻ. Phần khác 0 mà làm tròn ra 0 thì viết "dưới 0.1": "0%" bên
 // cạnh một số khác 0 làm người đọc tưởng không có gì.
 func percent(part, whole uint64) string {
@@ -340,6 +355,7 @@ func (s *Site) showSources(w http.ResponseWriter, r *http.Request, who auth.Prin
 		}
 		var broken bool
 		row.Status, row.Bad = sourceStatus(info, now)
+		row.NoClass = noClassText(info)
 		row.Errors, broken = errorText(info)
 		row.Bad = row.Bad || broken
 		if info.LastSeen != nil {
@@ -458,6 +474,7 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		{Label: "Log cuối vào kho", Value: last, Note: "Cập nhật mỗi phút."},
 		{Label: "Canh im lặng", Value: watch},
 		{Label: "Sự kiện đọc không ra, 24 giờ", Value: errorsText, Bad: errorsBad},
+		{Label: "Sự kiện chưa có lớp OCSF, 24 giờ", Value: noClassText(info), Note: "Đọc được nhưng chưa được xếp vào lớp nào, nên không phải lỗi."},
 		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info)},
 		{Label: "Tạo lúc", Value: localtime.Format(info.CreatedAt, zone)},
 		maskFact(info.MaskSecrets),

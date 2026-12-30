@@ -22,7 +22,7 @@ var brokenKinds = map[string]string{
 	"syntax": "parser không đọc được", "no_parser": "không có parser", "timeout": "parser quá lâu", "too_big": "quá to", "unknown_source": "nguồn chưa khai", "envelope": "phần vỏ hỏng",
 }
 
-// sourceHealth chạy `siemctl source health [-config path]`: mỗi nguồn im bao lâu, ngưỡng bao nhiêu, gửi hỏng bao nhiêu. Hỏi PostgreSQL bằng tài khoản quản trị và ClickHouse bằng tài khoản chỉ đọc.
+// sourceHealth chạy `siemctl source health [-config path]`: mỗi nguồn im bao lâu, ngưỡng bao nhiêu, gửi hỏng bao nhiêu, và bao nhiêu dòng đọc được mà chưa có lớp OCSF. Hỏi PostgreSQL bằng tài khoản quản trị và ClickHouse bằng tài khoản chỉ đọc.
 func sourceHealth(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	flags := newFlags("siemctl source health")
 	path := flags.String("config", "", "path to the YAML config file")
@@ -65,7 +65,7 @@ func sourceHealth(ctx context.Context, args, env []string, out, errOut io.Writer
 // printSourceHealth in bảng, rồi lệnh đổi ngưỡng cho nguồn nào đang bị canh quá chặt. Lỗi trả về là lỗi ghi ra out.
 func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map[string]storage.SourceErrors, now time.Time) error {
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NGUỒN\tLẦN CUỐI\tIM DÀI NHẤT 7 NGÀY\tNGƯỠNG\tHỎNG 24 GIỜ")
+	_, _ = fmt.Fprintln(w, "NGUỒN\tLẦN CUỐI\tIM DÀI NHẤT 7 NGÀY\tNGƯỠNG\tHỎNG 24 GIỜ\tCHƯA CÓ LỚP 24 GIỜ")
 	for _, s := range sources {
 		last, longest, after := "chưa gửi lần nào", "-", "không canh"
 		if s.Last != nil {
@@ -84,10 +84,14 @@ func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map
 			if kind == "" {
 				kind = cell(b.Kind)
 			}
-			share := strings.Replace(fmt.Sprintf("%.1f%%", 100*float64(b.Broken)/float64(b.Events)), ".", ",", 1)
-			bad += " (" + share + ", " + kind + ")"
+			bad += " (" + share(b.Broken, b.Events) + ", " + kind + ")"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.ID, last, longest, after, bad)
+		// Chưa có lớp không phải lỗi (ADR-0050): cột riêng, không có loại.
+		unclassed := fmt.Sprintf("%d/%d", b.NoClass, b.Events)
+		if b.NoClass > 0 {
+			unclassed += " (" + share(b.NoClass, b.Events) + ")"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, last, longest, after, bad, unclassed)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -100,6 +104,11 @@ func printSourceHealth(out io.Writer, sources []monitor.SourceHealth, broken map
 		}
 	}
 	return nil
+}
+
+// share viết part trên whole theo phần trăm, một chữ số lẻ, dấu phẩy thập phân. Người gọi bảo đảm whole khác 0.
+func share(part, whole uint64) string {
+	return strings.Replace(fmt.Sprintf("%.1f%%", 100*float64(part)/float64(whole)), ".", ",", 1)
 }
 
 // ago viết một khoảng thời gian bằng một đơn vị, tròn xuống: bảng này để liếc, không để tính.

@@ -25,8 +25,8 @@ var defaultReceived = time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 type Sample struct {
 	Line string `json:"line"`
 	// Event là các trường phải có trong sự kiện, tên như trong tệp parser ("user.name", "src_endpoint.ip"). class_uid và
-	// activity_id bắt buộc, status_id bắt buộc khi parser ghi nó (cổng 3). Trường khác không nêu thì không bị xét. "time"
-	// viết được dạng RFC 3339.
+	// activity_id bắt buộc, status_id bắt buộc khi parser ghi nó (cổng 3). Mẫu của dòng "đọc được, chưa có lớp" nêu
+	// "class_uid": 0 và không cần activity_id. Trường khác không nêu thì không bị xét. "time" viết được dạng RFC 3339.
 	Event map[string]any `json:"event"`
 	// Dropped nói parser phải bỏ dòng này (bước drop); khi đó không có Event.
 	Dropped bool `json:"dropped,omitempty"`
@@ -84,11 +84,18 @@ func parseSample(line []byte) (Sample, error) {
 		return Sample{}, fmt.Errorf("line is longer than %d bytes", maxLine)
 	case s.Dropped && s.Event != nil:
 		return Sample{}, errors.New(`a dropped line has no "event"`)
-	case !s.Dropped && (s.Event["class_uid"] == nil || s.Event["activity_id"] == nil):
-		return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line`)
+	case !s.Dropped && (s.Event["class_uid"] == nil || (s.Event["activity_id"] == nil && !noClass(s.Event))):
+		return Sample{}, errors.New(`"event" must state class_uid and activity_id, what happened in this line; a line with no class yet states "class_uid": 0`)
 	}
 	if s.ReceivedAt.IsZero() {
 		s.ReceivedAt = defaultReceived
 	}
 	return s, nil
+}
+
+// noClass báo một bảng trường (của mẫu, hay sự kiện đã làm phẳng) nói "đọc được, chưa có lớp OCSF": class_uid là số 0
+// (ADR-0050). Cả hai nguồn đều giữ số dạng json.Number.
+func noClass(fields map[string]any) bool {
+	n, ok := fields["class_uid"].(json.Number)
+	return ok && n.String() == "0"
 }

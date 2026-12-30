@@ -109,6 +109,7 @@ func TestProcess_SysmonColumns(t *testing.T) {
 		ps + " |  |  |  | " + host,
 		ps + " |  |  |  | " + host,
 		ps + " |  |  | tai-ve.example.net | " + host,
+		" |  |  |  | " + host, // mã sự kiện chưa có lớp (ADR-0050): trường nằm ở unmapped, không cột nào
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("cột sai (-muốn +được):\n%s", diff)

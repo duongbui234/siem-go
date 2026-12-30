@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (7):** mục 3.12, dòng đọc được mà chưa có lớp OCSF (ticket 07, ADR-0050, trả TD-39).
 **Thay đổi 30/12/2026:** mục 3.11, trang "Parser" trên web (ticket 35).
 **Thay đổi 30/12/2026 (6):** mục 3.8, bước `mask`; `split_array` dời sang ticket 39 cùng bộ đọc `json`.
 **Thay đổi 30/12/2026 (5):** mục 3.7, bước `drop` và `sample` (ticket 10).
@@ -28,7 +29,7 @@ Cho phần đã viết (mục 3.1 tới 3.3):
 - [x] 8. Kế hoạch test (mục 9)
 - [x] 9. Chuyển đổi từ mã hiện có (mục 8)
 - [x] 10. Việc còn mở không chặn mã (mục 11)
-- [x] 11. Không chỗ nào phải hỏi riêng: ADR cho TD-39 thuộc ticket 07, không chặn mục này
+- [x] 11. Không chỗ nào phải hỏi riêng: ADR cho TD-39 là [ADR-0050](../adr/0050-dong-doc-duoc-chua-co-lop-ocsf.md) (mục 3.12)
 
 ## 1. Phạm vi
 
@@ -72,7 +73,7 @@ Tệp luật (ticket 17, 18) do `detect` đọc, kiểm và đưa vào bảng, k
 
 ```yaml
 id: sshd                  # tên parser, khớp cấu hình nguồn
-version: 1.2.0            # đổi đầu ra là tăng số
+version: 1.3.0            # đổi đầu ra là tăng số
 author: siem-go           # bắt buộc, như license (F-22)
 license: MIT
 read: [syslog]
@@ -91,7 +92,7 @@ core: [user.name, src_endpoint.ip]
 
 - **Trường đọc được** của một ca: `host`, `app`, `msg` do bộ đọc `syslog` điền, cộng các nhóm có tên trong regex **của chính ca đó**. Đọc nhóm của ca khác là lỗi lúc biên dịch.
 - **`when`:** đúng một trong `regex`, `eq`, `in`, `prefix`, `exists`, trên `host`, `app` hay `msg`.
-- **`class`:** một trong 1001, 1007, 3002, 4001, 4002, 4003, 4004, 6003. Lớp 0 chỉ `Normalizer` tạo, 2004 là tín hiệu của luật. `category_uid` và `type_uid` tự tính.
+- **`class`:** một trong 1001, 1007, 1008, 3002, 3007, 4001, 4002, 4003, 4004, 6003, 201002; 2004 là tín hiệu của luật. `category_uid` và `type_uid` tự tính. `class: 0` là "đọc được, chưa có lớp", một ca có hình riêng (mục 3.12).
 - **`activity`:** một số, hoặc `{from: <trường>, as: http_method}` cho lớp 4002: GET là 3, POST là 6 và tiếp theo OCSF, phương thức khác là 99. Bảng nằm ở mã vì là định nghĩa của OCSF, giống nhau ở mọi máy chủ web.
 - **`include`:** một mục `{include: <id>}` trong `cases` lấy mọi ca của parser **đi kèm** `<id>` vào đúng chỗ đó, cùng các regex `mask` của nó (lấy ca mà bỏ mask là lọt bí mật). Một tầng: tệp được lấy không được `include`. `core` của nó không đi theo. Parser người dùng không `include` được parser người dùng, để biên dịch một tệp không phụ thuộc bảng parser. Vì vậy `decl` import gói `content`.
 - **`set`:** `{from: …}` hoặc `{const: …}`. `from` kèm được `map` (không kèm thứ khác), hay `as` và `split: {by, take}`, và `keep_empty` cho trường chữ. Giá trị rỗng thì không ghi trường, trừ khi `keep_empty`.
@@ -116,6 +117,7 @@ core: [user.name, src_endpoint.ip]
 | Không có header syslog | Cả dòng là `msg`; không giờ, không máy |
 | Có header mà hỏng | `ErrSyntax`, không đọc tiếp |
 | Không ca nào khớp | `ErrSyntax` kèm phần header: Base Event còn máy và giờ |
+| Ca khớp có `class: 0` | Base Event **không** có `parse_error`: cùng phần header đó, không trường nào của parser (mục 3.12) |
 | Ca khớp mà `as` hỏng (ví dụ `ip` không phải địa chỉ) | Như trên, **không** thử ca sau |
 | `map` không có giá trị đó | Bỏ riêng trường đó |
 | `url_decode` hỏng | Giữ nguyên chuỗi |
@@ -162,7 +164,7 @@ gate.Run(tệp, mẫu, mẫu bản trước) → sáu kết quả, mỗi cổng 
 
 **Tệp mẫu** là NDJSON, mỗi dòng một đối tượng: `line` là dòng thô, `event` là các trường phải ra, tên như trong tệp parser. `source`, `license` bắt buộc với parser đi kèm (F-22). `received_at` là giờ nhận giả; bỏ trống thì là cuối năm 2026, nên dòng RFC 3164 ra cùng kết quả dù kiểm ngày nào. Mẫu của parser đi kèm ở `content/parsers/samples/<id>.ndjson`, nằm trong binary để `parser list` chạy được cổng trên máy đã cài. Khoá lạ trong mẫu là lỗi.
 
-**Mẫu phải nói chuyện gì đã xảy ra.** `event` bắt buộc có `class_uid` và `activity_id`, và `status_id` khi parser ghi nó. ADR-0032 đòi “loại hành động không phải hằng số”; máy không tự biết dòng nào là đăng nhập hỏng, nên người viết mẫu nói và cổng 3 so từng dòng. Đòi các mẫu ra ít nhất hai hành động thì loại log chỉ có một việc (log truy vấn DNS) không bao giờ qua. **Cái mất:** người viết sai cả parser lẫn mẫu theo cùng một kiểu thì cổng không thấy.
+**Mẫu phải nói chuyện gì đã xảy ra.** `event` bắt buộc có `class_uid` và `activity_id` (mẫu lớp 0 chỉ cần `class_uid`, mục 3.12), và `status_id` khi parser ghi nó. ADR-0032 đòi “loại hành động không phải hằng số”; máy không tự biết dòng nào là đăng nhập hỏng, nên người viết mẫu nói và cổng 3 so từng dòng. Đòi các mẫu ra ít nhất hai hành động thì loại log chỉ có một việc (log truy vấn DNS) không bao giờ qua. **Cái mất:** người viết sai cả parser lẫn mẫu theo cùng một kiểu thì cổng không thấy.
 
 **Ghi vết nhánh.** `decl.Program.Branches` kể mọi ca và mọi giá trị của mọi `map`; `Program.Trace` chạy như `Parse` và báo nhánh đã đi qua. Cổng 4 đòi mẫu đi qua hết: nhánh không mẫu nào chạm là chỗ ánh xạ sai nằm yên.
 
@@ -267,6 +269,7 @@ Che trên dòng chứ không theo tên trường: che `user.name` mà `raw_data`
 | `linux-auth` | `include: sshd` | 3002 |
 | | Lệnh chạy qua sudo | 1007, `process.cmd_line` |
 | | Sudo từ chối (sai mật khẩu, không trong sudoers, lệnh không được phép) | 3002, thất bại |
+| | Dòng `pam_unix` của phiên, của `sudo`; phiên của `systemd-logind` | 0 (mục 3.12) |
 | `nginx`, `apache` | Yêu cầu có phương thức và đường dẫn | 4002, hành động theo phương thức |
 | | Dòng yêu cầu hỏng (máy quét gửi byte TLS) | 4002, hành động 99, giữ ở `unmapped.request` |
 
@@ -275,7 +278,7 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 - **Tên đăng nhập SSH có dấu cách** (`ssh 'a b'@máy`): trước đây dòng thành Base Event, nên dò mật khẩu với tên như vậy thoát mọi luật. `sshd` 1.2.0 thêm một ca chỉ nhận dòng `Failed password|none|keyboard-interactive/pam` kết thúc bằng phiên bản SSH: neo `$` buộc sau địa chỉ thật không còn chữ nào của người gửi, nên chỉ có một cách tách dù tên chứa cả ` from `. Dòng `publickey` còn đuôi chứa ID chứng chỉ do người gửi đặt, nên **không** nới: tên có dấu cách ở đó vẫn là Base Event.
 - **Sudo:** thư mục, biến môi trường và tham số lệnh được ghi nguyên. Dòng có hai ` ; USER=` thì không biết cái nào thật: hai ca "mơ hồ" đứng trước, không ghi người chạy thay, giữ nguyên cả đoạn làm lệnh (luật so một phần chữ vẫn thấy) và đặt `unmapped.sudo_ambiguous`. Chỉ cấm dấu `;` trong `PWD` thì **không** đủ, vì chính dấu `;` giả bị đọc thành dấu ngăn.
 - **Access log:** tên đăng nhập basic auth có dấu cách không được làm yêu cầu thành Base Event. Neo vào giờ đúng dạng theo sau là dấu nháy, thứ máy chủ luôn thoát trong tên.
-- Dòng `pam_unix` không có ca: `sshd` và `sudo` đã ghi cùng việc đó bằng dòng riêng.
+- Dòng `pam_unix` không bao giờ thành đăng nhập: `sshd` và `sudo` đã ghi cùng việc đó bằng dòng riêng. Dòng phiên và dòng của `sshd`, `sudo` là lớp 0; dòng `auth` của `su`, `login` vẫn mang `syntax` vì không dòng nào khác ghi lần hỏng đó.
 
 **Trường tìm được mới:** `http_request.url.url_string` và `http_response.code`, đọc hai cột `http_url`, `http_status` có sẵn. `process.cmd_line` nay có người ghi. Phương thức, user agent và referrer nằm trong `ocsf_json` nhưng chưa gọi tên được trong câu (TD-78).
 
@@ -298,11 +301,11 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 - **Trường parser đọc được** là mọi tên trong sự kiện, `EventID`, `Channel`, `Provider_Name`, `Computer` và `event_key`. Tên lạ không phải lỗi biên dịch (không biết trước sự kiện có gì); gõ nhầm thì cổng 3 bắt vì mẫu thiếu trường.
 - **`event_key` = `<kênh>/<bên phát>/<mã>`.** Ca chọn bằng một phép so, không cần thêm thao tác "và". Phải có kênh: tài khoản thường ghi được vào kênh `Application` với tên bên phát và mã bất kỳ (T-81).
 - **`-` là rỗng:** Windows ghi vậy cho "không có". Cổng 0 cũng bỏ, để không có `src_endpoint` rỗng.
-- **Không mất trường:** trường mà `set` của ca khớp không đọc thì vào `unmapped`. Loại sự kiện chưa có ca thành Base Event mà mọi trường vẫn ở `unmapped`, nên `unmapped.EventID=4672` tìm được.
+- **Không mất trường:** trường mà `set` của ca khớp không đọc thì vào `unmapped`. Loại sự kiện chưa có ca thành Base Event mà mọi trường vẫn ở `unmapped`, nên `unmapped.EventID=4672` tìm được. Loại chưa có ca của **đúng kênh** tệp nhận thì không có `parse_error` (ca lớp 0 cuối tệp, mục 3.12).
 - **Ký tự XML cấm** (byte điều khiển, byte không phải UTF-8, `&#1;`) được thay bằng U+FFFD trước khi đọc: người chạy lệnh đặt được chúng vào dòng lệnh, và không thay thì cả sự kiện thành Base Event.
 - **Che bí mật** trong XML làm theo từng đoạn chữ giữa hai thẻ (mục 3.6): che cả dòng thì một dấu nháy không đóng nuốt tới hết dòng và làm hỏng XML. Đoạn có thực thể được giải rồi mới che, vì Windows viết dấu nháy thành `&quot;`. `<Data Name='…password'>` che cả giá trị.
 
-`windows-security` 1.0.0:
+`windows-security` 1.1.0:
 
 | Sự kiện | Lớp | Chép vào |
 |---|---|---|
@@ -311,7 +314,7 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 | 4720 | 3007 (User Management; Account Change đã bị OCSF bỏ) | `user.name` = tài khoản mới |
 | 1102 | 1008 (Event Log Activity) | `log_name` = `Security`, `user.name` = người xoá |
 
-`sysmon` 1.0.0 (kênh `Microsoft-Windows-Sysmon/Operational`):
+`sysmon` 1.1.0 (kênh `Microsoft-Windows-Sysmon/Operational`):
 
 | Sự kiện | Lớp, hành động | Chép vào |
 |---|---|---|
@@ -321,7 +324,7 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 | 13, đặt giá trị registry | 201002 (Registry Value Activity của phần mở rộng Windows), Set | `reg_value.{path,name,data}`, `actor.process` |
 | 22, hỏi DNS | 4003, Traffic | `query.hostname` (chữ thường), `actor.process`, `src_endpoint.hostname` |
 
-`category_uid` của lớp mở rộng là `class % 100000 / 1000`, không phải `class / 1000`. `user.name` lấy phần sau `\` của `User` (`CORP\an` → `an`) để khớp sự kiện Security của cùng người. `windows` gộp hai tệp bằng `include`, cho máy gửi cả hai kênh qua một kết nối. Loại Sysmon khác thành Base Event với mọi trường ở `unmapped`.
+`category_uid` của lớp mở rộng là `class % 100000 / 1000`, không phải `class / 1000`. `user.name` lấy phần sau `\` của `User` (`CORP\an` → `an`) để khớp sự kiện Security của cùng người. `windows` gộp hai tệp bằng `include`, cho máy gửi cả hai kênh qua một kết nối. Loại Sysmon khác thành Base Event với mọi trường ở `unmapped`, không có `parse_error`.
 
 Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.file.path`, `src_endpoint.hostname`, `auth_protocol`, `file.path`, `reg_value.path`) còn được chép thêm vào `unmapped` với tên Windows.
 
@@ -344,6 +347,55 @@ Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.f
 - **Quyền** như ghi nguồn: `sources.write` và xem được mọi nguồn, cho cả xem, thử và lưu. Trần: tệp 64 KiB, mẫu 256 KiB, 20 dòng thử tổng 64 KiB, hạn 30 giây (cổng tự chặn ở 10 giây).
 - **`siem_api` được ghi** `parsers` (thêm, đổi cột `revision`) và `parser_versions` (chỉ thêm), migration 00047. Cái mất: một `api` bị chiếm đổi được cách đọc log của mọi nguồn, kể cả thêm bước `drop` mà không qua cổng (mô hình đe doạ T-13).
 - Parser đi kèm chỉ xem và thử; lưu nó là thêm một parser mang id khác. REST chưa có đường parser (TD-90).
+
+### 3.12 Đọc được, chưa có lớp OCSF
+
+Quyết định ở [ADR-0050](../adr/0050-dong-doc-duoc-chua-co-lop-ocsf.md) (ticket 07). Trước đó dòng `sshd` không phải đăng nhập (mở phiên, đóng kết nối) mang `parse_error = syntax` như một dòng hỏng (TD-39), nên trang nguồn của một máy Linux đỏ dù parser chạy đúng. Nay chúng là Base Event `class_uid = 0`, `parse_error` rỗng, `parser` có tên. Không cột mới, không giá trị mới.
+
+**Trong tệp parser**, ca lớp 0 chỉ có `name`, `when` và `class: 0`; `activity`, `set`, `sample` là lỗi biên dịch. Sự kiện giữ đúng phần bộ đọc đã đọc:
+
+```text
+<86>Dec  3 10:40:00 web-01 sshd[1100]: Connection closed by 10.0.1.5 port 51514
+  đọc syslog      → time, host=web-01, app=sshd, msg="Connection closed by …"
+  ba ca đăng nhập → không khớp
+  ca ket-noi      → khớp, class 0: không set gì
+  sự kiện         → class_uid 0, parse_error rỗng, parser sshd 1.3.0, time, device.hostname web-01,
+                    unmapped.app_name sshd, unmapped.proc_id 1100, raw_data là cả dòng
+```
+
+| Parser | Ca lớp 0 | Vẫn mang `syntax` |
+|---|---|---|
+| `sshd` 1.3.0 | Năm ca đứng sau mọi ca đăng nhập: kết nối, đứt trước xác thực, phiên, dòng đi kèm một lần bị từ chối, dịch vụ. Mỗi ca liệt kê đúng đầu dòng, neo `^` | Dạng chưa liệt kê, gồm một dòng đăng nhập đổi dạng |
+| `linux-auth` 1.1.0 | Ca của `sshd`; phiên `pam_unix`; `pam_unix(sudo:auth)`; phiên `systemd-logind` | `pam_unix(su:auth)`, `(login:auth)`; dòng của chương trình khác |
+| `windows-security` 1.1.0 | Ca cuối: `event_key` bắt đầu bằng `Security/` | Sự kiện kênh khác |
+| `sysmon` 1.1.0 | Ca cuối: đúng kênh và bên phát Sysmon | Như trên |
+| `windows` 1.1.0 | Hai ca cuối ở trên, theo `include` | Như trên |
+| `nginx`, `apache` | Không có | Mọi dòng error log |
+
+**Ca cuối của Windows chỉ nhận kênh của mình**, dù ADR cho parser đọc cấu trúc một ca nhận hết. Một ca nhận mọi thứ ở `windows-security` đứng trước mọi ca của `sysmon` trong `windows` (vì `include` chèn tại chỗ), nên nuốt hết sự kiện Sysmon; và nó biến một sự kiện giả ở kênh `Application` (T-81) thành dòng "đọc được". **Cái mất:** kênh `System`, `Application`, PowerShell gửi tới các parser này vẫn đếm là hỏng. Bộ chuyển log đi kèm chỉ gửi `Security` và Sysmon.
+
+**Đã thử trên log thật** (30/12/2026): `sshd` 1.3.0 chạy trên 15.430 dòng journal `sshd` của máy phát triển, chỉ đếm, không in hay ghi dòng nào: 12 đăng nhập, 15.418 lớp 0 (`ket-noi` 11.646, `truoc-xac-thuc` 3.763, `may-chu` 9), 0 `syntax`. Trước ticket này 15.418 dòng đó đều mang `syntax`. **Chưa gặp dòng thật** của ca `phien`, `kem-xac-thuc`, của `linux-auth`, và chưa có sự kiện Windows thật nào.
+
+**Số ở trang nguồn** và ở `siemctl source health` là hai cột: hỏng (`parse_error != ''`) và chưa có lớp (`class_uid = 0 AND parse_error = ''`), cả hai trong 24 giờ. Cột thứ hai không in đậm: nó không phải lỗi. `siem_normalize_records_total` đếm dòng lớp 0 là `event`, không phải `base_event`, và `siem_normalize_parse_errors_total` không tăng.
+
+**Tìm:** `class_uid=0 parse_error=""`. ADR-0050 viết `class_uid:0 AND parse_error:""`, cú pháp đó không biên dịch được (ngôn ngữ truy vấn so bằng `=`).
+
+**Cổng** (mục 3.5) đổi bốn chỗ, nếu không thì không ca lớp 0 nào qua được:
+
+| Cổng | Với lớp 0 |
+|---|---|
+| 3 | Mẫu khai `"class_uid": 0`, không cần `activity_id`; không đòi `activity_id` và `severity_id` khác 0 |
+| 4 | Vẫn đòi mẫu đi qua mọi ca. Một dòng rác đọc thành lớp 0 chỉ được chấp nhận ở parser đọc cấu trúc; ca nhận hết của parser chữ vẫn trượt ở đây |
+| 5 | Không tính mẫu lớp 0: ca đó không hứa ánh xạ gì |
+| 6 | Mẫu cũ là lớp 0 mà bản mới xếp được lớp thì đạt; các trường khác của mẫu vẫn phải ra đúng |
+
+Cổng không chặn được một ca quá rộng mà không khớp dòng rác nào (ADR-0050 đã ghi). Với `sshd`, `linux-auth` thứ giữ là thứ tự ca, `^` và `TestSshd_StrangeStaysBroken`.
+
+**Chuyển đổi và cái mất:**
+
+- Sự kiện đã vào kho giữ nguyên `parse_error = syntax`, không viết lại. Chúng còn nằm trong số "hỏng" tới khi ra khỏi cửa 24 giờ. Câu tìm nào dựa vào `parse_error` của các dòng này phải đổi.
+- **Parser người dùng có `include: sshd`** lấy luôn năm ca lớp 0 vào đúng chỗ đó. Ca riêng đứng **sau** `include` mà khớp cùng dòng thì không còn được thử: dòng thành lớp 0 và luật dựa vào ca đó thôi thấy nó. Ca như vậy phải chuyển lên trước `include`. `parser list` báo bản đang chạy trượt cổng 4 (chưa có mẫu cho năm ca), còn `normalizer` vẫn chạy nó; lần `parser update` sau phải thêm mẫu.
+- Regex của `sshd` nay chiếm 1.503 trong 5.000 lệnh (trước 124). Tệp người dùng nào `include: sshd` và đã dùng hơn 3.497 lệnh của riêng mình sẽ không biên dịch được sau khi nâng cấp: nguồn của nó ra `no_parser` và `parser-check` mở sự cố.
 
 ## 4. Dữ liệu
 
@@ -382,7 +434,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Bộ đọc nối nhau | 3 (hôm nay một: `syslog` hay `windows_event`) | Lỗi biên dịch |
 | Sự kiện XML: độ sâu; số trường | 16; 256 | Base Event `syntax` |
 | Alias YAML | Không cho | Lỗi biên dịch |
-| Tổng cỡ mọi regex của một tệp | 5.000 lệnh sau biên dịch (`sshd` dùng 124) | Lỗi biên dịch |
+| Tổng cỡ mọi regex của một tệp | 5.000 lệnh sau biên dịch (`sshd` dùng 1.503, `linux-auth` 2.242; trước ticket 07 `sshd` dùng 124) | Lỗi biên dịch |
 | Tệp mẫu | 256 KiB, 500 mẫu, mỗi dòng 16 KiB | Hỏng cổng 2 |
 | Sáu cổng cho một parser | 10 giây, hỏi giữa các dòng | Hỏng cổng 2 |
 | Số parser người dùng | 200 | Lệnh `add` bị từ chối; bản chụp vượt trần bị từ chối |
@@ -402,7 +454,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 
 ## 7. Quan sát
 
-`siem_parse_errors_total` và cột `parser_version` giữ nguyên nghĩa. Thêm `siem_parser_compile_errors_total{parser}` và các số đo `siem_snapshot_*{name="parsers"}`.
+`siem_normalize_parse_errors_total` và cột `parser_version` giữ nguyên nghĩa; dòng "đọc được, chưa có lớp" không còn làm bộ đếm lỗi tăng (mục 3.12). Thêm `siem_parser_compile_errors_total{parser}` và các số đo `siem_snapshot_*{name="parsers"}`.
 
 ## 8. Chuyển đổi từ mã hiện có
 
@@ -451,6 +503,12 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | Năm sự kiện Windows, giả kênh, loại chưa có ca, tiến trình | `TestWinEvent_XML`, `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_Process`, `TestCompile_Windows` | 12 |
 | Sự kiện XML tới cột kho; che bí mật không làm hỏng XML | `TestProcess_WindowsXML_T39_T81` | 12 |
 | Tệp mẫu: trần, khoá lạ; tệp bất kỳ không panic | `TestParseSamples_Limits`, `FuzzRun` | 09 |
+| Ca lớp 0: hình bị ép lúc biên dịch; sự kiện chỉ giữ phần đã đọc | `TestCompile_Rejects`, `TestProgram_ClasslessCase` | 07 |
+| Mọi dạng đã liệt kê là lớp 0; dòng đăng nhập đổi dạng vẫn `syntax` | `TestSshd_ReadButNoClass`, `TestSshd_StrangeStaysBroken` | 07 |
+| 2.000 dòng của bộ sinh tải không dòng nào mang `parse_error` | `TestShippedSSHD_ReadsLoggen_TD39` | 07 |
+| Sự kiện `Security`, Sysmon lạ là lớp 0; kênh khác vẫn `syntax` | `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_XML_Sysmon` | 07 |
+| Cổng với lớp 0 | `TestGates_EachCatches` | 07 |
+| Hai số tách nhau ở kho, API, web, CLI | `TestLastReceived`, `TestSources_List_Counts`, `TestWeb_Sources_List`, `TestSourceHealth` | 07 |
 | Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
 
 ## 10. Phương án đã loại
@@ -464,6 +522,9 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 - **Che sau parser, từng trường:** phải nhớ che ở `raw_data`, `unmapped` và mỗi trường; sót một chỗ là lộ.
 - **Che ở `ingest`, trước Kafka:** Kafka cũng sạch, nhưng `event_id` và bản gốc để điều tra hay chạy lại parser mất theo, và `ingest` phải biết công tắc của từng nguồn.
 - **Sinh mã Go từ YAML lúc build:** nhanh nhất, nhưng parser người dùng thêm khi đang chạy (ticket 08) không chạy được bằng đường đó, thành hai đường.
+- **Giá trị `parse_error` mới hay cột mới cho "chưa có lớp":** ADR-0050.
+- **Một ca nhận hết cho `sshd`:** không phải giữ danh sách dạng dòng, nhưng một bản OpenSSH đổi dạng dòng đăng nhập sẽ im lặng thành lớp 0, và con số "hỏng" không còn báo được gì.
+- **Một ca nhận mọi sự kiện Windows:** mục 3.12.
 
 ## 11. Nợ và việc còn mở
 
@@ -472,7 +533,7 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 - Khác kế hoạch mục 3B.1, dời sang ticket sau:
   - `split_array` và `TestDecl_DottedKeyConflict` (ca nano 3) sang ticket 39, vì cần bộ đọc `json` mà đợt A không parser nào dùng. Cái mất tới khi đó: một dòng gói nhiều sự kiện trong một mảng vẫn là một sự kiện.
   - Báo động khi giờ không kèm múi lệch giờ nhận từ 30 phút (nửa sau của `TestDecl_NaiveTime`, ca nano 23) sang ticket 36. Cái mất tới khi đó: nguồn khai sai múi giờ thì sự kiện lệch giờ mà không có tin báo.
-- ADR cho giá trị "đọc được, chưa có lớp" (TD-39) viết ở ticket 07.
+- Còn mang `syntax` dù đọc được (mục 3.12): error log của `nginx`, `apache`; kênh Windows ngoài `Security` và Sysmon; dòng `sshd` hay `pam_unix` chưa liệt kê. Danh sách dạng dòng viết từ hiểu biết về OpenSSH và PAM; phần đã đối chiếu với log thật ở mục 3.12.
 - Không đếm số dòng bị che theo nguồn: `siem.masked` nằm trong từng sự kiện nên tìm được.
 - Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
 - Phép thử 4 (máy Windows thật): byte mà Fluent Bit gửi, quyền kênh `Security`, chuỗi UTF-16 hỏng (TD-79).

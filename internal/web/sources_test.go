@@ -339,8 +339,9 @@ func TestWeb_Source_TokenCommitUnknown(t *testing.T) {
 	}
 }
 
-// TestWeb_Sources_List: danh sách nói mỗi nguồn đang ra sao, bao nhiêu sự kiện đọc không ra và bao nhiêu lô không có mã;
-// kho sự kiện hỏng thì vẫn ra, chỉ thiếu số đó.
+// TestWeb_Sources_List: danh sách nói mỗi nguồn đang ra sao, bao nhiêu sự kiện đọc không ra, bao nhiêu sự kiện đọc được
+// mà chưa có lớp (hai số đứng riêng, ADR-0050) và bao nhiêu lô không có mã; trang một nguồn nói cả hai số; kho sự kiện
+// hỏng thì vẫn ra, chỉ thiếu số đó.
 func TestWeb_Sources_List(t *testing.T) {
 	t.Parallel()
 	revoked := sourceRecord("thu-hoi", time.Hour, time.Minute)
@@ -355,15 +356,18 @@ func TestWeb_Sources_List(t *testing.T) {
 		revoked,
 	}}
 	errs := func(context.Context, time.Duration) (map[string]api.SourceErrorCount, error) {
-		return map[string]api.SourceErrorCount{"dang-gui": {Events: 1000, Broken: 1, Kind: "parse_error"}}, nil
+		return map[string]api.SourceErrorCount{
+			"dang-gui": {Events: 1000, Broken: 1, NoClass: 499, Kind: "parse_error"},
+			"im-lang":  {Events: 8, NoClass: 8},
+		}, nil
 	}
 	f := newSources(t, admin(), store, errs)
 	want := map[string][]string{
-		"dang-gui":   {"dang-gui", "sshd", "đang gửi", "1 phút trước", "1 trên 1000 sự kiện (0.1%), hay gặp nhất: parse_error", "3 trên 10 lô"},
-		"im-lang":    {"im-lang", "sshd", "im, quá ngưỡng 8m", "1 giờ trước", "chưa có sự kiện", "không có lô HTTP nào"},
-		"chua-gui":   {"chua-gui", "sshd", "chưa gửi lần nào", "—", "chưa có sự kiện", "không có lô HTTP nào"},
-		"khong-canh": {"khong-canh", "sshd", "không im quá ngưỡng", "3 giờ trước", "chưa có sự kiện", "không có lô HTTP nào"},
-		"thu-hoi":    {"thu-hoi", "sshd", "đã thu hồi hết", "1 phút trước", "chưa có sự kiện", "không có lô HTTP nào"},
+		"dang-gui":   {"dang-gui", "sshd", "đang gửi", "1 phút trước", "1 trên 1000 sự kiện (0.1%), hay gặp nhất: parse_error", "499 trên 1000 sự kiện (49.9%)", "3 trên 10 lô"},
+		"im-lang":    {"im-lang", "sshd", "im, quá ngưỡng 8m", "1 giờ trước", "0 trên 8 sự kiện", "8 trên 8 sự kiện (100.0%)", "không có lô HTTP nào"},
+		"chua-gui":   {"chua-gui", "sshd", "chưa gửi lần nào", "—", "chưa có sự kiện", "chưa có sự kiện", "không có lô HTTP nào"},
+		"khong-canh": {"khong-canh", "sshd", "không im quá ngưỡng", "3 giờ trước", "chưa có sự kiện", "chưa có sự kiện", "không có lô HTTP nào"},
+		"thu-hoi":    {"thu-hoi", "sshd", "đã thu hồi hết", "1 phút trước", "chưa có sự kiện", "chưa có sự kiện", "không có lô HTTP nào"},
 	}
 	got := map[string][]string{}
 	for id := range maps.Keys(want) {
@@ -373,11 +377,20 @@ func TestWeb_Sources_List(t *testing.T) {
 		t.Errorf("danh sách (-muốn +có):\n%s", diff)
 	}
 
+	_, one, _ := page(t, f.h, "/sources/dang-gui")
+	var facts []string
+	for _, dd := range elements(one, "dd") {
+		facts = append(facts, strings.TrimSpace(text(dd)))
+	}
+	if all := strings.Join(facts, "\n"); !strings.Contains(all, "1 trên 1000 sự kiện (0.1%)") || !strings.Contains(all, "499 trên 1000 sự kiện (49.9%)") {
+		t.Errorf("trang một nguồn thiếu một trong hai số:\n%s", all)
+	}
+
 	broken := newSources(t, admin(), store, func(context.Context, time.Duration) (map[string]api.SourceErrorCount, error) {
 		return nil, context.DeadlineExceeded
 	})
-	if row := cells(t, "/sources", broken.h, "/sources/dang-gui"); row[4] != "không đếm được" {
-		t.Errorf("kho sự kiện hỏng: ô số hỏng = %q", row[4])
+	if row := cells(t, "/sources", broken.h, "/sources/dang-gui"); row[4] != "không đếm được" || row[5] != "không đếm được" {
+		t.Errorf("kho sự kiện hỏng: ô số hỏng, chưa có lớp = %q, %q", row[4], row[5])
 	}
 }
 

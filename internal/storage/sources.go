@@ -12,7 +12,9 @@ const (
 	// lastReceived đọc phần vừa vào kho, không đọc cả bảng: idx_ingest_time bỏ qua mọi khối cũ, nên giá không tăng theo hạn giữ log.
 	lastReceived = `SELECT source_id, max(received_at) FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')} GROUP BY source_id`
 
-	sourceErrors = `SELECT source_id, count(), countIf(parse_error != ''), arrayElement(topKIf(1)(parse_error, parse_error != ''), 1)
+	// Hai con số tách nhau (ADR-0050): dòng hỏng có parse_error, dòng chưa có lớp là Base Event không có parse_error. Một
+	// sự kiện không bao giờ nằm ở cả hai.
+	sourceErrors = `SELECT source_id, count(), countIf(parse_error != ''), countIf(class_uid = 0 AND parse_error = ''), arrayElement(topKIf(1)(parse_error, parse_error != ''), 1)
 FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')} GROUP BY source_id`
 )
 
@@ -34,13 +36,15 @@ func (e *Events) LastReceived(ctx context.Context, since time.Time) (last map[st
 	return last, until, nil
 }
 
-// SourceErrors là log hỏng của một nguồn: sự kiện mà parser không đọc được, nên chỉ có dòng gốc.
+// SourceErrors là số sự kiện của một nguồn theo mức hiểu được: tổng, số hỏng và số chưa có lớp.
 type SourceErrors struct {
-	Events, Broken uint64
+	Events, Broken uint64 // Broken: parser không đọc được, hay không tới được parser, nên chỉ có dòng gốc
+	NoClass        uint64 // đọc được mà chưa có lớp OCSF (ADR-0050); không phải lỗi
 	Kind           string // loại hỏng hay gặp nhất; rỗng khi không có cái nào hỏng
 }
 
-// SourceErrors đếm log hỏng của từng nguồn trong quãng within vừa vào kho. Dòng trùng được đếm cả hai lần.
+// SourceErrors đếm, cho từng nguồn, log hỏng và log chưa có lớp trong quãng within vừa vào kho. Dòng trùng được đếm cả hai
+// lần. Sự kiện vào kho trước ADR-0050 giữ nguyên parse_error của nó, nên vẫn tính là hỏng cho tới khi ra khỏi quãng.
 func (e *Events) SourceErrors(ctx context.Context, within time.Duration) (map[string]SourceErrors, error) {
 	now, err := e.Now(ctx)
 	if err != nil {
@@ -53,7 +57,7 @@ func (e *Events) SourceErrors(ctx context.Context, within time.Duration) (map[st
 		id string
 		s  SourceErrors
 	)
-	if err := e.each(ctx, sourceErrors, params, []any{&id, &s.Events, &s.Broken, &s.Kind}, func() { out[id] = s }); err != nil {
+	if err := e.each(ctx, sourceErrors, params, []any{&id, &s.Events, &s.Broken, &s.NoClass, &s.Kind}, func() { out[id] = s }); err != nil {
 		return nil, fmt.Errorf("count broken events of each source: %w", err)
 	}
 	return out, nil

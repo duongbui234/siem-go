@@ -2,11 +2,11 @@
 # và mẫu viết theo tài liệu của Sysmon (LLD 11 mục 3.10, TD-79).
 #
 # Máy gửi cả Security và Sysmon qua một kết nối thì dùng parser windows, gộp cả hai. Sự kiện Sysmon loại khác thành Base
-# Event, mọi trường ở unmapped. Trường chép vào chỗ OCSF mà ô tìm không đọc còn được chép thêm vào unmapped với tên của
+# Event, mọi trường ở unmapped, và không mang parse_error (ca cuối, ADR-0050). Trường chép vào chỗ OCSF mà ô tìm không đọc còn được chép thêm vào unmapped với tên của
 # Sysmon, vì luật Sigma gọi chúng bằng tên đó. User của Sysmon là "MIỀN\tên": user.name chỉ lấy tên, để khớp với sự kiện
 # Security của cùng người.
 id: sysmon
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [windows_event]
@@ -111,4 +111,9 @@ cases:
       query.hostname: {from: QueryName, as: lower}
       unmapped.QueryName: {from: QueryName}
       metadata.product.name: {const: Sysmon}
+  - name: sysmon-chua-co-lop
+    # Mọi mã sự kiện khác của Sysmon: đọc đủ trường, chưa có lớp OCSF. Chỉ kênh và bên phát của Sysmon (xem ca cuối của
+    # windows-security.yaml).
+    when: {field: event_key, prefix: Microsoft-Windows-Sysmon/Operational/Microsoft-Windows-Sysmon/}
+    class: 0
 core: [device.hostname]
