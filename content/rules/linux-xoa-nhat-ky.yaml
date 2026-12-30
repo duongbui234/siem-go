@@ -1,0 +1,25 @@
+# Xoá, cắt cụt nhật ký hệ thống hay lịch sử lệnh qua sudo. Chỉ thấy lệnh đi qua sudo, và dòng này tới được siem-go vì
+# nó được gửi đi trước khi tệp bị xoá.
+id: linux-xoa-nhat-ky
+version: 1
+name: Lệnh xoá nhật ký hệ thống trên Linux
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [source_id, user.name]
+requires: [process.cmd_line]
+cooldown: 30m
+technique: [T1685.006, T1070.003]
+ignore_when: 'Người quản trị dọn đĩa đầy vì nhật ký, có ghi lại.'
+suspicious_when: 'Ngay sau một lần đăng nhập lạ, hay xoá riêng auth.log, wtmp, lastlog.'
+query: |
+  class_uid=1007
+  process.cmd_line =~ "\b(rm|shred|truncate)\b.*\s/var/log(/|\s|$)|\bjournalctl\b.*--vacuum-(time|size|files)|>\s*/var/log/|\bhistory\s+-c\b|\b(rm|shred|truncate)\b.*\.bash_history"
+tests:
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/rm -rf /var/log/auth.log'}
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   an : TTY=pts/0 ; PWD=/home/an ; USER=root ; COMMAND=/usr/bin/journalctl --vacuum-time=1s'}
+  # Gần giống: đọc nhật ký.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/tail -n 100 /var/log/auth.log'}
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/rm -rf /var/cache/apt/archives'}

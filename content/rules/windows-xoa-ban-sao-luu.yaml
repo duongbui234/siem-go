@@ -1,0 +1,25 @@
+# Xoá bản chụp ổ đĩa, danh mục sao lưu hay tắt phục hồi lúc khởi động: bước mà mã độc tống tiền làm ngay trước khi mã
+# hoá. Chưa thử trên Windows thật (TD-79).
+id: windows-xoa-ban-sao-luu
+version: 1
+name: Lệnh xoá bản sao lưu hay tắt phục hồi của Windows
+author: siem-go
+license: MIT
+severity: critical
+mode: record
+kind: realtime
+entity: [device.hostname]
+requires: [process.cmd_line]
+cooldown: 60m
+technique: [T1490]
+ignore_when: 'Công cụ sao lưu của tổ chức dọn bản cũ theo lịch: thêm ngoại lệ theo máy và tài khoản của nó.'
+suspicious_when: 'Gần như luôn đáng ngờ: cô lập máy trước, hỏi sau.'
+query: |
+  class_uid=1007
+  process.cmd_line =~ "vssadmin(\.exe)?\s+(delete\s+shadows|resize\s+shadowstorage)|wmic(\.exe)?\s.*shadowcopy\s+delete|wbadmin(\.exe)?\s+delete\s+(catalog|systemstatebackup|backup)|bcdedit(\.exe)?\s.*(recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)"
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\vssadmin.exe</Data><Data Name="CommandLine">vssadmin.exe delete shadows /all /quiet</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Windows\System32\bcdedit.exe</Data><Data Name="CommandLine">bcdedit /set {default} recoveryenabled No</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}
+  # Gần giống: chỉ liệt kê bản chụp.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\vssadmin.exe</Data><Data Name="CommandLine">vssadmin.exe list shadows</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Windows\System32\wbadmin.exe</Data><Data Name="CommandLine">wbadmin get versions</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}

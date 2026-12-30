@@ -1,0 +1,25 @@
+# Lệnh tắt Defender, thêm ngoại lệ quét, dừng dịch vụ bảo vệ hay tắt tường lửa. Chỉ thấy đường dòng lệnh: tắt bằng
+# giao diện hay Group Policy không tạo tiến trình như vậy. Chưa thử trên Windows thật (TD-79).
+id: windows-tat-phong-ve
+version: 1
+name: Lệnh tắt phần mềm diệt mã độc hay tường lửa
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [device.hostname, user.name]
+requires: [process.cmd_line]
+cooldown: 30m
+technique: [T1685, T1686]
+ignore_when: 'Bộ cài hay người quản trị thêm ngoại lệ cho một ứng dụng đã biết, có ghi lại.'
+suspicious_when: 'Người chạy không phải quản trị quen, đường ngoại lệ là thư mục tạm, hay ngay sau đó có tiến trình lạ.'
+query: |
+  class_uid=1007
+  process.cmd_line =~ "Set-MpPreference\s.*-Disable\w+\s+(\$true|1)\b|Add-MpPreference\s.*-Exclusion(Path|Process|Extension)|\b(sc|net)(\.exe)?\s+(stop|delete|config)\s+(WinDefend|Sense|MpsSvc)\b|netsh(\.exe)?\s+advfirewall\s+set\s+\S+\s+state\s+off"
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</Data><Data Name="CommandLine">powershell.exe Set-MpPreference -DisableRealtimeMonitoring $true</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Windows\System32\netsh.exe</Data><Data Name="CommandLine">netsh advfirewall set allprofiles state off</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}
+  # Gần giống: bật lại việc quét.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\cmd.exe</Data><Data Name="CommandLine">powershell.exe Set-MpPreference -DisableRealtimeMonitoring $false</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Windows\System32\netsh.exe</Data><Data Name="CommandLine">netsh advfirewall show allprofiles</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}

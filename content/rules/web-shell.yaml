@@ -1,0 +1,28 @@
+# Một tệp mã chạy được, nằm trong thư mục người dùng tải lên, trả 200: hình dạng quen của web shell. Chỉ đọc access log,
+# nên không biết tệp đó làm gì.
+id: web-shell
+version: 1
+name: Chạy tệp mã trong thư mục tải lên của web
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [source_id, src_endpoint.ip]
+requires: [http_request.url.url_string]
+cooldown: 30m
+technique: [T1505.003]
+ignore_when: 'Ứng dụng cũ đặt trang thật trong thư mục tên files hay images.'
+suspicious_when: 'Địa chỉ đó vừa gửi yêu cầu tải lên, tên tệp ngẫu nhiên, hay tham số giống một lệnh.'
+query: |
+  class_uid=4002 http_response.code=200
+  http_request.url.url_string =~ "^[^?]*/(uploads?|files?|images?|img|tmp|temp|media|avatars?)/[^?]*\.(php\d?|phtml|phar|jsp|jspx|aspx?|ashx)(\?|/|$)"
+tests:
+  - match: {parser: nginx, raw: '<190>Dec 30 10:00:00 web-01 nginx: 45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /uploads/2026/a.php?c=id HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  - match: {parser: apache, raw: '<190>Dec 30 10:00:00 web-01 apache: 45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /static/images/x.phtml HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  # Gần giống: cùng tệp nhưng máy chủ trả 404.
+  - no_match: {parser: nginx, raw: '<190>Dec 30 10:00:00 web-01 nginx: 45.9.1.2 - - [30/Dec/2026:10:00:00 +0700] "GET /uploads/2026/a.php HTTP/1.1" 404 153 "-" "curl/8.0"'}
+  # Ảnh thật trong thư mục tải lên.
+  - no_match: {parser: nginx, raw: '<190>Dec 30 10:00:00 web-01 nginx: 10.0.1.5 - - [30/Dec/2026:10:00:00 +0700] "GET /uploads/2026/a.png HTTP/1.1" 200 153 "-" "curl/8.0"'}
+  # Tên thư mục chỉ xuất hiện ở tham số.
+  - no_match: {parser: nginx, raw: '<190>Dec 30 10:00:00 web-01 nginx: 10.0.1.5 - - [30/Dec/2026:10:00:00 +0700] "GET /view.php?f=/uploads/a.php HTTP/1.1" 200 153 "-" "curl/8.0"'}

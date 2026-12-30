@@ -1,0 +1,26 @@
+# Dòng lệnh chép bộ nhớ lsass ra tệp bằng công cụ có sẵn (comsvcs.dll), Sysinternals procdump hay Mimikatz. Đi cùng
+# luật windows-doc-lsass: luật kia cần Sysmon ghi ProcessAccess, luật này chỉ cần dòng lệnh. Chưa thử trên Windows
+# thật (TD-79).
+id: windows-lenh-dump-lsass
+version: 1
+name: Lệnh chép bộ nhớ lsass ra tệp
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [device.hostname, user.name]
+requires: [process.cmd_line]
+cooldown: 60m
+technique: [T1003.001]
+ignore_when: 'Kỹ sư lấy tệp dump lsass để gỡ lỗi, có ghi lại.'
+suspicious_when: 'Gần như luôn đáng ngờ. Đổi mật khẩu của mọi tài khoản đã đăng nhập máy đó.'
+query: |
+  class_uid=1007
+  process.cmd_line =~ "comsvcs(\.dll)?\W+(MiniDump|#\+?-?\d+)|procdump(64)?(\.exe)?\s.*\blsass|sekurlsa::"
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\rundll32.exe</Data><Data Name="CommandLine">rundll32.exe C:\windows\System32\comsvcs.dll, MiniDump 624 C:\temp\l.dmp full</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Temp\procdump.exe</Data><Data Name="CommandLine">procdump.exe -accepteula -ma lsass.exe out.dmp</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}
+  # Gần giống: procdump chụp tiến trình khác.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SubjectUserName">an</Data><Data Name="NewProcessName">C:\Temp\procdump.exe</Data><Data Name="CommandLine">procdump.exe -ma w3wp.exe out.dmp</Data><Data Name="ParentProcessName">C:\Windows\explorer.exe</Data><Data Name="NewProcessId">0x1092</Data><Data Name="ProcessId">0x4b0</Data></EventData></Event>'}
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>1</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Windows\System32\tasklist.exe</Data><Data Name="CommandLine">tasklist /fi imagename eq lsass.exe</Data><Data Name="ParentImage">C:\Windows\explorer.exe</Data><Data Name="User">CORP\an</Data><Data Name="ProcessId">4242</Data><Data Name="ParentProcessId">1200</Data></EventData></Event>'}

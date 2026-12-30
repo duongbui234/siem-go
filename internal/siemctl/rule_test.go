@@ -19,13 +19,13 @@ func TestRuleValidate(t *testing.T) {
 	// Mỗi luật một dòng "id, bản, chế độ" cách nhau bằng tab, dòng cuối là số luật.
 	// Danh sách đầy đủ và chế độ của từng luật do TestShippedRules của detect giữ; ở đây chỉ kiểm dạng của lệnh.
 	got := out.String()
-	for _, want := range []string{"do-mat-khau\tv2\talert\n", "windows-xoa-nhat-ky\tv1\trecord\n", "\nvalid rules: 16\n"} {
+	for _, want := range []string{"do-mat-khau\tv2\talert\n", "windows-xoa-nhat-ky\tv2\trecord\n", "\nvalid rules: 31\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("out = %q, thiếu %q", got, want)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 17 {
-		t.Errorf("out có %d dòng, muốn 17", n)
+	if n := strings.Count(got, "\n"); n != 32 {
+		t.Errorf("out có %d dòng, muốn 32", n)
 	}
 }
 

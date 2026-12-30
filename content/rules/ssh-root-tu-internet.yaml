@@ -1,0 +1,28 @@
+# root đăng nhập thành công từ một địa chỉ công khai. Máy cấu hình đúng thì tắt đăng nhập root từ xa, nên một lần cũng
+# đáng xem. Áp cho mọi parser ghi đăng nhập mang tên root.
+id: ssh-root-tu-internet
+version: 1
+name: root đăng nhập từ địa chỉ ngoài tổ chức
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [source_id, src_endpoint.ip]
+requires: [src_endpoint.ip, user.name]
+cooldown: 60m
+technique: [T1078.003, T1021.004]
+ignore_when: 'Máy tự động của tổ chức ở địa chỉ công khai cố định đăng nhập root bằng khoá.'
+suspicious_when: 'Địa chỉ lạ, đăng nhập bằng mật khẩu, hay trước đó có nhiều lần hỏng.'
+query: |
+  class_uid=3002 status_id=1 user.name=root src_endpoint.ip=*
+  | where NOT is_private_ip(src_endpoint.ip)
+tests:
+  - match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for root from 45.9.1.2 port 51234 ssh2'}
+  - match: {parser: linux-auth, raw: '<86>Dec  3 10:11:12 db-01 sshd[9]: Accepted publickey for root from 203.0.113.7 port 40000 ssh2: ED25519 SHA256:abc'}
+  # Gần giống: root từ trong mạng.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for root from 10.0.1.5 port 51234 ssh2'}
+  # Người khác root.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for deploy from 45.9.1.2 port 51234 ssh2'}
+  # Lần thử hỏng: luật dò mật khẩu lo.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2'}

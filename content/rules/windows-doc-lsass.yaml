@@ -1,0 +1,32 @@
+# Một tiến trình mở lsass.exe với quyền đọc bộ nhớ: đường lấy mật khẩu và vé Kerberos đang nằm trong máy. Chỉ có khi
+# Sysmon được cấu hình ghi ProcessAccess (mã 10, mặc định tắt). Chương trình hệ thống được bỏ theo đường dẫn đầy đủ,
+# không theo tên, vì ai cũng đặt được tên svchost.exe. Chưa thử trên máy Windows thật (TD-79).
+id: windows-doc-lsass
+version: 1
+name: Tiến trình lạ đọc bộ nhớ lsass
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [device.hostname]
+requires: [unmapped.TargetImage]
+cooldown: 60m
+technique: [T1003.001]
+ignore_when: 'Phần mềm diệt mã độc hay giám sát máy của tổ chức, cài ở đường dẫn riêng: thêm ngoại lệ theo đường dẫn đó.'
+suspicious_when: 'Chương trình nằm trong thư mục người dùng hay thư mục tạm, hay máy này vừa có đăng nhập từ xa lạ.'
+query: |
+  class_uid=0 unmapped.Channel="Microsoft-Windows-Sysmon/Operational" unmapped.EventID=10 unmapped.TargetImage =~ "\\lsass\.exe$"
+  unmapped.GrantedAccess =~ "^0x(1010|1038|1410|1438|143a|1f0fff|1f1fff|1f3fff|1fffff)$"
+  unmapped.SourceImage !~ "^C:\\Windows\\System32\\(csrss|wininit|services|svchost|lsm)\.exe$|^C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\"
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\Users\an\Downloads\m.exe</Data><Data Name="TargetImage">C:\Windows\System32\lsass.exe</Data><Data Name="GrantedAccess">0x1010</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\Temp\svchost.exe</Data><Data Name="TargetImage">C:\Windows\System32\lsass.exe</Data><Data Name="GrantedAccess">0x1fffff</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}
+  # Gần giống: Defender đọc lsass từ thư mục của chính nó.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.1\MsMpEng.exe</Data><Data Name="TargetImage">C:\Windows\System32\lsass.exe</Data><Data Name="GrantedAccess">0x1010</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}
+  # Gần giống: cùng quyền đọc nhưng đích không phải lsass.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\Users\an\Downloads\m.exe</Data><Data Name="TargetImage">C:\Windows\explorer.exe</Data><Data Name="GrantedAccess">0x1010</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}
+  # Mở lsass chỉ để hỏi thông tin, không đọc bộ nhớ.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\Users\an\Downloads\m.exe</Data><Data Name="TargetImage">C:\Windows\System32\lsass.exe</Data><Data Name="GrantedAccess">0x1000</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}
+  # Cùng nội dung nhưng ở kênh Application, nơi tài khoản thường ghi được.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>10</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Application</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="SourceImage">C:\Users\an\Downloads\m.exe</Data><Data Name="TargetImage">C:\Windows\System32\lsass.exe</Data><Data Name="GrantedAccess">0x1010</Data><Data Name="SourceUser">CORP\an</Data></EventData></Event>'}

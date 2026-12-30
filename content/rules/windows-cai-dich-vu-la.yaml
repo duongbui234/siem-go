@@ -1,0 +1,27 @@
+# Dịch vụ mới chạy từ chỗ lạ hay chạy một trình thông dịch: cách giữ chân và cách chạy lệnh từ xa quen thuộc (PsExec
+# để tệp ngay trong C:\Windows). Sự kiện 4697 chỉ có khi bật kiểm toán "Security System Extension". Chưa thử trên
+# Windows thật (TD-79).
+id: windows-cai-dich-vu-la
+version: 1
+name: Dịch vụ Windows mới đáng ngờ
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+kind: realtime
+entity: [device.hostname]
+requires: [unmapped.ServiceFileName]
+cooldown: 30m
+technique: [T1543.003, T1569.002]
+ignore_when: 'Phần mềm quản máy cài dịch vụ tạm từ thư mục tạm.'
+suspicious_when: 'Tên dịch vụ ngẫu nhiên, lệnh là cmd hay powershell, hay người cài vừa đăng nhập từ xa.'
+query: |
+  class_uid=0 unmapped.Channel=Security unmapped.EventID=4697
+  unmapped.ServiceFileName =~ "\\Users\\|\\Temp\\|^%systemroot%\\[^\\]+\.exe|\\Windows\\[^\\]+\.exe|ADMIN\$|\bcmd(\.exe)?\s+/c|powershell|%COMSPEC%"
+tests:
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4697</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="ServiceName">PSEXESVC</Data><Data Name="ServiceFileName">%SystemRoot%\PSEXESVC.exe</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4697</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>DC-01</Computer></System><EventData><Data Name="ServiceName">upd</Data><Data Name="ServiceFileName">cmd.exe /c echo x &gt; \\.\pipe\x</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  # Gần giống: dịch vụ cài ở Program Files.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4697</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="ServiceName">AcmeAgent</Data><Data Name="ServiceFileName">C:\Program Files\Acme\agent.exe</Data><Data Name="SubjectUserName">an</Data></EventData></Event>'}
+  # Cùng đường dẫn đáng ngờ nhưng ở kênh Application, nơi ai cũng ghi được.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4697</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Application</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="ServiceFileName">C:\Temp\x.exe</Data></EventData></Event>'}

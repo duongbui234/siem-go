@@ -1,0 +1,28 @@
+# Đăng nhập Remote Desktop (LogonType 10) thành công từ một địa chỉ công khai: cổng RDP đang mở ra Internet, hay có
+# người đi vòng qua VPN. Chưa thử trên Windows thật (TD-79).
+id: windows-rdp-tu-internet
+version: 1
+name: Đăng nhập Remote Desktop từ địa chỉ ngoài tổ chức
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [src_endpoint.ip, user.name]
+requires: [src_endpoint.ip, unmapped.LogonType]
+cooldown: 60m
+technique: [T1021.001, T1133]
+ignore_when: 'Máy được cố ý mở RDP cho người làm từ xa ở địa chỉ cố định đã biết.'
+suspicious_when: 'Trước đó có nhiều lần hỏng từ cùng địa chỉ, tài khoản là quản trị, hay ngoài giờ làm.'
+query: |
+  class_uid=3002 status_id=1 unmapped.LogonType=10 src_endpoint.ip=*
+  | where NOT is_private_ip(src_endpoint.ip)
+tests:
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4624</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">an</Data><Data Name="IpAddress">45.9.1.2</Data><Data Name="IpPort">50111</Data><Data Name="LogonType">10</Data><Data Name="WorkstationName">PC-7</Data></EventData></Event>'}
+  - match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4624</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">Administrator</Data><Data Name="IpAddress">203.0.113.7</Data><Data Name="IpPort">50111</Data><Data Name="LogonType">10</Data><Data Name="WorkstationName">PC-7</Data></EventData></Event>'}
+  # Gần giống: RDP từ trong mạng.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4624</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">an</Data><Data Name="IpAddress">10.0.1.5</Data><Data Name="IpPort">50111</Data><Data Name="LogonType">10</Data><Data Name="WorkstationName">PC-7</Data></EventData></Event>'}
+  # Đăng nhập chia sẻ tệp từ ngoài, không phải RDP.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4624</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">an</Data><Data Name="IpAddress">45.9.1.2</Data><Data Name="IpPort">50111</Data><Data Name="LogonType">3</Data><Data Name="WorkstationName">PC-7</Data></EventData></Event>'}
+  # RDP từ ngoài nhưng hỏng: luật dò mật khẩu lo.
+  - no_match: {parser: windows-security, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4625</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Security</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="TargetUserName">an</Data><Data Name="IpAddress">45.9.1.2</Data><Data Name="IpPort">50111</Data><Data Name="LogonType">10</Data><Data Name="WorkstationName">PC-7</Data></EventData></Event>'}

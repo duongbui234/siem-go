@@ -1,0 +1,26 @@
+# Một khoá Run mới trỏ vào thư mục người dùng hay một trình thông dịch: chương trình tự chạy lại sau mỗi lần đăng nhập.
+# Cần Sysmon ghi sự kiện registry (mã 13). Chưa thử trên Windows thật (TD-79).
+id: windows-tu-chay-registry
+version: 1
+name: Chương trình đáng ngờ tự đặt chạy khi đăng nhập
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+kind: realtime
+entity: [device.hostname, user.name]
+requires: [unmapped.TargetObject]
+cooldown: 60m
+technique: [T1547.001]
+ignore_when: 'Phần mềm cài vào thư mục người dùng (trò chuyện, đồng bộ tệp) tự đăng ký chạy khi đăng nhập.'
+suspicious_when: 'Giá trị là một lệnh powershell, mshta hay một tệp trong Temp.'
+query: |
+  class_uid=201002 unmapped.TargetObject =~ "\\CurrentVersion\\Run(Once)?\\"
+  unmapped.Details =~ "\\(AppData|Temp|Users\\Public)\\|powershell|\bcmd(\.exe)?\s+/c|mshta|wscript|cscript|rundll32|regsvr32"
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>13</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="EventType">SetValue</Data><Data Name="Image">C:\Windows\System32\reg.exe</Data><Data Name="TargetObject">HKU\S-1-5-21-1\Software\Microsoft\Windows\CurrentVersion\Run\Updater</Data><Data Name="Details">C:\Users\an\AppData\Roaming\x.exe</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>13</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="EventType">SetValue</Data><Data Name="Image">C:\Windows\System32\reg.exe</Data><Data Name="TargetObject">HKU\S-1-5-21-1\Software\Microsoft\Windows\CurrentVersion\RunOnce\Updater</Data><Data Name="Details">powershell -w hidden -enc SQBFAFgA</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  # Gần giống: khoá Run trỏ vào Program Files.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>13</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="EventType">SetValue</Data><Data Name="Image">C:\Windows\System32\reg.exe</Data><Data Name="TargetObject">HKU\S-1-5-21-1\Software\Microsoft\Windows\CurrentVersion\Run\Updater</Data><Data Name="Details">C:\Program Files\Acme\tray.exe</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  # Đường dẫn AppData nhưng không phải khoá tự chạy.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>13</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="EventType">SetValue</Data><Data Name="Image">C:\Windows\System32\reg.exe</Data><Data Name="TargetObject">HKU\S-1-5-21-1\Software\Acme\LastPath</Data><Data Name="Details">C:\Users\an\AppData\Local\Acme</Data><Data Name="User">CORP\an</Data></EventData></Event>'}

@@ -1,0 +1,27 @@
+# Lệnh sudo mở hẳn một shell root hay dùng một chương trình để thoát ra shell, đặt bit setuid, sửa sudoers. Chỉ thấy
+# lệnh đi qua sudo: việc làm tiếp trong shell đó không vào auth.log.
+id: linux-sudo-shell
+version: 1
+name: Mở shell root hay tự nâng quyền qua sudo
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+kind: realtime
+entity: [source_id, user.name]
+requires: [process.cmd_line, user.name]
+cooldown: 30m
+technique: [T1548.003]
+ignore_when: 'Người quản trị quen dùng "sudo -i" để làm việc: thêm ngoại lệ theo người.'
+suspicious_when: 'Người chạy là tài khoản dịch vụ, hay vừa đăng nhập từ địa chỉ lạ.'
+query: |
+  class_uid=1007 unmapped.sudo_run_as=root
+  process.cmd_line =~ "^(/usr)?/bin/(ba|da|z)?sh(\s+-[a-z]+)*$|^(/usr)?/bin/su(\s+-l?)?(\s+root)?$|\s-exec\s+(/usr)?(/bin/)?(ba)?sh\b|--checkpoint-action=exec=|!/bin/(ba)?sh|pty\.spawn|\bchmod\s+([ug]\+s|[2467][0-7]{3})\s|/etc/sudoers"
+tests:
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/su -'}
+  - match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   www-data : TTY=pts/0 ; PWD=/home/www-data ; USER=root ; COMMAND=/usr/bin/find . -exec /bin/sh ;'}
+  # Gần giống: chạy một script qua bash, không mở shell.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/bash /opt/app/backup.sh'}
+  # Mở shell của một tài khoản không phải root.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=postgres ; COMMAND=/bin/bash'}
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:   deploy : TTY=pts/0 ; PWD=/home/deploy ; USER=root ; COMMAND=/usr/bin/apt update'}

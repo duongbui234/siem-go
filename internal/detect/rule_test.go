@@ -467,7 +467,8 @@ func FuzzParse(f *testing.F) {
 
 // TestShippedRules: luật đi kèm repo đọc được (sai thì jobs của một bản cài mới không khởi động), và giữ lời của
 // ADR-0032: chỉ ba luật có từ trước được cảnh báo ngay, mọi luật thêm sau chỉ ghi nhận. Luật phát hiện nào cũng có mã
-// ATT&CK (F-21) và hai câu cho người trực; luật thử của "siemctl smoke" không phát hiện gì nên được miễn.
+// ATT&CK (F-21) và hai câu cho người trực; luật thử của "siemctl smoke" không phát hiện gì nên được miễn. Danh sách mã ghi
+// rõ để một tệp mất hay đổi tên không qua được lặng lẽ: 30 luật phát hiện và luật thử.
 func TestShippedRules(t *testing.T) {
 	t.Parallel()
 	rules, err := detect.LoadDir("../../content/rules")
@@ -486,10 +487,13 @@ func TestShippedRules(t *testing.T) {
 		}
 	}
 	want := []string{
-		"dang-nhap-duoc-sau-nhieu-lan-hong", "do-mat-khau-siem-go", "do-mat-khau", "do-nhieu-tai-khoan",
-		"ket-noi-ip-xau", "linux-them-tai-khoan", "sudo-khong-duoc-phep", "thu-duong-di", "web-chen-ma", "web-do-mat-khau",
-		"web-lo-tep-bi-mat", "web-quet-duong-dan", "windows-powershell-ma-hoa", "windows-tao-tai-khoan",
-		"windows-them-quan-tri", "windows-xoa-nhat-ky",
+		"dang-nhap-duoc-sau-nhieu-lan-hong", "dns-du-lieu-qua-ten-mien", "do-mat-khau-siem-go", "do-mat-khau",
+		"do-nhieu-tai-khoan", "ket-noi-ip-xau", "linux-sudo-shell", "linux-them-tai-khoan", "linux-xoa-nhat-ky",
+		"ssh-root-tu-internet", "sudo-khong-duoc-phep", "thu-duong-di", "web-chen-ma", "web-do-mat-khau",
+		"web-khai-thac-log4shell", "web-lo-tep-bi-mat", "web-quet-duong-dan", "web-shell", "windows-cai-dich-vu-la",
+		"windows-cong-cu-tai-tep", "windows-doc-lsass", "windows-lenh-dump-lsass", "windows-office-de-tien-trinh",
+		"windows-powershell-ma-hoa", "windows-rdp-tu-internet", "windows-tao-tai-khoan", "windows-tat-phong-ve",
+		"windows-them-quan-tri", "windows-tu-chay-registry", "windows-xoa-ban-sao-luu", "windows-xoa-nhat-ky",
 	}
 	if diff := cmp.Diff(want, ids); diff != "" {
 		t.Errorf("content/rules (-muốn +có):\n%s", diff)

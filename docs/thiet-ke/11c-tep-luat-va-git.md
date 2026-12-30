@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17–20. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
+**Thay đổi 30/12/2026 (ticket 33):** bộ đi kèm lên 30 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 (ticket 20):** khoá `ignore_when`, `suspicious_when` (mục 3.1) hiện trên trang cảnh báo, 12 luật đi kèm mới (mục 3.8); parser ghi `parse_error` mà vẫn đọc ra trường thì mẫu không tính là trượt, và đổi định nghĩa mẫu gần giống (mục 3.7).
 **Thay đổi 30/12/2026 (ticket 18, khớp mã):** `api` tự đọc danh sách luật đi kèm, không nhận từ `app`; `rule diff` chỉ in dòng khác nhau cho luật đang có; sửa tên test.
 **Thay đổi 30/12/2026:** bản đầu.
@@ -182,7 +183,7 @@ Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví
 
 ### 3.8 Luật đi kèm và lời dặn người trực
 
-15 luật trong `content/rules`. Ba luật có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); 12 luật thêm ở ticket 20 đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
+31 tệp trong `content/rules`: 30 luật phát hiện và luật thử `thu-duong-di`. Ba tệp có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); mọi luật thêm sau đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
 
 | Nhóm | `id` | Kêu khi (theo `entity`) |
 |---|---|---|
@@ -197,6 +198,29 @@ Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví
 | Windows | `windows-xoa-nhat-ky`, `windows-tao-tai-khoan` | Sự kiện 1102, 4720 |
 | | `windows-them-quan-tri` | Thêm vào nhóm quản trị, nhận theo SID |
 | | `windows-powershell-ma-hoa` | PowerShell chạy lệnh mã hoá hay tải mã về |
+
+Thêm ở ticket 32 và 33. Trừ luật DNS, tất cả là luật tức thời (`kind: realtime`): một sự kiện đã đủ để kết luận. Luật DNS phải đếm nên theo lịch.
+
+| Nhóm | `id` | Kêu khi (theo `entity`) |
+|---|---|---|
+| Danh sách xấu | `ket-noi-ip-xau` | Sự kiện từ địa chỉ có trong `ip_xau` |
+| Lấy bí mật | `windows-doc-lsass` | Sysmon 10: tiến trình lạ mở `lsass.exe` với quyền đọc |
+| | `windows-lenh-dump-lsass` | Lệnh `comsvcs MiniDump`, `procdump … lsass`, `sekurlsa::` |
+| Phá phòng vệ | `windows-tat-phong-ve` | Lệnh tắt Defender, thêm ngoại lệ, tắt tường lửa |
+| | `windows-xoa-ban-sao-luu` | `vssadmin delete shadows` và họ hàng (mức `critical`) |
+| | `linux-xoa-nhat-ky` | Lệnh `sudo` xoá `/var/log` hay lịch sử lệnh |
+| Giữ chân, chạy mã | `windows-cai-dich-vu-la` | Sự kiện 4697 với đường dẫn hay lệnh đáng ngờ |
+| | `windows-tu-chay-registry` | Sysmon 13: khoá `Run` trỏ vào thư mục người dùng hay trình thông dịch |
+| | `windows-cong-cu-tai-tep` | `certutil`, `bitsadmin`, `mshta`, `regsvr32` tải hay chạy mã từ mạng |
+| | `windows-office-de-tien-trinh` | Word, Excel, Outlook… sinh ra trình thông dịch |
+| Truy cập | `windows-rdp-tu-internet` | 4624 loại 10 từ địa chỉ công khai |
+| | `ssh-root-tu-internet` | root đăng nhập được từ địa chỉ công khai |
+| Leo quyền | `linux-sudo-shell` | `sudo` mở shell root, đặt setuid, sửa sudoers |
+| Web | `web-shell` | Tệp mã trong thư mục tải lên trả 200 |
+| | `web-khai-thac-log4shell` | Chuỗi tra cứu JNDI trong dòng access log |
+| Đưa dữ liệu ra | `dns-du-lieu-qua-ten-mien` | Từ 20 lượt hỏi tên có nhãn từ 40 ký tự trong 10 phút |
+
+**Nguồn và giấy phép:** mọi luật do dự án tự viết (`author: siem-go`, MIT), từ mô tả kỹ thuật công khai của MITRE ATT&CK và tên trường trong tài liệu của Microsoft, OpenSSH, sudo. Không chép luật của nano hay của SigmaHQ. Mã ATT&CK theo bản hiện hành (tra ngày 30/12/2026): `T1685`, `T1685.005`, `T1685.006`, `T1686` thay cho `T1562.001`, `T1070.001`, `T1070.002`, `T1562.004` đã thu hồi; `windows-xoa-nhat-ky` lên bản 2 vì vậy.
 
 **Trang cảnh báo** hiện hai câu `ignore_when`, `suspicious_when` dưới "Vì sao", cho người có quyền `rules.read`; vai trò chỉ xem không có quyền đó nên không thấy. Hai câu đọc từ bản luật **đang lưu**, không phải bản đã dựng cảnh báo: sửa lời dặn là để mọi cảnh báo đang mở được hưởng. Hai số bản khác nhau thì trang nói ra. Không đọc được luật thì trang vẫn mở, kèm một câu. Hai câu không nằm trong JSON của REST (`json:"-"`): ai cần thì đọc trong `source` của luật, nên hợp đồng API không đổi.
 

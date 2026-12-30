@@ -1,6 +1,6 @@
 # Sự kiện 1102. Chưa thử trên máy Windows thật (TD-79).
 id: windows-xoa-nhat-ky
-version: 1
+version: 2
 name: Nhật ký Security của Windows bị xoá
 author: siem-go
 license: MIT
@@ -9,7 +9,7 @@ mode: record
 every: 1m
 window: 5m
 entity: [device.hostname, user.name]
-technique: [T1070.001]
+technique: [T1685.005]
 ignore_when: 'Người quản trị dọn máy theo yêu cầu có ghi lại.'
 suspicious_when: 'Gần như luôn đáng ngờ, nhất là khi trước đó có đăng nhập từ địa chỉ lạ hay tài khoản mới.'
 query: |

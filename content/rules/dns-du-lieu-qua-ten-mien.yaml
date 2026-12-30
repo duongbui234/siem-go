@@ -1,0 +1,27 @@
+# Nhiều câu hỏi DNS có một nhãn dài bất thường trong mười phút từ cùng một máy: cách đưa dữ liệu ra qua DNS. Đếm số
+# lượt hỏi nên là luật theo lịch. Cần Sysmon ghi sự kiện DNS (mã 22). Ngưỡng 20 và 40 ký tự chưa đo trên mạng thật
+# (TD-93). Chưa thử trên Windows thật (TD-79).
+id: dns-du-lieu-qua-ten-mien
+version: 1
+name: Nhiều tên miền dài bất thường từ một máy
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+every: 1m
+window: 10m
+entity: [device.hostname]
+requires: [unmapped.QueryName]
+technique: [T1048.003, T1071.004]
+ignore_when: 'Phần mềm diệt mã độc hay CDN hỏi tên có mã băm: thêm ngoại lệ theo đuôi tên miền.'
+suspicious_when: 'Cùng một đuôi tên miền lạ, phần đầu đổi liên tục, chương trình hỏi nằm trong thư mục tạm.'
+query: |
+  class_uid=4003 unmapped.QueryName =~ "(^|\.)[a-z0-9_=-]{40,}\."
+  | stats count() as lan by device.hostname
+  | where lan >= 20
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName">4d5a90000300000004000000ffff0000b8000000000000004000.exfil.example</Data><Data Name="QueryStatus">0</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  - match: {parser: windows, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-02</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName">a.4d5a90000300000004000000ffff0000b8000000000000004000.t.example</Data><Data Name="QueryStatus">0</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  # Gần giống: tên nhiều tầng nhưng nhãn nào cũng ngắn.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName">a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.u.v.w.x.y.z.example.com</Data><Data Name="QueryStatus">0</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName">www.example.com</Data><Data Name="QueryStatus">0</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
