@@ -133,6 +133,32 @@ type Commit func(ctx context.Context, f func(pgx.Tx) error) error
 
 Dòng cuối ban đầu **không** đỏ. Trong đúng lượt phát hành bản mới, danh sách cần giữ được đọc **trước** khi đổi, nên bản cũ vẫn còn tên trong đó; chỉ lượt **sau** mới xoá. Bài thử thiếu lượt sau đó, nên đã thêm một lượt `publish`. Bài học: thử làm hỏng là để kiểm chính bài test.
 
+`SwapDuringQuery` còn hỏng thêm một lần, trên CI. Bản đầu hãm ClickHouse cho câu chạy chậm rồi phát hành trong lúc đó. Trên máy viết mã thì xanh, trên máy CI đang tải thì câu xong trước khi phát hành xong. Đo lại: cùng một mức hãm, câu kéo dài từ 3 tới 20 giây. Bản hiện tại không đoán giờ nữa, chỉ chạy câu trên bản cũ **lặp liên tục** cho tới khi phát hành xong:
+
+```go
+go func() {
+	for {
+		table, err := w.run(t.Context(), store, old)
+		all = append(all, outcome{table, err})
+		if len(all) == 1 {
+			close(started)        // lần đầu xong: báo cho bài biết vòng đã chạy
+		}
+		select {
+		case <-stop:              // phát hành xong
+		case <-t.Context().Done(): // bài hỏng ở chỗ khác, đừng quay mãi
+		default:
+			if err == nil {
+				continue          // chưa ai bảo dừng: chạy tiếp
+			}
+		}
+		done <- all               // chỉ goroutine này đụng "all"; trao qua kênh, không cần mutex
+		return
+	}
+}()
+```
+
+Bài test dựa vào "cái này chắc lâu hơn cái kia" là bài sẽ đỏ vào lúc bận nhất. Đồng bộ bằng kênh thì không.
+
 Bạn thử: trong `Publisher.Step`, đổi `case c.current && …` thành `case false && …` rồi chạy `TestLookup_PublishReconciles`.
 
 ## 6. Tự kiểm

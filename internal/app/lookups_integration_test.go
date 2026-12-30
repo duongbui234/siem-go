@@ -479,42 +479,53 @@ func TestLookup_SwapDuringQuery(t *testing.T) {
 	store := w.events(t, "siem_search")
 	const q = "class_uid=3002 | lookup xau src_endpoint.ip as x | stats count by x.nguon"
 	old := w.bind(t, q)
-
-	type outcome struct {
-		table query.Table
-		err   error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		table, err := w.run(chtest.Throttle(t.Context(), 500), store, old) // khoảng tám giây
-		done <- outcome{table, err}
-	}()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if len(w.admin(t, "SELECT query_id FROM system.processes WHERE current_database = currentDatabase() AND user = 'siem_search'")) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("câu chưa bắt đầu chạy")
-		}
-	}
-	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,moi\n")
-	w.publish(t)
-	select {
-	case <-done:
-		t.Fatal("câu đã xong trước khi bản mới phát hành: bài không thử được gì")
-	default:
-	}
 	check := func(got query.Table, source, path string) {
 		t.Helper()
 		if want := []string{source + "|" + fmt.Sprint(n)}; !slices.Equal(sorted(got), want) || got.Path != path {
 			t.Errorf("kết quả %v ở %q, muốn %v ở %q", sorted(got), got.Path, want, path)
 		}
 	}
-	during := <-done
-	if during.err != nil {
-		t.Fatalf("câu đang chạy lúc đổi bảng hỏng: %v", during.err)
+
+	// Câu trên bản cũ chạy lặp liên tục trong lúc bản mới được phát hành, nên chắc chắn có câu chạy chồng lên các bước
+	// phát hành mà bài không phải đoán một câu kéo dài bao lâu (phép hãm của ClickHouse không đủ đều để dựa vào).
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,moi\n")
+	type outcome struct {
+		table query.Table
+		err   error
 	}
-	check(during.table, "cu", query.PathClickHouse)
+	started, stop, done := make(chan struct{}), make(chan struct{}), make(chan []outcome, 1)
+	go func() {
+		var all []outcome
+		for {
+			table, err := w.run(t.Context(), store, old)
+			all = append(all, outcome{table, err})
+			if len(all) == 1 {
+				close(started)
+			}
+			select {
+			case <-stop:
+			case <-t.Context().Done(): // bài đã hỏng ở chỗ khác: đừng quay mãi
+			default:
+				if err == nil {
+					continue
+				}
+			}
+			done <- all
+			return
+		}
+	}()
+	<-started
+	w.publish(t)
+	close(stop)
+	for _, during := range <-done {
+		if during.err != nil {
+			t.Fatalf("câu đang chạy lúc đổi bảng hỏng: %v", during.err)
+		}
+		check(during.table, "cu", query.PathClickHouse)
+	}
+	if got, want := w.state(t, "xau"), []string{"1:ready", "2:ready*"}; !slices.Equal(got, want) {
+		t.Errorf("các bản sau khi đổi = %v, muốn %v", got, want)
+	}
 	// Nhịp kế tiếp của lookup-publish: bản cũ đã bị thay, nhưng chưa quá một giờ nên không được xoá.
 	w.publish(t)
 	check(w.answer(t, store, w.bind(t, q)), "moi", query.PathClickHouse)
