@@ -444,7 +444,8 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `
 | Bộ đọc nối | 3 | Lỗi biên dịch |
 | Phần tử `split_array`; trường ngoài mảng | 1.000; 4 KiB | Cả dòng một Base Event, `split_limit` |
 | Bản ghi gom trước khi ghi ra Kafka | 10.000 | Ghi khúc đó rồi đi tiếp |
-| Zip SigmaHQ: cỡ, số mục, một mục | 16 MiB, 10.000, 64 KiB | `sigma.Load` lỗi; kho trống kèm câu báo, phần còn lại chạy |
+| Zip SigmaHQ: cỡ, số mục | 16 MiB, 10.000 | `sigma.Load` lỗi; kho trống kèm câu báo, phần còn lại chạy |
+| Zip SigmaHQ: một mục | 64 KiB | Bỏ riêng mục đó kèm lý do, không đọc quá trần; các mục khác vẫn nạp |
 | Câu dịch ra | 8 KiB (trần sẵn có) | Không dịch |
 | Luật tức thời (LLD 12): đang bật; kể cả nháp | 2.000; 4.000 | Thêm từ kho bị từ chối, nói trần nào |
 | `field_seen`: trường một nhóm; cả bảng | 512; 200.000 dòng | Trường thừa không ghi, mở sự cố `field-seen-full` |
@@ -543,7 +544,7 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 - T-84 chưa có biện pháp.
 - Tỉ lệ 80% mới đo cho `process_creation` (99,2%); các loại khác đo ở ticket 44, dưới ngưỡng thì việc là thêm ánh xạ.
 - Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy. Một tên sai thì luật vẫn dịch được và không bao giờ kêu; bảng tên có dấu cách của `windefend` là chỗ đã gặp.
-- Bản SigmaHQ đã ghim có một luật 295 KB (`driver_load_win_vuln_drivers.yml`), quá trần 64 KiB một mục của mục 5. Ticket 44 phải quyết: bỏ riêng mục đó kèm lý do, hay nâng trần. Để nguyên thì `sigma.Load` lỗi và kho trống.
+- Bản SigmaHQ đã ghim có một luật 295 KB (`driver_load_win_vuln_drivers.yml`), quá trần 64 KiB một mục của mục 5. Chốt ngày 30/12/2026: bỏ riêng mục đó kèm lý do và giữ trần; nâng trần không cứu được vì câu dịch ra cũng vượt trần 8 KiB của một câu. Cái mất: kho đi kèm không có luật bắt driver dễ bị lợi dụng theo băm; muốn có thì phải viết luật tra bảng.
 - Parser Windows chưa thử trên máy Windows thật (TD-79); số 4688 là đổi từ mẫu Sysmon.
 - Dạng header của pfSense và giờ của FortiGate: ticket 40 kiểm.
 - Bộ dịch không có bộ tham chiếu để so.

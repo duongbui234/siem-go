@@ -15,3 +15,4 @@
 - [ ] `TestSigma_ReasonForEverySkip`: dịch cộng bỏ bằng tổng
 - [ ] Dịch được ít nhất 80% luật thuộc loại log đã có parser; dưới thì build đỏ
 - [ ] In tỉ lệ luật kêu đúng trên mẫu thật
+- [ ] Mục zip quá 64 KiB bị bỏ riêng kèm lý do, kho vẫn nạp (LLD 13 mục 5); `driver_load_win_vuln_drivers.yml` là mục đó, ghi cái mất vào sổ nợ
