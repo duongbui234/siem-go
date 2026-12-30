@@ -95,6 +95,8 @@ linters:
               desc: "chỉ dùng trong test integration: nó cầm khoá chủ của lab và xoá được mọi thứ"
             - pkg: github.com/duongbui234/siem-go/internal/lookup/lookuptest
               desc: "chỉ dùng trong test: nó cho bản bảng tra chạy mà không chép xuống kho"
+            - pkg: github.com/duongbui234/siem-go/internal/platform/egress/egresstest
+              desc: "chỉ dùng trong test: nó là bộ phân giải tên của kẻ tấn công"
         platform:
           files: ["**/internal/platform/**", "**/internal/ids/**"]
           list-mode: lax

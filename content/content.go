@@ -20,3 +20,9 @@ var Dashboards embed.FS
 //
 //go:embed lookups/*.yaml
 var Lookups embed.FS
+
+// Feeds là tệp khai các danh sách tải, dưới thư mục feeds/ (LLD 12 mục 3.11). Tệp chỉ khai nguồn và điều khoản; dữ liệu
+// của danh sách không đóng kèm (ADR-0032), và danh sách tắt cho tới khi người vận hành bật.
+//
+//go:embed feeds/*.yaml
+var Feeds embed.FS

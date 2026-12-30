@@ -1,6 +1,6 @@
 # 32: Bật một danh sách IP xấu và tải nó an toàn
 
-**Status:** ready-for-agent
+**Status:** needs-info
 **Loại:** feat
 **Khu vực:** lookup, web, content
 **Thiết kế:** mục 3B.5; T-36, T-37; G3B-9 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -16,3 +16,9 @@
 - [ ] `TestFeed_SSRF_T37`: năm kiểu địa chỉ trỏ vào trong, kể cả chuyển hướng và đổi IP giữa hai lần hỏi
 - [ ] Khoá API của nguồn nằm trong kiểu `Secret`
 - [ ] Trang sức khoẻ ghi "chưa có dữ liệu" khi luật cần mà danh sách trống
+
+## Comments
+
+30/12/2026: phần tải và kiểm đã có (`internal/lookup/feed.go`, LLD 12 mục 3.11.1), với `TestFeed_Poisoned_T36` và `TestFeed_SSRF_T37`. Phần còn lại (mục 3.11.2: ghép vào bảng, bật trên web và `siemctl`, cảnh báo chép dòng đã khớp, sức khoẻ, báo động) **chờ ddevtk duyệt ADR-0056**, nên chưa ô nào ở trên được đánh dấu xong: cả bốn cần đường chạy thật.
+
+Khác với ticket: abuse.ch chưa khai được. Danh sách IP của họ đã ngừng hay đang trống; URLhaus và ThreatFox cần khoá mới xem được định dạng (ADR-0056).

@@ -329,9 +329,27 @@ CREATE FUNCTION siem.lookup_ready(name, version) RETURNS boolean SECURITY DEFINE
 
 ### 3.11 Danh sách tải (ticket 32)
 
-- Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Chỉ `https`.
-- Đi qua `platform/egress` với một `Client` **riêng, `Allow` rỗng**: danh sách `egress.allow` dành cho webhook do người vận hành khai, không được mở đường cho địa chỉ tải người dùng web đặt. Tự theo tối đa 3 chuyển hướng, mỗi bước qua phép kiểm của `egress` (T-37). Thân tối đa 100 MB, 60 giây.
-- Từ chối bản mới (giữ bản cũ, báo động): lỗi, rỗng, mất quá nửa số dòng, dải IPv4 rộng hơn /8 hay IPv6 rộng hơn /32, dải nội bộ (T-36). Spamhaus tải nhiều nhất mỗi giờ một lần; khoá abuse.ch kiểu `Secret`.
+Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Mục 3.11.1 đã có mã; mục 3.11.2 chờ [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md).
+
+#### 3.11.1 Tải và kiểm một tệp (`lookup.Feed.Fetch`)
+
+- **Khai:** `content/feeds/<tên>.yaml`: `name`, `title`, `author`, `license` (của tệp khai, không phải của dữ liệu), `table` (bảng đích), `url`, `format`, `every`, `terms_url`, `terms` (tóm tắt bằng lời của mình), `attribution`. Người dùng không khai được URL. Bản này có `spamhaus_drop` và `spamhaus_dropv6`, cùng `format: spamhaus-jsonl`, `table: ip_xau`, `every: 24h` (trang của Spamhaus xin không tải quá một lần mỗi ngày).
+- **Đường đi:** chỉ `https`, qua `platform/egress` với một `Client` riêng, `Allow` rỗng, hạn 60 giây: danh sách `egress.allow` là của webhook do người vận hành khai, không được mở đường cho địa chỉ tải. Tự theo nhiều nhất 3 chuyển hướng, mỗi bước vẫn qua `egress` và vẫn `https` (T-37). Thân tối đa 100 MB sau giải nén. Chỉ nhận 200. Câu lỗi không mang URL, vì khoá của nguồn sau này nằm trong đường dẫn.
+- **`spamhaus-jsonl`:** mỗi dòng một đối tượng JSON; dòng dải mang `cidr`; dòng cuối `type: metadata` mang `records`, `timestamp`, `copyright`. Thiếu dòng cuối, hay số dải khác `records`, là tệp bị đứt giữa đường.
+- **Kiểm (T-36), hỏng một chỗ là bỏ cả tệp:** không dải nào; quá một triệu dải; dải IPv4 rộng hơn `/8`, IPv6 rộng hơn `/24`; dải chạm mạng riêng, loopback, link-local, CGNAT, multicast hay dành riêng; số dải dưới một nửa bản được nhận gần nhất. Dải dành cho tài liệu (`203.0.113.0/24`…) không bị từ chối: chúng không trỏ tới máy nào.
+- **`/24` cho IPv6:** bản trước của mục này ghi `/32`. Tệp DROP IPv6 thật ngày 30/12/2026 có 19 dải `/29` trong 91, nên `/32` làm danh sách đó không bao giờ được nhận.
+- **Lý do từ chối** là một mã cố định (`fetch`, `too-large`, `bad-line`, `truncated`, `empty`, `too-many-rows`, `range-too-wide`, `internal-range`, `shrunk`), để việc nền, sự cố và trang web nói cùng một thứ.
+
+#### 3.11.2 Phát hành, bật và cảnh báo (chờ ADR-0056)
+
+- **Việc `feed-download` ở `jobs`**, nhịp một phút: danh sách đang bật mà lần kiểm cuối đã quá `every` (lần trước hỏng thì sau một giờ).
+- **Ghép:** bản được nhận của mỗi danh sách cất ở `siem.feeds`. Bảng đích là ghép của mọi danh sách đang bật: khoá trùng gộp `nguon`; `ngay_them` chép từ bản bảng đang chạy khi khoá đã có, không thì ngày hôm nay (UTC). Ghi bằng `siem.lookup_load_feed`; từ đó đi đúng đường `lookup-publish` của mọi bảng.
+- **Tắt** một danh sách: ghép lại không có nó; bảng có thể còn 0 dòng.
+- **Báo động:** tệp bị từ chối vì nội dung thì sự cố `feed-rejected:<tên>` ngay; không tải được ba lần liền thì `feed-failed:<tên>`; hết khi nhận được bản mới.
+- **Trang và lệnh:** danh sách, điều khoản, ghi công kèm ngày và dòng bản quyền của tệp, nút bật (bắt tích đã đọc), ô "chuyển luật dùng danh sách này sang cảnh báo" chọn sẵn; `siemctl feed list|enable|disable|key`.
+- **Luật đi kèm** `ket-noi-ip-xau` (`realtime`, chế độ thử).
+- **Sức khoẻ:** luật đang bật tra một bảng 0 dòng thì ghi "chưa có dữ liệu".
+- **Đã loại:** một danh sách mang nhiều URL (phép "mất quá nửa" trên tổng bỏ lọt một tệp rỗng); người dùng tự khai URL (chưa ai cần; nạp CSV bằng cron vẫn được).
 
 ## 4. Gói và chiều phụ thuộc
 
@@ -444,6 +462,6 @@ ddevtk chốt ngày 30/12/2026:
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 
-Chờ ddevtk: [ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md), quyền xoá dòng của bản đã bỏ trong `lookup_rows` (TD-97), cần trước ticket 32.
+Chờ ddevtk: [ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md), quyền xoá dòng của bản đã bỏ trong `lookup_rows` (TD-97), cần trước khi bật danh sách tải đầu tiên; [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md), phần còn lại của ticket 32 (mục 3.11.2).
 
 Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86); số tín hiệu đã bỏ (`rule_gaps.dropped`) chưa hiện ở API và trang web (thêm trường là đổi hợp đồng API, cần ADR); đổi một luật từ theo lịch sang tức thời không ghi khoảng hở cho quãng từ lần chạy cuối tới lúc `matcher` nạp bản mới (dưới một chu kỳ cộng vài giây).

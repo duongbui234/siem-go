@@ -1,8 +1,6 @@
 package egress_test
 
 import (
-	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -14,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
-
 	"github.com/duongbui234/siem-go/internal/platform/egress"
+	"github.com/duongbui234/siem-go/internal/platform/egress/egresstest"
 )
 
 // get gọi url bằng client c; trả mã trạng thái và lỗi.
@@ -97,45 +94,6 @@ func listen(t *testing.T) (addr string, hits *atomic.Int32) {
 	return l.Addr().String(), hits
 }
 
-// rebinding là một bộ phân giải tên của kẻ tấn công: lần hỏi đầu trả một địa chỉ công cộng, từ lần thứ hai trả 127.0.0.1.
-func rebinding() *net.Resolver {
-	var asked atomic.Int32
-	return &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
-		client, server := net.Pipe()
-		go func() {
-			defer func() { _ = server.Close() }()
-			// Kết nối không phải gói tin thì Go gửi DNS kiểu TCP: hai byte độ dài đứng trước.
-			head := make([]byte, 2)
-			if _, err := io.ReadFull(server, head); err != nil {
-				return
-			}
-			raw := make([]byte, int(head[0])<<8|int(head[1]))
-			if _, err := io.ReadFull(server, raw); err != nil {
-				return
-			}
-			var m dnsmessage.Message
-			if m.Unpack(raw) != nil || len(m.Questions) == 0 {
-				return
-			}
-			q := m.Questions[0]
-			m.Response, m.Additionals = true, nil
-			if q.Type == dnsmessage.TypeA {
-				ip := [4]byte{93, 184, 215, 14}
-				if asked.Add(1) > 1 {
-					ip = [4]byte{127, 0, 0, 1}
-				}
-				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class}, Body: &dnsmessage.AResource{A: ip}}}
-			}
-			out, err := m.Pack()
-			if err != nil {
-				return
-			}
-			_, _ = server.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(out))), out...)) //nolint:gosec // G115: câu trả lời vài chục byte
-		}()
-		return client, nil
-	}}
-}
-
 // TestEgress_NameChangesAddress_T37: tên miền trỏ ra ngoài ở lần hỏi đầu, rồi về máy này ở lần nối. Kiểm tên trước rồi mới nối thì lọt; kiểm đúng địa chỉ sắp nối thì không, và không gói tin nào tới nơi.
 func TestEgress_NameChangesAddress_T37(t *testing.T) {
 	t.Parallel()
@@ -144,8 +102,8 @@ func TestEgress_NameChangesAddress_T37(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dns := rebinding()
-	if first, err := dns.LookupHost(t.Context(), "hook.vi-du.test"); err != nil || len(first) != 1 || first[0] != "93.184.215.14" {
+	dns := egresstest.Rebinding()
+	if first, err := dns.LookupHost(t.Context(), "hook.vi-du.test"); err != nil || len(first) != 1 || first[0] != egresstest.Public {
 		t.Fatalf("lần hỏi đầu: %v, %v", first, err)
 	}
 	c := egress.New(egress.Config{Resolver: dns})

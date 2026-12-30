@@ -1,0 +1,15 @@
+# Dải IPv4 bị chiếm hay do tội phạm thuê, theo Spamhaus. Tệp này chỉ khai nguồn: không có dữ liệu, và danh sách tắt cho tới
+# khi bạn đọc điều khoản và bật. Trang của Spamhaus xin không tải quá một lần mỗi ngày.
+name: spamhaus_drop
+title: Spamhaus DROP (IPv4)
+author: siem-go
+license: MIT
+table: ip_xau
+url: https://www.spamhaus.org/drop/drop_v4.json
+format: spamhaus-jsonl
+every: 24h
+terms_url: https://www.spamhaus.org/drop/terms/
+terms: >-
+  Spamhaus phát miễn phí, cho mọi cỡ và loại tổ chức. Dùng trong sản phẩm thì phải ghi công The Spamhaus Project và giữ
+  ngày cùng dòng bản quyền đi với dữ liệu. Đọc điều khoản ở liên kết trước khi bật.
+attribution: Danh sách DROP của The Spamhaus Project (spamhaus.org)
