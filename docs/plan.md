@@ -2,7 +2,7 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
-**Thay đổi 30/12/2026 (2):** mã đợt A và phần đầu đợt B của 3B đã vào `main`: ticket 02 tới 06, 08, 09, 11 tới 23, 25 tới 27, 29, 30 và 35; [ticket 28](../.scratch/giai-doan-3b/issues/28-matcher-ngat-luat-hong.md) còn một phép đo. Đợt A còn 07, rồi 24 bật trên bản cài hằng ngày. Chờ ddevtk duyệt [ADR-0050 tới 0053](adr/README.md); 07 và 36 chờ 0050, 31 trở đi chờ 0052.
+**Thay đổi 30/12/2026 (2):** mã đợt A và phần đầu đợt B của 3B đã vào `main`: ticket 01 tới 06, 08, 09, 11 tới 23, 25 tới 27, 29, 30 và 35; [ticket 28](../.scratch/giai-doan-3b/issues/28-matcher-ngat-luat-hong.md) còn một phép đo. Đợt A còn 07, rồi 24 bật trên bản cài hằng ngày. Chờ ddevtk duyệt [ADR-0050 tới 0053](adr/README.md); 07 và 36 chờ 0050, 31 trở đi chờ 0052.
 
 **Thay đổi 30/12/2026:** grill 3B xong, [kết quả ở mục 9 của kế hoạch 3B](ke-hoach/giai-doan-3b.md#9-câu-cần-chốt-khi-grill): theo cả 12 đề nghị. ddevtk chọn viết 3B trong khi các bài thử của 3A để làm sau. Việc kế: [spec và 52 ticket của 3B](../.scratch/giai-doan-3b/spec.md), rồi LLD của đợt A.
 

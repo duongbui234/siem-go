@@ -467,7 +467,11 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 
 ## 11. Nợ và việc còn mở
 
-- Phép thử 6 (UDP ở mạng máy chủ) và 7 (GeoIP) làm trước mục 3B.10 và 3B.3.
+- Phép thử 6 (UDP ở mạng máy chủ), làm được nửa một máy ngày 30/12/2026: tiến trình nghe UDP ở mạng máy chủ, gói gửi từ một container ở mạng bridge, địa chỉ nguồn đọc được là địa chỉ của container (`172.17.0.4`), không qua NAT. **Chưa thử:** gói từ máy thứ hai, và `ufw` có chặn được cổng nhận không.
+- Phép thử 7 (GeoIP): số đo ở [LLD 11d](11d-geoip.md).
+- Khác kế hoạch mục 3B.1, dời sang ticket sau:
+  - `split_array` và `TestDecl_DottedKeyConflict` (ca nano 3) sang ticket 39, vì cần bộ đọc `json` mà đợt A không parser nào dùng. Cái mất tới khi đó: một dòng gói nhiều sự kiện trong một mảng vẫn là một sự kiện.
+  - Báo động khi giờ không kèm múi lệch giờ nhận từ 30 phút (nửa sau của `TestDecl_NaiveTime`, ca nano 23) sang ticket 36. Cái mất tới khi đó: nguồn khai sai múi giờ thì sự kiện lệch giờ mà không có tin báo.
 - ADR cho giá trị "đọc được, chưa có lớp" (TD-39) viết ở ticket 07.
 - Không đếm số dòng bị che theo nguồn: `siem.masked` nằm trong từng sự kiện nên tìm được.
 - Trần 5.000 lệnh đo ngày 30/12/2026: một regex 1.000 lệnh mất 2,4 s trên dòng 256 KiB, 2.000 lệnh mất 4,4 s. Ở trần, một dòng 256 KiB được dựng riêng để hại vẫn tốn hàng chục giây. Người thêm được parser là người vận hành máy, nên trần nhằm chặn lỗi vô ý.
