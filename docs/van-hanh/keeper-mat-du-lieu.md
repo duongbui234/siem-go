@@ -30,7 +30,7 @@ Mong đợi: danh sách có `keeper`. Lỗi kết nối Keeper thì sửa cấu 
 SELECT table, is_readonly, zookeeper_exception FROM system.replicas WHERE database = 'siem' ORDER BY table
 ```
 
-Mong đợi khi có sự cố này: `events`, `install`, `schema_migrations` đều `is_readonly = 1`, và `zookeeper_exception` nói `No node`.
+Mong đợi khi có sự cố này: `events`, `install`, `lookup_rows`, `schema_migrations` đều `is_readonly = 1`, và `zookeeper_exception` nói `No node`. Thấy bảng chỉ đọc nào không có trong bước 3 thì thêm hai câu cùng dạng cho nó.
 
 ## Bước 3: Dựng lại mục của từng bảng trong Keeper
 
@@ -41,6 +41,8 @@ SYSTEM RESTART REPLICA siem.events;
 SYSTEM RESTORE REPLICA siem.events;
 SYSTEM RESTART REPLICA siem.install;
 SYSTEM RESTORE REPLICA siem.install;
+SYSTEM RESTART REPLICA siem.lookup_rows;
+SYSTEM RESTORE REPLICA siem.lookup_rows;
 SYSTEM RESTART REPLICA siem.schema_migrations;
 SYSTEM RESTORE REPLICA siem.schema_migrations;
 ```

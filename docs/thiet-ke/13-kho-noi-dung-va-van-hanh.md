@@ -381,7 +381,7 @@ Hai nửa: nửa trên máy chủ, và `siemctl doctor -inside -json` chạy m�
 | Đĩa (in đầu tiên) | trống dưới 20% | dưới 10% |
 | Docker, từng container | đang khởi động; tự khởi động lại từ 3 lần, lần cuối trong 24 giờ | thiếu, không chạy, không khoẻ |
 | Kafka: tới được, đủ topic, nhóm đọc không đứng | nhóm đứng (còn bản ghi chờ mà 5 giây sau chưa nhích), hay chờ quá 10.000 bản ghi | không tới được, thiếu topic |
-| ClickHouse | việc `disk-check` đang thấy đĩa sẽ đầy trong vài ngày | không tới được, bản sao chỉ đọc |
+| ClickHouse | việc `disk-check` đang thấy đĩa sẽ đầy trong vài ngày | không tới được, bản sao chỉ đọc ở database của bản cài |
 | PostgreSQL | lược đồ **mới hơn** bản đang chạy (đúng như sau khi quay lui) | không tới được, lược đồ thiếu |
 | `/readyz` của siem-go | có target đang tự ngừng nhận việc | không 200 |
 | Chứng chỉ (cửa nhận, web, CA) | còn dưới 30 ngày | hết hạn |

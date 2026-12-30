@@ -100,3 +100,37 @@ func TestDoctorInside(t *testing.T) {
 		t.Errorf("hai lượt với hệ hỏng mất %s: phép treo phải bị cắt ở 10 giây", took)
 	}
 }
+
+// loseReplica làm một bảng nhân bản thành chỉ đọc như khi Keeper mất mục của nó: gỡ bảng, xoá nhánh Keeper, gắn lại.
+// Lúc dọn, nó dựng lại mục đó trước khi database bị xoá (Cleanup chạy ngược thứ tự đăng ký), để việc xoá không vướng
+// bảng chỉ đọc. Mọi lỗi là t.Fatalf.
+func loseReplica(t *testing.T, db, table string) {
+	t.Helper()
+	testkit.ClickHouseExec(t, "DETACH TABLE "+db+"."+table)
+	testkit.ClickHouseExec(t, "SYSTEM DROP REPLICA 'r1' FROM ZKPATH '/clickhouse/tables/01/"+db+"/"+table+"'")
+	testkit.ClickHouseExec(t, "ATTACH TABLE "+db+"."+table)
+	t.Cleanup(func() {
+		testkit.ClickHouseExec(t, "SYSTEM RESTART REPLICA "+db+"."+table)
+		testkit.ClickHouseExec(t, "SYSTEM RESTORE REPLICA "+db+"."+table)
+	})
+}
+
+// TestDoctorInside_ReadOnlyOnlyOwnDatabase: bảng chỉ đọc ở database khác trên cùng máy chủ ClickHouse không làm doctor
+// đỏ, còn ở database của bản cài thì đỏ và đếm đúng. Bài giữ cho doctor khỏi đếm cả máy chủ, điều từng làm nó đỏ oan khi
+// một bài thử khác cố ý làm hỏng Keeper của database riêng.
+func TestDoctorInside_ReadOnlyOnlyOwnDatabase(t *testing.T) {
+	t.Parallel()
+	pg, db, prefix := testkit.MigratedPostgres(t), chtest.Database(t), topicPrefix(t)
+	env := migrateEnv(prefix, db, pg)
+
+	loseReplica(t, chtest.Database(t), "install")
+	if got := inside(t, env)[installer.CheckClickHouse]; got == "" || strings.HasPrefix(got, "đỏ") {
+		t.Errorf("database khác có bảng chỉ đọc: clickhouse = %q, muốn không đỏ", got)
+	}
+
+	loseReplica(t, db, "install")
+	want := "đỏ: 1 bảng nhân bản đang chỉ đọc"
+	if got := inside(t, env)[installer.CheckClickHouse]; !strings.HasPrefix(got, want) {
+		t.Errorf("database của bản cài có bảng chỉ đọc: clickhouse = %q, muốn bắt đầu bằng %q", got, want)
+	}
+}

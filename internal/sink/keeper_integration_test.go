@@ -38,16 +38,20 @@ func runbookSQL(t *testing.T, db string) [][]string {
 	return blocks
 }
 
-// loseKeeper làm Keeper quên mọi bảng của database db, như mất thư mục coordination, mà không
-// đụng tới bảng của bài khác đang chạy trên cùng máy chủ: gỡ bảng, xoá nhánh Keeper của nó, gắn
-// lại. Bảng lên ở trạng thái chỉ đọc.
-func loseKeeper(t *testing.T, db string) {
+// loseKeeper làm Keeper quên mọi bảng của database db, như mất thư mục coordination, mà không đụng tới bảng của bài
+// khác đang chạy trên cùng máy chủ: gỡ bảng, xoá nhánh Keeper của nó, gắn lại. Bảng lên ở trạng thái chỉ đọc. Danh sách
+// bảng hỏi thẳng ClickHouse chứ không chép tay: thêm một bảng nhân bản mà quên runbook thì bước 4 của runbook còn thấy
+// bảng chỉ đọc và bài đỏ. Trả số bảng đã làm quên. Mọi lỗi là t.Fatalf.
+func loseKeeper(t *testing.T, db string) int {
 	t.Helper()
-	for _, table := range []string{"events", "install", "schema_migrations"} {
+	tables := strings.Fields(testkit.ClickHouseExec(t,
+		"SELECT name FROM system.tables WHERE database = '"+db+"' AND engine LIKE 'Replicated%' ORDER BY name"))
+	for _, table := range tables {
 		testkit.ClickHouseExec(t, "DETACH TABLE "+db+"."+table)
 		testkit.ClickHouseExec(t, "SYSTEM DROP REPLICA 'r1' FROM ZKPATH '/clickhouse/tables/01/"+db+"/"+table+"'")
 		testkit.ClickHouseExec(t, "ATTACH TABLE "+db+"."+table)
 	}
+	return len(tables)
 }
 
 // Keeper mất dữ liệu giữa chừng: sink không ghi được và không nhích offset; làm theo runbook thì
@@ -59,14 +63,14 @@ func TestSink_KeeperLostThenRestored_INV11(t *testing.T) {
 	w.produce(0, 100, root)
 	w.drained(60 * time.Second)
 
-	loseKeeper(t, w.db)
+	lost := loseKeeper(t, w.db)
 	blocks := runbookSQL(t, w.db)
 	if len(blocks) != 4 {
 		t.Fatalf("runbook có %d khối sql, muốn 4 (tìm bảng chỉ đọc, dựng lại, đếm chỉ đọc, đếm sự kiện)", len(blocks))
 	}
 	find, restore, check, total := blocks[0], blocks[1], blocks[2], blocks[3]
-	if got := testkit.ClickHouseExec(t, find[0]); strings.Count(got, "\t1\t") != 3 {
-		t.Fatalf("bước 2 trả %q, muốn cả ba bảng chỉ đọc", got)
+	if got := testkit.ClickHouseExec(t, find[0]); lost == 0 || strings.Count(got, "\t1\t") != lost {
+		t.Fatalf("bước 2 trả %q, muốn cả %d bảng nhân bản chỉ đọc", got, lost)
 	}
 
 	w.produce(0, 100, root)

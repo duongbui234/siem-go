@@ -278,8 +278,10 @@ func consumerFindings(list []consumer, first, second []position) []installer.Fin
 	return found
 }
 
-// examineClickHouse: tới được, không bảng nhân bản nào chỉ đọc, và việc canh đĩa không thấy kho đang đầy dần. Tỉ lệ
-// trống của ổ không đo lại ở đây: phép đĩa của máy chủ đã đo đúng ổ đó.
+// examineClickHouse: tới được, không bảng nhân bản nào của database bản cài chỉ đọc, và việc canh đĩa không thấy kho
+// đang đầy dần. Chỉ xét database đang dùng (currentDatabase): một máy chủ ClickHouse có thể chứa database của việc
+// khác, và bảng hỏng ở đó không phải là sự cố của siem-go, nên đếm cả máy chủ thì doctor kêu đỏ oan. Tỉ lệ trống của ổ
+// không đo lại ở đây: phép đĩa của máy chủ đã đo đúng ổ đó.
 func (d insideDoctor) examineClickHouse(ctx context.Context) []installer.Finding {
 	hint := composeHint + "logs clickhouse"
 	bad := func(err error) []installer.Finding {
@@ -293,7 +295,7 @@ func (d insideDoctor) examineClickHouse(ctx context.Context) []installer.Finding
 	}
 	defer func() { _ = client.Close() }()
 	var readOnly uint64
-	if err := scanRow(ctx, client, "SELECT count() FROM system.replicas WHERE is_readonly", &readOnly); err != nil {
+	if err := scanRow(ctx, client, "SELECT count() FROM system.replicas WHERE is_readonly AND database = currentDatabase()", &readOnly); err != nil {
 		return bad(err)
 	}
 	return clickHouseFindings(readOnly, d.diskProblems(ctx))
