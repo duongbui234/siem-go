@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (9):** ADR-0060 chuyển sang Chấp nhận (ddevtk) và đã làm.
+
 **Thay đổi 30/12/2026 (8):** thêm ADR-0060 (Đề xuất), cho TD-95, từ ticket 32.
 
 **Thay đổi 30/12/2026 (7):** ADR-0057, 0058 và 0059 chuyển sang Chấp nhận (ddevtk).
@@ -140,7 +142,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0057](0057-hop-dong-parser-dot-c.md) | Hợp đồng parser của đợt C: bộ đọc nối nhau, `split_array`, trường `query.hostname` | Chấp nhận (ddevtk, 30/12/2026) | INV-04, 10, 11; bổ sung 0032, 0036, 0040 |
 | [0058](0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md) | Kho luật Sigma nằm trong binary, tác giả luật đi theo cảnh báo | Chấp nhận (ddevtk, 30/12/2026) | T-85; bổ sung 0032, 0034 |
 | [0059](0059-truong-da-thay-cho-trang-do-phu.md) | `jobs` ghi những trường đã thấy, cho trang độ phủ ATT&CK | Chấp nhận (ddevtk, 30/12/2026) | T-86; bổ sung 0032 |
-| [0060](0060-mau-cua-luat-tra-bang.md) | Tệp luật khai được bảng tra dùng cho mẫu | Đề xuất | F-21; TD-95; bổ sung 0053 |
+| [0060](0060-mau-cua-luat-tra-bang.md) | Tệp luật khai được bảng tra dùng cho mẫu | Chấp nhận (ddevtk, 30/12/2026) | F-21; TD-95; bổ sung 0053 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

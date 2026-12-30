@@ -447,19 +447,23 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(validRule + "tests:\n  - match: {status_id: 2, src_endpoint.ip: 1.2.3.4}\ntechnique: [T1110]\ncooldown: 0\n"))
 	f.Add([]byte(validRule + "kind: scheduled\nlicense: MIT\ntests:\n  - no_match: {class_uid: 3001}\n"))
 	f.Add([]byte(validRule + "tests: [[], {match: 1}, {no_match: {a: [b]}}]\n"))
+	f.Add([]byte(lookupRule + "test_tables: {xau: 'ip,nguon', y: {kind: ip, csv: x}}\ntests: [{match: {class_uid: 3002}}]\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Hai lệnh đọc tệp trong Git đi thêm hai đường: mức kiểm chặt và chạy riêng từng mẫu. Cả hai không được panic.
 		if r, err := detect.ParseUntested("x.yaml", data); err == nil {
-			_, _ = detect.RunSamples(r, nil)
+			_, _ = detect.RunSamples(r, detect.Runner{})
 		}
-		_, _ = detect.Check(nil)("x.yaml", data)
+		_, _ = detect.Check(detect.Runner{})("x.yaml", data)
 		r, err := detect.Parse("x.yaml", data)
 		if err != nil {
 			return
 		}
+		// Luật tức thời không chạy theo lịch; luật theo lịch chạy không dày hơn 10 giây. Thực thể là một hay hai trường,
+		// của "by" hay của khoá entity với luật khớp từng sự kiện.
+		scheduled := r.Realtime && r.Every == 0 && r.Step == 0 && r.Wait == 0 || !r.Realtime && r.Every >= 10*time.Second
 		if r.ID == "" || r.Version < 1 || r.Severity < alert.SeverityInfo || r.Severity > alert.SeverityCritical ||
-			r.Every < 10*time.Second || r.Window < time.Minute || r.Window%(2*time.Second) != 0 ||
-			r.Plan == nil || r.Plan.Stats == nil || len(r.Plan.Stats.By) < 1 || len(r.Plan.Stats.By) > 2 {
+			!scheduled || r.Window < time.Minute || r.Window%(2*time.Second) != 0 ||
+			r.Plan == nil || len(r.EntityNames()) < 1 || len(r.EntityNames()) > 2 {
 			t.Errorf("Parse nhận một luật không dùng được: %+v", r)
 		}
 	})

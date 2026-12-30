@@ -22,4 +22,4 @@
 
 30/12/2026 (Claude). Xong. "Câu ghi lại số bản": câu tìm trả `lookups` trong trạng thái; tín hiệu và finding của luật tức thời mang `unmapped.lookups`.
 
-Còn lại, không thuộc ticket này: panel dashboard và khoá `tests` của luật chưa dùng được `lookup` (TD-95); đẩy `lookup` xuống ClickHouse là ticket 31, nên `lookup` trước `stats` còn đi đường Go với trần 1 triệu dòng. Một câu chờ ddevtk, ghi ở [LLD 12 mục 12](../../../docs/thiet-ke/12-matcher-va-bang-tra.md): khoá của bảng loại `text` đang phân biệt hoa thường, khác phép `=`; đề nghị đổi trước ticket 31.
+Còn lại, không thuộc ticket này: panel dashboard chưa dùng được `lookup` (TD-95; khoá `tests` của luật thì đã dùng được từ ADR-0060); đẩy `lookup` xuống ClickHouse là ticket 31, nên `lookup` trước `stats` còn đi đường Go với trần 1 triệu dòng. Một câu chờ ddevtk, ghi ở [LLD 12 mục 12](../../../docs/thiet-ke/12-matcher-va-bang-tra.md): khoá của bảng loại `text` đang phân biệt hoa thường, khác phép `=`; đề nghị đổi trước ticket 31.

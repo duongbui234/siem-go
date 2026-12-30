@@ -62,7 +62,7 @@ func TestCheck_RawSamples(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			data := []byte(rawRule + tt.tests + "\n")
-			_, err := detect.Check(fakeRun)("thu.yaml", data)
+			_, err := detect.Check(detect.Runner{Raw: fakeRun})("thu.yaml", data)
 			if tt.check == "" && err != nil || tt.check != "" && (err == nil || !strings.Contains(err.Error(), tt.check)) {
 				t.Errorf("Check = %v, muốn %q", err, tt.check)
 			}
@@ -72,7 +72,7 @@ func TestCheck_RawSamples(t *testing.T) {
 		})
 	}
 	// Không có parser thì mẫu dòng thô không được tính là đạt.
-	if _, err := detect.Check(nil)("thu.yaml", []byte(rawRule+good)); err == nil || !strings.Contains(err.Error(), "no parser runner") {
+	if _, err := detect.Check(detect.Runner{})("thu.yaml", []byte(rawRule+good)); err == nil || !strings.Contains(err.Error(), "no parser runner") {
 		t.Errorf("Check(nil) = %v", err)
 	}
 }

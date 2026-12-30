@@ -94,9 +94,9 @@ type Config struct {
 	// Pages chứa các trang dashboard đi kèm dưới thư mục dashboards/ (content.Dashboards). nil là không trang nào. Một
 	// tệp sai làm New lỗi.
 	Pages fs.FS
-	// RunRaw chạy mẫu dòng thô của một luật lúc người dùng lưu nó (rulesample.Run), cho cả REST lẫn trang; nil thì chỉ
+	// Samples chạy mẫu của một luật lúc người dùng lưu nó (rulesample.Runner()), cho cả REST lẫn trang; rỗng thì chỉ
 	// kiểm dạng của mẫu.
-	RunRaw detect.RunRaw
+	Samples detect.Runner
 	// Health dựng chỗ đọc số của trang sức khoẻ trên pool siem_api. Bắt buộc khi có Web.
 	Health func(db *pgxpool.Pool) HealthStore
 	// Certs ghi tình trạng chứng chỉ của cổng vào chỗ jobs đọc (LLD 10 mục 3.4), đọc nó qua status, tới khi ctx bị huỷ.
@@ -310,7 +310,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Web != nil {
 		deps := WebDeps{
 			DB: pool, Denials: s.denials, Metrics: reg, Log: log, Searches: s.searches,
-			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules), RawSamples(cfg.RunRaw)),
+			Rules:      NewRuleDesk(NewRules(pool), s.searches, s.denials, ShippedRules(shippedRules), SampleRunner(cfg.Samples)),
 			Exceptions: NewExceptionDesk(NewExceptions(pool), NewRules(pool), alert.NewStore(pool), s.denials),
 			Sources:    sources,
 			Parsers:    parsers,
@@ -324,7 +324,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
-		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, RunRaw: cfg.RunRaw, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
+		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Samples: cfg.Samples, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
 		Sources: sources, Dashboards: s.dashboards, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {

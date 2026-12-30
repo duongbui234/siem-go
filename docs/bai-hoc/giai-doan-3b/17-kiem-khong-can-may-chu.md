@@ -38,7 +38,7 @@ tests:
 ```go
 results, err := detect.ScanDir(dir, detect.ParseUntested) // đọc cả tệp, biên dịch câu, KHÔNG chạy mẫu
 rules, err := detect.Collect(results)                     // tệp đúng → 1 Rule; sai thì dừng ở đây, mã thoát 2
-samples, err := detect.RunSamples(r, rulesample.Run)      // đọc lại khoá tests từ r.Source; tham số sau chạy dòng thô (bài 19)
+samples, err := detect.RunSamples(r, rulesample.Runner()) // đọc lại khoá tests từ r.Source; tham số sau chạy dòng thô và bảng (bài 19)
 ```
 
 `RunSamples` gọi `samplesOf`, mỗi mục một vòng:

@@ -5,6 +5,8 @@
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17–20. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
 **Thay đổi 30/12/2026 (ticket 33):** bộ đi kèm lên 30 luật phát hiện (mục 3.8).
+**Thay đổi 30/12/2026 ([ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md)):** khoá `test_tables` cho mẫu của luật tra bảng (mục 3.1, 3.2, 3.7); luật tra bảng không phải nháp nay bị đòi mẫu.
+
 **Thay đổi 30/12/2026 (ticket 20):** khoá `ignore_when`, `suspicious_when` (mục 3.1) hiện trên trang cảnh báo, 12 luật đi kèm mới (mục 3.8); parser ghi `parse_error` mà vẫn đọc ra trường thì mẫu không tính là trượt, và đổi định nghĩa mẫu gần giống (mục 3.7).
 **Thay đổi 30/12/2026 (ticket 18, khớp mã):** `api` tự đọc danh sách luật đi kèm, không nhận từ `app`; `rule diff` chỉ in dòng khác nhau cho luật đang có; sửa tên test.
 **Thay đổi 30/12/2026:** bản đầu.
@@ -50,6 +52,7 @@ siemctl rule release <id>              # trả một luật về cho trang web
 | `license` | Không ở luật của người dùng; bắt buộc trong `content/` (F-22) | Mã SPDX, `^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$` |
 | `author` | Đã có từ trước | |
 | `tests` | Theo mức kiểm ở mục 3.2 | Danh sách `{match: …}` hay `{no_match: …}`; trong ngoặc là bảng trường hoặc dòng thô (mục 3.7) |
+| `test_tables` | Ở luật tra bảng có `tests` (ADR-0060) | Tên bảng → CSV, cho mẫu chạy trên đó (mục 3.7). Luật không tra bảng, hay không có `tests`, khai khoá này là lỗi |
 | `requires` | Không | Tối đa 10 tên trường (cả `unmapped.<khoá>`), không lặp: trường luật cần mà câu truy vấn không tự nói ra |
 | `ignore_when`, `suspicious_when` | Không; bắt buộc ở luật đi kèm có phát hiện | Một dòng, tối đa 500 ký tự, không có ký tự điều khiển. Lời dặn người trực: khi nào đóng được, khi nào phải lo. Không ảnh hưởng gì tới việc khớp |
 
@@ -67,8 +70,8 @@ tests:
 
 | Mức | Ai dùng | Đòi gì |
 |---|---|---|
-| `detect.Parse` | REST, trang luật, gieo của `migrate up` | Như trước, thêm hai khoá mới. Mẫu có thì phải đúng; không đòi có |
-| `detect.Check` | `rule validate`, `diff`, `sync` (`test` dùng `ParseUntested` + `RunSamples`) | `Parse`, mọi mẫu dòng thô chạy đúng, và luật **không phải nháp** phải có ít nhất một mẫu `match` và một mẫu `no_match`. Bộ lọc là `*` thì chỉ đòi `match` |
+| `detect.Parse` | REST, trang luật, gieo của `migrate up` | Như trước, thêm hai khoá mới. Mẫu bảng trường của luật không tra bảng thì phải đúng; mẫu dòng thô và mẫu của luật tra bảng chỉ kiểm dạng (cả `test_tables`: đủ bảng, không thừa). Không đòi có mẫu |
+| `detect.Check` | `rule validate`, `diff`, `sync` (`test` dùng `ParseUntested` + `RunSamples`) | `Parse`, mọi mẫu chạy đúng (kể cả dòng thô và luật tra bảng), và luật **không phải nháp** phải có ít nhất một mẫu `match` và một mẫu `no_match`. Bộ lọc là `*` thì chỉ đòi `match`, trừ luật tra bảng có `where` |
 
 Vì sao hai mức: đòi mẫu ngay ở `Parse` là làm hỏng `migrate up` của bản cài đang chạy (thư mục luật của người vận hành chưa có mẫu) và chặn sửa luật cũ trên web. Nháp được miễn vì ADR-0034: luật chỉ rời nháp khi có mẫu thật khớp. `Check` chặt hơn `Parse`, nên tệp qua `validate` thì `jobs` đọc được.
 
@@ -164,7 +167,26 @@ Có khoá `raw` là dòng thô; `raw` không phải tên trường nào nên hai
 | Đổi sự kiện thành dòng như kho đưa lên | `match.EventRow`, cùng hàm `matcher` dùng |
 | Xét bộ lọc | `query.Plan.MatchRow` |
 
-Ba gói đầu nối với nhau ở `internal/rulesample`; `siemctl` và `app` đưa `rulesample.Run` vào chỗ `detect` khai `RunRaw`.
+Ba gói đầu nối với nhau ở `internal/rulesample`; `siemctl` và `app` đưa `rulesample.Runner()` (dòng thô và bảng) vào chỗ `detect` khai `Runner`.
+
+**Luật tra bảng (ADR-0060).** Mẫu là một sự kiện đứng một mình, nên tệp phải nói bảng chứa gì:
+
+```yaml
+test_tables:
+  ip_xau: |                      # bảng đi kèm: loại khoá và tên cột khoá đã biết
+    dia_chi,nguon,ngay_them
+    45.9.1.0/24,spamhaus_drop,2026-12-30
+  may_quan_trong:                # bảng của người dùng: khai kèm loại khoá
+    kind: domain
+    csv: |
+      ten_may,muc
+      db-01,cao
+tests:
+  - match: {parser: sshd, raw: "… from 45.9.1.2 port 51234 ssh2"}
+  - no_match: {parser: sshd, raw: "… from 10.0.1.5 port 51514 ssh2"}
+```
+
+CSV đúng dạng `siemctl lookup load` và đi qua đúng `lookup.ReadCSV`; loại khoá quyết cách khớp như bảng thật (`rulesample.BoundTable`, `app` dùng chung). Bảng đi kèm khai `kind` khác, hay đổi tên cột khoá, là lỗi. Mọi bảng câu tra phải có một mục và không mục nào thừa; CSV thiếu cột câu gọi cũng là lỗi. Mọi chỗ sai mang dòng trong tệp và không chép nội dung bảng. Nội dung này không bao giờ được nạp vào bảng thật, và mẫu đạt không nói gì về bảng đang chạy.
 
 Một mẫu dòng thô trượt khi: không có parser đó, parser bỏ dòng, parser ghi `parse_error` mà không đọc ra trường nào (mẫu `no_match` không đọc được thì đạt dù bộ lọc thế nào, nên không chứng minh gì), bộ lọc trả lời ngược với mẫu, hoặc mẫu `match` cho ra sự kiện thiếu khoá gom, trường được đếm, thực thể hay trường của `requires`.
 
@@ -230,7 +252,8 @@ Thêm ở ticket 32 và 33. Trừ luật DNS, tất cả là luật tức thời
 
 | Chỗ | Việc |
 |---|---|
-| `internal/detect` | `Check`, `ScanDir`, `RunSamples`; `sync.go`: phép so và ghi; mọi câu SQL của `siem.rules` vẫn chỉ ở gói này |
+| `internal/detect` | `Check`, `ScanDir`, `RunSamples`, khoá `test_tables` (`testtables.go`); `sync.go`: phép so và ghi; mọi câu SQL của `siem.rules` vẫn chỉ ở gói này |
+| `internal/rulesample` | `Runner()`: dòng thô qua parser, `test_tables` qua `lookup` |
 | `internal/siemctl` | Bốn lệnh |
 | `internal/platform/textdiff` | So hai văn bản theo dòng, chuyển từ `web` để `siemctl` dùng chung |
 | `internal/api`, `internal/web` | Luật đi kèm và luật do Git quản |
@@ -282,6 +305,8 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 | `TestCheck_RawSamples`, `TestRule_ParserFields`, `TestParse_Requires` | dạng và phép chạy của mẫu dòng thô, mục 3.7 |
 | `TestRun`, `TestRules_RawSamples_F21`, `TestRules_BrokenParserMustFail`, `TestUnnoticed_FindsAWeakSample` | Mục 3.7 |
 | `TestRules_RawSampleRefused` | REST từ chối lưu luật có mẫu dòng thô trượt |
+| `TestRuleFile_TestTables_ADR0060`, `TestReadTable_ADR0060`, `TestCheck_BindColumns_ADR0060` | `test_tables`: thiếu, thừa, sai dạng, sai loại, sai cột; dòng của chỗ sai |
+| `TestRules_TableSamples_ADR0060` | REST chạy mẫu của luật tra bảng lúc lưu; mẫu trượt hay không có bộ đọc bảng thì không gì được ghi |
 | `TestShippedRules` | Mục 3.8: chế độ, mã ATT&CK, hai câu lời dặn |
 | `TestWeb_AlertGuide` | Trang cảnh báo: cùng bản, luật đã đổi, người chỉ xem, luật không khai, chữ được escape |
 | `TestRuleSync_Idempotent` | Lần hai không đổi bảng, không thêm dòng kiểm toán |
@@ -311,4 +336,4 @@ Quay lui về bản trước: cột thừa bị bỏ qua, luật `managed` sửa
 - Trang luật chưa hiện "bản gốc đã đổi" cho bản sao (TD-73).
 - Mẫu dòng thô chỉ gọi được parser đi kèm; parser người dùng thêm thì chưa (TD-92).
 - Mẫu chỉ thử bộ lọc; ngưỡng và cửa sổ không được mẫu nào kiểm (TD-93).
-- Mẫu chưa có khoá `lookup` cho bảng tra (ticket 31).
+- `test_tables` là chung cho mọi mẫu của một tệp: hai mẫu không chạy được trên hai nội dung bảng khác nhau (ADR-0060).

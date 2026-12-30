@@ -114,7 +114,7 @@ Cả đường, từ `siemctl lookup load` qua luật tức thời tới hai câ
 go test -race -count=1 -tags integration -run TestE2E_Lookup ./internal/e2e
 ```
 
-Bạn thử: nạp `may_quan_trong`, viết một luật tức thời có `lookup` rồi thêm khoá `tests`, đọc lời từ chối. Đó là TD-95: mẫu chưa khai được nội dung bảng.
+Bạn thử: viết một luật tức thời có `lookup may_quan_trong`, thêm khoá `tests` mà chưa thêm `test_tables`, chạy `siemctl rule validate` và đọc lỗi. Rồi thêm bảng theo [bài 19](19-bai-thu-cua-bai-thu.md) mục "Mẫu của luật tra bảng" (ADR-0060; lúc ticket 30 xong thì mẫu chưa khai được bảng).
 
 ## 6. Tự kiểm
 

@@ -2,7 +2,7 @@
 # "siemctl feed enable spamhaus_drop" hay trang Danh sách tải). DROP là dải bị chiếm hay do tội phạm thuê, nên một lần
 # chạm đã đáng nhìn, kể cả lần bị từ chối. Chưa bật danh sách nào thì luật không khớp gì, và trang sức khoẻ ghi
 # "chưa có dữ liệu". Chế độ thử: chưa đo mức kêu nhầm ở bản cài thật.
-# Tệp luật chưa mang được mẫu cho luật tra bảng (TD-95); mẫu của luật này ở internal/rulesample/rules_test.go.
+# Mẫu chạy trên bảng ở test_tables (ADR-0060), không phải bảng thật của bản cài.
 id: ket-noi-ip-xau
 version: 1
 name: Sự kiện từ địa chỉ nằm trong danh sách xấu
@@ -19,3 +19,21 @@ ignore_when: 'Địa chỉ đó là cổng ra của một đối tác hay chi nh
 suspicious_when: 'Ngay sau đó địa chỉ này đăng nhập được, hay nhận một phản hồi 200 khác thường.'
 query: |
   src_endpoint.ip=* | lookup ip_xau src_endpoint.ip as xau | where xau.nguon=*
+test_tables:
+  ip_xau: |
+    dia_chi,nguon,ngay_them
+    45.9.1.0/24,spamhaus_drop,2026-12-30
+tests:
+  - match:
+      parser: sshd
+      raw: '<86>Dec 30 10:11:12 web-01 sshd[41]: Accepted password for an from 45.9.1.2 port 51234 ssh2'
+  - match:
+      parser: nginx
+      raw: '45.9.1.7 - - [30/Dec/2026:10:00:00 +0700] "GET / HTTP/1.1" 200 153 "-" "curl/8.0"'
+  - no_match:
+      parser: sshd
+      raw: '<86>Dec 30 10:11:13 web-01 sshd[42]: Accepted password for an from 10.0.1.5 port 51514 ssh2'
+  # Ngay ngoài dải /24.
+  - no_match:
+      parser: nginx
+      raw: '45.9.2.1 - - [30/Dec/2026:10:00:00 +0700] "GET / HTTP/1.1" 200 153 "-" "curl/8.0"'

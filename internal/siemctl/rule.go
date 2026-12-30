@@ -76,7 +76,7 @@ func validateRules(args []string, out io.Writer) error {
 // checkedRules đọc thư mục dir bằng detect.Check, cho validate, diff và sync: ba lệnh nhận đúng cùng một bộ tệp. Lỗi là
 // *UsageError nêu thư mục, mọi chỗ sai, và bao nhiêu trên bao nhiêu tệp sai.
 func checkedRules(dir string) ([]detect.Rule, error) {
-	results, err := detect.ScanDir(dir, detect.Check(rulesample.Run))
+	results, err := detect.ScanDir(dir, detect.Check(rulesample.Runner()))
 	if err != nil {
 		return nil, &UsageError{Err: err}
 	}
@@ -116,9 +116,13 @@ func testRules(args []string, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "RULE\tMATCH\tNO_MATCH")
 	for _, r := range rules {
-		samples, err := detect.RunSamples(r, rulesample.Run)
+		samples, err := detect.RunSamples(r, rulesample.Runner())
 		if err != nil {
-			return &UsageError{Err: fmt.Errorf("%s: tests: %w", r.File, err)}
+			// Chỗ sai của test_tables đã mang tên tệp và dòng.
+			if _, located := errors.AsType[*detect.FieldError](err); !located {
+				err = fmt.Errorf("%s: tests: %w", r.File, err)
+			}
+			return &UsageError{Err: err}
 		}
 		var ok, total [2]int // [0] là match, [1] là no_match
 		for _, s := range samples {

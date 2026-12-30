@@ -46,7 +46,7 @@ type RuleDesk struct {
 	searches Searches // nil: tiến trình này không thử luật được
 	denials  Denials
 	shipped  map[string]bool // mã luật đi kèm binary; chỉ đọc sau khi tạo
-	runRaw   detect.RunRaw   // nil: lưu luật không chạy mẫu dòng thô, chỉ kiểm dạng
+	samples  detect.Runner   // rỗng: lưu luật không chạy mẫu dòng thô và mẫu tra bảng, chỉ kiểm dạng
 }
 
 // RuleDeskOption chỉnh một RuleDesk lúc tạo.
@@ -62,18 +62,20 @@ func ShippedRules(ids []string) RuleDeskOption {
 	}
 }
 
-// RawSamples đưa vào bộ chạy mẫu dòng thô, để lưu một luật có mẫu như vậy cũng chạy chúng qua parser thật.
-func RawSamples(run detect.RunRaw) RuleDeskOption {
-	return func(d *RuleDesk) { d.runRaw = run }
+// SampleRunner đưa vào bộ chạy mẫu, để lưu một luật có mẫu dòng thô hay mẫu tra bảng cũng chạy chúng qua parser thật và
+// các bảng của test_tables.
+func SampleRunner(run detect.Runner) RuleDeskOption {
+	return func(d *RuleDesk) { d.samples = run }
 }
 
-// checkRawSamples chạy mẫu dòng thô của rule, thứ detect.Parse không chạy; nil khi mọi mẫu đạt hay không có bộ chạy.
-// Mẫu bảng trường đã được Parse chạy rồi, nên chạy lại ở đây không thêm lỗi nào cho chúng.
-func (d *RuleDesk) checkRawSamples(file string, rule detect.Rule) error {
-	if d.runRaw == nil {
+// checkSamples chạy các mẫu của rule mà detect.Parse không chạy được (dòng thô, và mọi mẫu của luật tra bảng); nil khi
+// mọi mẫu đạt hay không có bộ chạy. Mẫu bảng trường của luật thường đã được Parse chạy rồi, nên chạy lại ở đây không
+// thêm lỗi nào cho chúng.
+func (d *RuleDesk) checkSamples(file string, rule detect.Rule) error {
+	if d.samples.Raw == nil && d.samples.Table == nil {
 		return nil
 	}
-	if err := detect.SampleErrors(file, rule, d.runRaw); err != nil {
+	if err := detect.SampleErrors(file, rule, d.samples); err != nil {
 		return refused(ruleProblem(&detect.InvalidError{Err: err}))
 	}
 	return nil
@@ -302,7 +304,7 @@ func (d *RuleDesk) Create(ctx context.Context, by Caller, source []byte) (RuleCh
 		if rule.Mode != detect.ModeDraft && !by.Allows(auth.RulesPublish) {
 			return RuleChange{}, d.forbid(ctx, by, ActionRuleCreate, rule.ID, "A rule that starts by recording needs rules.publish")
 		}
-		if no := d.checkRawSamples("rule.yaml", rule); no != nil {
+		if no := d.checkSamples("rule.yaml", rule); no != nil {
 			return RuleChange{}, no
 		}
 	}
@@ -364,7 +366,7 @@ func (d *RuleDesk) Update(ctx context.Context, by Caller, id string, source []by
 	}
 	// Tệp sai thì để kho nói chỗ sai; ở đây chỉ chạy mẫu của tệp đã đọc được.
 	if rule, err := detect.Parse(id+".yaml", source); err == nil {
-		if no := d.checkRawSamples(id+".yaml", rule); no != nil {
+		if no := d.checkSamples(id+".yaml", rule); no != nil {
 			return RuleChange{}, no
 		}
 	}

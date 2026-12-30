@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("id: a\nversion: 1\nname: ẩ\nseverity: high\nmode: alert\nevery: 1m\nwindow: 1m\nentity: [src_endpoint.ip]\nquery: A")

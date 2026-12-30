@@ -14,6 +14,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
+	"github.com/duongbui234/siem-go/internal/rulesample"
 	"github.com/duongbui234/siem-go/internal/snapshot"
 	"github.com/duongbui234/siem-go/internal/storage"
 )
@@ -40,46 +41,6 @@ func feedTables() ([]match.FeedTable, error) {
 // shippedLookups trả định nghĩa các bảng tra đi kèm binary. Lỗi là tệp đi kèm viết sai, tức lỗi của bản dựng.
 func shippedLookups() ([]lookup.Definition, error) { return lookup.Shipped(content.Lookups) }
 
-// boundTable cài query.LookupTable trên một bản của một bảng. Bản không đổi sau khi dựng, nên dùng đồng thời được.
-type boundTable struct{ v lookup.Versioned }
-
-// Version thực hiện query.LookupTable.
-func (t boundTable) Version() int64 { return t.v.Number }
-
-// Columns thực hiện query.LookupTable.
-func (t boundTable) Columns() []string { return t.v.Columns() }
-
-// Len thực hiện query.LookupTable.
-func (t boundTable) Len() int { return t.v.Len() }
-
-// Row thực hiện query.LookupTable.
-func (t boundTable) Row(i int) []string { return t.v.Row(i) }
-
-// Dictionary thực hiện query.LookupTable.
-func (t boundTable) Dictionary() string { return t.v.DictionaryName() }
-
-// Form thực hiện query.LookupTable: loại khoá của bảng quyết giá trị của sự kiện được đưa về dạng nào.
-func (t boundTable) Form() query.KeyForm {
-	switch t.v.Kind() {
-	case lookup.KindIP:
-		return query.KeyIP
-	case lookup.KindDomain:
-		return query.KeyDomain
-	case lookup.KindHash, lookup.KindText:
-		return query.KeyFold
-	}
-	return 0 // loại lạ: không đẩy xuống kho
-}
-
-// Find thực hiện query.LookupTable: lookup trả số dòng, câu cần các ô.
-func (t boundTable) Find(value string) ([]string, bool) {
-	i, ok := t.v.Find(value)
-	if !ok {
-		return nil, false
-	}
-	return t.v.Row(i), true
-}
-
 // boundTables cài query.Tables trên một tập bản đã đọc.
 type boundTables map[string]lookup.Versioned
 
@@ -89,7 +50,7 @@ func (m boundTables) Table(name string) (query.LookupTable, bool) {
 	if !ok {
 		return nil, false
 	}
-	return boundTable{v}, true
+	return rulesample.BoundTable(v), true
 }
 
 // lookupLoader nối lookup.Store vào snapshot.Loader. Một Holder gọi nó từ một goroutine, nên have không cần khoá.

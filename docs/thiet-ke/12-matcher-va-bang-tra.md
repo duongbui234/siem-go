@@ -350,7 +350,8 @@ Liệt kê tên còn dòng là `SELECT DISTINCT dictionary` mỗi 5 giây: 10 tr
 | `api` (câu tìm, thử luật) | đọc khi cần, giữ theo (bảng, số bản) trong bộ nhớ | câu tìm lỗi, nêu bảng và cột |
 | `siemctl query` | đi qua `api` | như trên |
 | Luật theo lịch | không dùng được: chúng chỉ nhận bộ lọc, `where`, `stats` (mục 3.2) | từ chối lúc nạp |
-| Ô dashboard, mẫu `tests` của luật | chưa dùng được (TD-95) | từ chối, câu nói rõ |
+| Ô dashboard | chưa dùng được (TD-95) | từ chối, câu nói rõ |
+| Mẫu `tests` của luật | chạy trên bảng viết ở khoá `test_tables` của tệp (ADR-0060, [LLD 11c](11c-tep-luat-va-git.md) mục 3.7) | thiếu bảng, hay CSV sai: lỗi ở dòng của tệp |
 
 - Bản chụp `lookups` mang thân nén của từng bảng cùng loại, số bản và băm; phiên bản cấu hình là `config_versions('lookups')`. Bảng đi kèm chưa nạp nằm trong đó ở bản 0, không dòng nào. Lần đọc trọn chỉ tải thân của bản chưa có. Trần cỡ của `snapshot`: số bảng (50).
 - `matcher` dựng tập luật mới khi đổi luật **hoặc** đổi số bản của một bảng, ở ranh giới lô, nên một lô khớp bằng đúng một bản.
@@ -396,7 +397,7 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 
 **Cảnh báo chép dòng đã khớp**, chỉ với bảng của danh sách tải: `matcher` chạy lại các lệnh `lookup` của luật khi đã có tín hiệu (`query.Plan.Hits`) và ghi `Signal.feed_hits` (bảng, khoá đã khớp, các nguồn, ngày thêm); `jobs` kiểm lại dạng của từng ô rồi ghi `unmapped.feed_hits` vào sự kiện phát hiện. Đổi danh sách sau đó không đổi sự kiện đã ghi. Dải lồng nhau: phép tra lấy dải hẹp nhất, nên `nguon` chỉ kể các danh sách có đúng dải đó. Luật **theo lịch** không chép (TD-100); trang cảnh báo chưa hiện các dòng này, phải mở sự kiện (TD-101).
 
-**Luật đi kèm** `ket-noi-ip-xau` (`realtime`, chế độ thử). Tệp luật chưa mang được mẫu cho luật tra bảng (TD-95), nên mẫu và bảng của nó nằm ở `internal/rulesample/rules_test.go` và đi qua đúng hai phép kiểm F-21; [ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md) đề xuất đưa vào tệp.
+**Luật đi kèm** `ket-noi-ip-xau` (`realtime`, chế độ thử). Mẫu và bảng của nó nằm ngay trong tệp luật (`tests`, `test_tables`; ADR-0060), nên đi qua đúng hai phép kiểm F-21 như mọi luật đi kèm.
 
 **Sức khoẻ:** `detect.ReadHealth` ghi cho mỗi luật đang bật (`record`, `alert`) tên các bảng nó đọc mà bản đang chạy 0 dòng, kể cả bảng chưa nạp; trang sức khoẻ ghi "chưa có dữ liệu: bảng … chưa có dòng nào" và đếm số luật như vậy. Áp cho mọi bảng, kể cả bảng miễn trừ để trống: người đọc quyết. Không vào JSON của REST (thêm trường là đổi hợp đồng API).
 

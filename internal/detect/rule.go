@@ -179,7 +179,8 @@ var scheduleKeys = []string{"every", "step", "wait"}
 
 // optionalKeys là các khoá được bỏ.
 var optionalKeys = []string{
-	"author", "cooldown", "ignore_when", "kind", "license", "requires", "step", "suspicious_when", "technique", "tests", "wait",
+	"author", "cooldown", "ignore_when", "kind", "license", "requires", "step", "suspicious_when", "technique", testTablesKey,
+	"tests", "wait",
 }
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
@@ -352,6 +353,7 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 		r       = Rule{Cooldown: defaultCooldown, Source: string(data)}
 		entity  []string
 		tests   *yaml.Node // chạy sau cùng, khi đã có bộ lọc
+		tables  *yaml.Node // khoá test_tables, kiểm cùng tests
 		errs    []error
 		seen    = map[string]int{} // khoá → dòng
 		queryAt int                // chỗ trong errs dành cho lỗi của khoá query
@@ -378,6 +380,8 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 			fail(k.Line, key, errors.New("unknown key"))
 		case key == "tests":
 			tests = v
+		case key == testTablesKey:
+			tables = v
 		case key == "entity":
 			if entity, err = entityNames(v); err != nil {
 				fail(k.Line, key, err)
@@ -454,10 +458,13 @@ func parse(file string, data []byte, samples bool) (Rule, error) {
 		fail(seen["wait"], "wait", errors.New(`only for a rule whose condition can stop being true as events arrive `+
 			`(<, <=, =, !=, NOT, sum, avg, percentiles): this one never stops matching, so it fires as soon as it matches`))
 	}
-	if tests != nil && samples {
-		results, err := samplesOf(tests, r, nil)
+	if (tests != nil || tables != nil) && samples {
+		results, problems, err := samplesOf(tests, tables, seen[testTablesKey], r, nil)
 		if err != nil {
 			fail(tests.Line, "tests", err)
+		}
+		for _, p := range problems {
+			fail(p.Line, p.Key, p.Err)
 		}
 		for _, s := range results {
 			if s.Err != nil {

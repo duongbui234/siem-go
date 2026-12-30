@@ -1,6 +1,6 @@
 # ADR-0060. Tệp luật khai được bảng tra dùng cho mẫu
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung [ADR-0053](0053-hop-dong-cua-luat-tuc-thoi.md)
@@ -26,7 +26,7 @@ Ticket 32 đưa luật tra bảng đầu tiên vào bộ đi kèm (`ket-noi-ip-x
 
 ## Quyết định
 
-Đề xuất **phương án 1**.
+Chọn **phương án 1**.
 
 | Hợp đồng | Đổi (chỉ thêm) |
 |---|---|
@@ -64,4 +64,4 @@ Luật `ket-noi-ip-xau` chuyển mẫu vào tệp và bỏ `tableSamples` trong 
 
 ## Thông tin thêm
 
-[LLD 12](../thiet-ke/12-matcher-va-bang-tra.md) mục 3.11; TD-95 ở [sổ nợ](../no-ky-thuat.md). Khi được chấp nhận thì làm cùng lần sửa bộ luật kế tiếp; chưa chấp nhận thì không đổi dạng tệp luật.
+[LLD 11c](../thiet-ke/11c-tep-luat-va-git.md) mục 3.7 tả dạng của khoá; [LLD 12](../thiet-ke/12-matcher-va-bang-tra.md) mục 3.11; TD-95 ở [sổ nợ](../no-ky-thuat.md).

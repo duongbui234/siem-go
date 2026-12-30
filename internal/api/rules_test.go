@@ -453,9 +453,9 @@ func TestRules_RawSampleRefused(t *testing.T) {
 			h := newHandler(t, &fakeStore{}, func(c *api.HandlerConfig) {
 				c.Rules = f
 				c.Denials = &fakeDenials{}
-				c.RunRaw = func(detect.RawSample) (*query.Row, error) {
+				c.Samples = detect.Runner{Raw: func(detect.RawSample) (*query.Row, error) {
 					return nil, errors.New("parser giả không đọc được")
-				}
+				}}
 				c.Session = func(*http.Request) (auth.Principal, error) { return builtin("qt-1", auth.RoleAdmin), nil }
 			})
 			w := ruleRequest(t, h, tt.method, tt.target, tt.body)

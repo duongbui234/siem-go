@@ -26,6 +26,15 @@ type RawSample struct {
 	SourceID string // mã nguồn của sự kiện; rỗng thì người chạy đặt một mã giả
 }
 
+// Luật tra bảng ("lookup") chạy mẫu trên các bảng viết trong khoá test_tables của chính tệp đó (testtables.go).
+
+// Runner là hai phép người gọi đưa vào để chạy được mọi mẫu. Một trường để nil thì mẫu cần nó là trượt, không phải bỏ
+// qua. rulesample.Runner() trả bộ của sản phẩm.
+type Runner struct {
+	Raw   RunRaw    // mẫu viết bằng dòng log thô
+	Table ReadTable // bảng của khoá test_tables
+}
+
 // RunRaw đưa một dòng thô qua đúng đường sản phẩm đi (parser rồi cách kho ghi sự kiện) và trả dòng để bộ lọc xét. Lỗi
 // khi không có parser đó, hay parser không đọc được dòng; lỗi không chép nội dung dòng.
 //
@@ -42,22 +51,46 @@ type Sample struct {
 }
 
 // RunSamples chạy lại khoá tests của luật r, đọc từ r.Source, và trả kết quả từng mục theo thứ tự trong tệp; luật không
-// khai tests thì trả nil. run chạy các mẫu dòng thô; nil thì mẫu như vậy là trượt, không phải bỏ qua. Lỗi chỉ khi khoá
-// tests không phải danh sách dùng được; mục sai là Sample có Err.
-func RunSamples(r Rule, run RunRaw) ([]Sample, error) {
+// khai tests thì trả nil. run chạy mẫu dòng thô và dựng bảng của test_tables. Lỗi khi khoá tests không phải danh sách dùng
+// được, hay test_tables sai (các *FieldError mang dòng trong tệp, File là r.File); một mục sai thì là Sample có Err.
+func RunSamples(r Rule, run Runner) ([]Sample, error) {
 	root, err := document([]byte(r.Source))
 	if err != nil {
 		return nil, err
 	}
-	if run == nil {
-		run = noRawRunner
+	if run.Raw == nil {
+		run.Raw = noRawRunner
 	}
+	tests, tables, tablesLine := sampleKeys(root)
+	samples, problems, err := samplesOf(tests, tables, tablesLine, r, &run)
+	if err != nil {
+		return nil, err
+	}
+	return samples, problemsError(r.File, problems)
+}
+
+// sampleKeys tìm giá trị của khoá tests và test_tables trong tệp đã đọc, và dòng của khoá test_tables; nil khi tệp không
+// có khoá đó.
+func sampleKeys(root *yaml.Node) (tests, tables *yaml.Node, tablesLine int) {
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "tests" {
-			return samplesOf(root.Content[i+1], r, run)
+		switch k := root.Content[i]; k.Value {
+		case "tests":
+			tests = root.Content[i+1]
+		case testTablesKey:
+			tables, tablesLine = root.Content[i+1], k.Line
 		}
 	}
-	return nil, nil
+	return tests, tables, tablesLine
+}
+
+// problemsError điền tên tệp vào các chỗ sai rồi gộp thành một lỗi; nil khi không có chỗ nào.
+func problemsError(file string, problems []*FieldError) error {
+	errs := make([]error, len(problems))
+	for i, p := range problems {
+		p.File = file
+		errs[i] = p
+	}
+	return errors.Join(errs...)
 }
 
 // noRawRunner đứng vào chỗ RunRaw khi người gọi không đưa gì: một mẫu không chạy được không được tính là đạt.
@@ -66,10 +99,14 @@ func noRawRunner(RawSample) (*query.Row, error) {
 }
 
 // SampleErrors chạy RunSamples và gộp các mục trượt thành lỗi có dòng và khoá như lỗi của Parse; nil khi mọi mục đạt.
-// Cổng REST và trang web gọi nó khi lưu luật, vì Parse không chạy mẫu dòng thô.
-func SampleErrors(file string, r Rule, run RunRaw) error {
+// Cổng REST và trang web gọi nó khi lưu luật, vì Parse không chạy mẫu dòng thô, cũng không chạy mẫu của luật tra bảng.
+func SampleErrors(file string, r Rule, run Runner) error {
+	r.File = file
 	samples, err := RunSamples(r, run)
 	if err != nil {
+		if _, located := errors.AsType[*FieldError](err); located {
+			return err
+		}
 		return fmt.Errorf("%s: %w", file, err)
 	}
 	var errs []error
@@ -82,20 +119,24 @@ func SampleErrors(file string, r Rule, run RunRaw) error {
 }
 
 // Check trả mức kiểm của tệp luật nằm trong Git, cho "siemctl rule validate", "diff" và "sync": mọi điều Parse đòi, mọi
-// mẫu đúng kể cả dòng thô (chạy bằng run), và luật không phải nháp phải có ít nhất một mẫu match và một mẫu no_match.
+// mẫu đúng kể cả dòng thô và luật tra bảng (chạy bằng run), và luật không phải nháp phải có ít nhất một mẫu match và một mẫu no_match.
 // Thiếu một bên thì không ai biết bộ lọc có đang lọc đúng thứ, hay đang nhận tất cả (ADR-0034). Nháp được miễn vì luật
 // chỉ rời nháp khi đã có mẫu.
 //
 // Parse không đòi điều này: đòi ở đó là làm hỏng "siemctl migrate up" của một bản cài đang chạy và chặn sửa luật cũ
 // trên web. Lỗi có cùng dạng *FieldError như của Parse.
-func Check(run RunRaw) func(file string, data []byte) (Rule, error) {
+func Check(run Runner) func(file string, data []byte) (Rule, error) {
 	return func(file string, data []byte) (Rule, error) {
 		r, err := Parse(file, data)
 		if err != nil {
 			return r, err
 		}
+		r.File = file
 		samples, err := RunSamples(r, run)
 		if err != nil {
+			if _, located := errors.AsType[*FieldError](err); located {
+				return Rule{}, err
+			}
 			return Rule{}, fmt.Errorf("%s: %w", file, err)
 		}
 		var match, noMatch bool
@@ -113,27 +154,37 @@ func Check(run RunRaw) func(file string, data []byte) (Rule, error) {
 		if len(errs) > 0 {
 			return Rule{}, errors.Join(errs...)
 		}
-		// Luật tra bảng không viết được mẫu (samplesOf), nên không đòi.
-		if r.Mode == ModeDraft || len(r.Plan.TableNames()) > 0 {
+		if r.Mode == ModeDraft {
 			return r, nil
 		}
 		var missing []string
 		if !match {
 			missing = append(missing, "match")
 		}
-		// Bộ lọc "*" nhận mọi sự kiện, nên không viết được mẫu không khớp nào.
-		if !noMatch && r.Plan.Filter != nil {
+		// Bộ lọc "*" nhận mọi sự kiện, nên không viết được mẫu không khớp nào; trừ luật tra bảng có "where", thứ vẫn
+		// loại được sự kiện.
+		if !noMatch && (r.Plan.Filter != nil || len(r.Plan.TableNames()) > 0 && slices.ContainsFunc(r.Plan.Pre, isWhere)) {
 			missing = append(missing, "no_match")
 		}
 		if len(missing) > 0 {
+			hint := ""
+			if len(r.Plan.TableNames()) > 0 {
+				hint = `; a rule that uses "lookup" also needs "test_tables" with the table rows`
+			}
 			// Thiếu cả khoá thì không có dòng của nó: chỉ vào đầu tệp, nơi khoá id đứng.
 			return Rule{}, &FieldError{
 				File: file, Line: cmp.Or(r.lines["tests"], r.lines["id"]), Key: "tests",
-				Err: fmt.Errorf("a rule that is not a draft needs at least one %s sample", strings.Join(missing, " and one ")),
+				Err: fmt.Errorf("a rule that is not a draft needs at least one %s sample%s", strings.Join(missing, " and one "), hint),
 			}
 		}
 		return r, nil
 	}
+}
+
+// isWhere báo lệnh s là một "where", lệnh duy nhất sau bộ lọc bỏ được sự kiện.
+func isWhere(s query.Stage) bool {
+	_, ok := s.(*query.Where)
+	return ok
 }
 
 // Carried trả tên các trường mà sự kiện của một mẫu "match" dạng dòng thô phải mang: khoá gom và trường được đếm của
@@ -165,40 +216,68 @@ func (r Rule) ParserFields() []string {
 	return slices.DeleteFunc(slices.Compact(out), func(name string) bool { return systemFields[name] })
 }
 
-// samplesOf chạy từng mục của node, giá trị của khoá tests, qua luật r. r.Plan nil (câu sai, đã được báo ở khoá query)
-// thì chỉ kiểm dạng. run nil là đọc tệp mà không có parser (Parse): mẫu dòng thô cũng chỉ kiểm dạng. Trả lỗi khi node
-// không phải danh sách dùng được.
-func samplesOf(node *yaml.Node, r Rule, run RunRaw) ([]Sample, error) {
-	// Mẫu là một sự kiện đứng một mình, chưa có chỗ khai nội dung bảng tra đi kèm (khoá "lookup" của mẫu, ticket 31), nên
-	// luật tra bảng chưa kiểm được bằng mẫu (TD-95).
-	if r.Plan != nil && len(r.Plan.TableNames()) > 0 {
-		return nil, errors.New(`sample events cannot check a rule that uses "lookup" yet: remove the "tests" key`)
+// samplesOf chạy từng mục của tests (giá trị của khoá tests) qua luật r, với các bảng của tables (giá trị của khoá
+// test_tables, nằm ở dòng tablesLine). r.Plan nil (câu sai, đã được báo ở khoá query) thì chỉ kiểm dạng.
+//
+// run nil là đọc tệp mà không có gì bên ngoài (Parse): mẫu dòng thô và mẫu của luật tra bảng chỉ được kiểm dạng, vì
+// chạy chúng cần parser và bộ đọc bảng. Trả kết quả từng mục, các chỗ sai của test_tables (File chưa điền), và lỗi khi
+// tests không phải danh sách dùng được.
+func samplesOf(tests, tables *yaml.Node, tablesLine int, r Rule, run *Runner) ([]Sample, []*FieldError, error) {
+	reads := r.Plan != nil && len(r.Plan.TableNames()) > 0
+	var list []testTable
+	var problems []*FieldError
+	switch {
+	case tables == nil && tests != nil && reads:
+		problems = append(problems, &FieldError{Line: tests.Line, Key: testTablesKey, Err: fmt.Errorf(
+			`the samples of a rule that uses "lookup" need a "test_tables" key with a CSV for %s`,
+			strings.Join(r.Plan.TableNames(), ", "))})
+	case tables != nil && tests == nil:
+		problems = append(problems, &FieldError{Line: tablesLine, Key: testTablesKey, Err: errors.New(
+			`only serves "tests", and this file has none`)})
+	case tables != nil:
+		list, problems = testTables(tables, tablesLine, r)
 	}
-	if node.Kind != yaml.SequenceNode || len(node.Content) > maxSamples {
-		return nil, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples)
+	if tests == nil {
+		return nil, problems, nil
 	}
-	out := make([]Sample, len(node.Content))
-	for i, item := range node.Content {
+	if tests.Kind != yaml.SequenceNode || len(tests.Content) > maxSamples {
+		return nil, problems, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples)
+	}
+	// runnable là các mẫu chạy được ngay: luật không tra bảng, hay luật tra bảng đã gắn được vào bảng của tệp.
+	runnable := r.Plan != nil && (!reads || run != nil && len(problems) == 0)
+	if runnable && reads {
+		bound, bad := bindTestTables(r, list, tablesLine, run.Table)
+		if len(bad) > 0 {
+			return nil, bad, nil
+		}
+		r = bound
+	}
+	out := make([]Sample, len(tests.Content))
+	for i, item := range tests.Content {
 		s := &out[i]
 		s.Line = item.Line
 		want, event, raw, err := sample(item)
 		s.Match = want
 		s.Raw = raw != nil
 		switch {
-		case err != nil || r.Plan == nil:
+		case err != nil || !runnable:
 		case raw == nil:
 			var got bool
 			if got, err = r.Plan.MatchEvent(event); err == nil {
 				err = verdict(got, want, "event")
 			}
 		case run != nil:
-			err = r.runRaw(want, *raw, run)
+			err = r.runRaw(want, *raw, run.Raw)
 		}
 		if err != nil {
 			s.Err = fmt.Errorf("item %d: %w", i+1, err)
 		}
 	}
-	return out, nil
+	// Có test_tables sai thì không mẫu nào của luật tra bảng đã chạy: trả chỗ sai, không trả mẫu "đạt" chưa hề chạy.
+	if run != nil && len(problems) > 0 {
+		return nil, problems, nil
+	}
+	return out, problems, nil
 }
 
 // runRaw chạy một mẫu dòng thô: đưa dòng qua parser, xét bộ lọc, và với mẫu "match" (want) đòi sự kiện mang đủ Carried.

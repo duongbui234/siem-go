@@ -113,8 +113,8 @@ type HandlerConfig struct {
 	Rules Rules
 	// ShippedRules là mã các luật đi kèm: PUT của chúng bị từ chối (xem ShippedRules). Trống là không có luật đi kèm.
 	ShippedRules []string
-	// RunRaw chạy mẫu dòng thô của một luật lúc lưu (rulesample.Run); nil thì chỉ kiểm dạng của mẫu.
-	RunRaw detect.RunRaw
+	// Samples chạy mẫu của một luật lúc lưu (rulesample.Runner()); rỗng thì chỉ kiểm dạng của mẫu.
+	Samples detect.Runner
 	// Exceptions đọc và sửa ngoại lệ của luật; nil thì cổng không có đường /v1/exceptions.
 	Exceptions Exceptions
 	// Sources làm việc trên nguồn, chung với trang; nil thì cổng không có đường /v1/sources.
@@ -221,7 +221,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		searches:   cfg.Searches,
 		dashboards: cfg.Dashboards,
 		rules:      cfg.Rules,
-		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules), RawSamples(cfg.RunRaw)),
+		desk:       NewRuleDesk(cfg.Rules, cfg.Searches, cfg.Denials, ShippedRules(cfg.ShippedRules), SampleRunner(cfg.Samples)),
 		triage:     cfg.Triage,
 		denials:    cfg.Denials,
 		session:    cfg.Session,

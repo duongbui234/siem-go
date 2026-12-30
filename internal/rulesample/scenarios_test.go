@@ -17,7 +17,6 @@ import (
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/loggen"
-	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -62,15 +61,24 @@ type replay struct {
 	perEvent, counted []detect.Rule
 }
 
+// replayTables cài query.Tables trên các bảng của lượt đo.
+type replayTables map[string]query.LookupTable
+
+// Table thực hiện query.Tables.
+func (m replayTables) Table(name string) (query.LookupTable, bool) {
+	t, ok := m[name]
+	return t, ok
+}
+
 // newReplay gắn bảng tra cho những luật cần và xếp luật theo loại. Luật tra một bảng khác ip_xau làm bài hỏng, để luật
 // mới không lặng lẽ nằm ngoài phép đo.
 func newReplay(t *testing.T, rules []detect.Rule) replay {
 	t.Helper()
-	bad, err := lookup.ReadCSV(strings.NewReader(badIPTables), "ip_xau", lookup.KindIP)
+	bad, err := rulesample.ReadTable("ip_xau", "", badIPTables)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tables := memoryTables{"ip_xau": {bad}}
+	tables := replayTables{"ip_xau": bad}
 	out := replay{byID: map[string]detect.Rule{}}
 	var instant []match.Rule
 	for _, r := range rules {

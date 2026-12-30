@@ -1,8 +1,8 @@
-// Package rulesample chạy một mẫu dòng thô của luật qua đúng đường mà sản phẩm đi: parser đi kèm, phép dựng sự kiện của
-// normalizer, rồi dạng dòng mà kho đưa lên (LLD 11c mục 3.7). Gói detect không được biết normalizer, nên siemctl và app
-// đưa Run vào chỗ detect khai là detect.RunRaw.
+// Package rulesample chạy mẫu của luật qua đúng đường mà sản phẩm đi (LLD 11c mục 3.7): dòng thô qua parser đi kèm, phép
+// dựng sự kiện của normalizer, rồi dạng dòng mà kho đưa lên; bảng tra của mẫu (ADR-0060) qua đúng bộ đọc CSV và phép tra
+// của bảng thật. Gói detect không được biết normalizer hay lookup, nên siemctl và app đưa Runner() vào.
 //
-// Gói đứng trên normalize, match, audit và detect; không gói nào trong đó import nó.
+// Gói đứng trên normalize, match, audit, lookup và detect; không gói nào trong đó import nó.
 package rulesample
 
 import (

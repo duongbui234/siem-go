@@ -34,7 +34,7 @@ func TestCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r, err := detect.Check(nil)("do-mat-khau.yaml", []byte(tt.data))
+			r, err := detect.Check(detect.Runner{})("do-mat-khau.yaml", []byte(tt.data))
 			switch {
 			case tt.want == "" && (err != nil || r.ID != "do-mat-khau"):
 				t.Fatalf("Check = %q, %v; muốn nhận", r.ID, err)
@@ -60,7 +60,7 @@ func TestRunSamples(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseUntested: %v", err)
 	}
-	got, err := detect.RunSamples(r, nil)
+	got, err := detect.RunSamples(r, detect.Runner{})
 	if err != nil {
 		t.Fatalf("RunSamples: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestRunSamples(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseUntested: %v", err)
 		}
-		if _, err := detect.RunSamples(r, nil); err == nil || !strings.Contains(err.Error(), "must be a list") {
+		if _, err := detect.RunSamples(r, detect.Runner{}); err == nil || !strings.Contains(err.Error(), "must be a list") {
 			t.Errorf("RunSamples(%q) = %v, muốn lỗi dạng", bad, err)
 		}
 	}
