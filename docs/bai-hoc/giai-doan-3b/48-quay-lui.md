@@ -114,8 +114,23 @@ if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != ni
 	_ = f.Close()
 	return nil, fmt.Errorf("another siemctl command is changing %s; …", dir, err)
 }
-return func() { _ = f.Close() }, nil      // đóng tệp là nhả khoá
+return func() {
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // nhả khoá TRƯỚC
+	_ = f.Close()
+}, nil
 ```
+
+Sao không chỉ `f.Close()`? Bản đầu làm vậy, và thỉnh thoảng lệnh kế tiếp bị từ chối oan. `flock` nằm trên **tệp đang mở**, không nằm trên số `fd`. Lúc một goroutine khác chạy lệnh con (`docker compose …`), tiến trình con được `fork` ra mang theo bản sao của mọi `fd` cho tới khi nó `exec`. Đóng ở cha đúng trong khoảng đó thì tệp vẫn còn người giữ, khoá vẫn còn:
+
+```text
+goroutine A: lockDir(dir)              // fd 7 giữ khoá
+goroutine B: exec.Command(…).Run()     // fork: tiến trình con có bản sao fd 7
+goroutine A: f.Close()                 // chỉ đóng phần của cha → khoá CÒN
+goroutine A: lockDir(dir)              // "resource temporarily unavailable"
+tiến trình con: exec                   // close-on-exec đóng fd 7 → lúc này mới nhả
+```
+
+`LOCK_UN` nhả khoá trên chính tệp đang mở, nên mọi bản sao `fd` đều hết khoá ngay. `TestLockDir_ReleaseWhileForking` lấy và nhả khoá liên tục trong lúc một goroutine khác chạy `/bin/true`; bỏ dòng `LOCK_UN` thì nó đỏ sau vài chục vòng.
 
 `LOCK_NB` nghĩa là không chờ. Kernel giữ khoá theo tệp đang mở, nên tiến trình chết kiểu gì thì khoá cũng tự nhả. Vì thế không dùng "tạo tệp `.lock`, xong thì xoá": bị `kill -9` là tệp ở lại và lần sau bị từ chối mãi.
 

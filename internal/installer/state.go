@@ -117,5 +117,10 @@ func lockDir(dir string) (release func(), err error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("another siemctl command is changing %s; wait for it to finish (%w)", dir, err)
 	}
-	return func() { _ = f.Close() }, nil
+	// Nhả bằng LOCK_UN chứ không chỉ đóng tệp: tiến trình con đang được sinh (lệnh docker ở goroutine khác) giữ một bản
+	// của fd cho tới khi exec, nên chỉ đóng thì khoá còn thêm một lúc và lần giữ kế tiếp bị từ chối oan.
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:gosec // G115: fd nhỏ
+		_ = f.Close()
+	}, nil
 }
