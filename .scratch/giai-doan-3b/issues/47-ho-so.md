@@ -18,4 +18,4 @@
 
 ## Comments
 
-**30/12/2026 (Claude):** đã làm trên nhánh `t3/ho-so`, xếp trên nhánh của ticket 46, nên chỉ vào `main` sau khi ADR-0067 được duyệt. Người cần bấm thử trên trình duyệt: từ một cảnh báo bấm vào địa chỉ. Khác bản mô tả hai điểm: chỗ trước đây bấm để lọc ô tìm vẫn giữ việc lọc (ô bảng thêm "lọc", chi tiết sự kiện thêm "hồ sơ"); chú giải biểu đồ đường chưa là liên kết. Biến bắt buộc được đứng dưới `OR`, coi là một phần của `required: true` ở ADR-0059.
+**30/12/2026 (Claude):** đã làm và vào `main` cùng ticket 46 sau khi ADR-0067 được duyệt. Người cần bấm thử trên trình duyệt: từ một cảnh báo bấm vào địa chỉ. Khác bản mô tả hai điểm: chỗ trước đây bấm để lọc ô tìm vẫn giữ việc lọc (ô bảng thêm "lọc", chi tiết sự kiện thêm "hồ sơ"); chú giải biểu đồ đường chưa là liên kết. Biến bắt buộc được đứng dưới `OR`, coi là một phần của `required: true` ở ADR-0059.

@@ -6,7 +6,7 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
-**Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (đề xuất).
+**Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (chấp nhận cùng ngày, ddevtk).
 
 **Thay đổi 30/12/2026 (ticket 48):** mục 3.8, 4.3 và 9 khớp với mã.
 
@@ -363,7 +363,7 @@ lookups/<bảng>.csv   hay <bảng>.<ip|domain|hash|text>.csv   (cần loại kh
 
 **Bảng ATT&CK.** `content/attack/enterprise.yaml` giữ `id`, `name`, `tactics` của từng kỹ thuật (bản 20.2: 706 kỹ thuật, 15 chiến thuật), cắt từ `attack-stix-data` bằng `scripts/attack-trim.sh` (`make attack-trim`; ghim phiên bản và SHA-256 của dữ liệu lẫn tệp giấy phép). Trang hiện dòng bản quyền chép nguyên. Tệp khai `license: LicenseRef-MITRE-ATTACK`, và mã này được thêm vào danh sách cho phép của F-22 theo ADR-0032.
 
-**Trường đã thấy.** Đọc `unmapped_json` của 24 giờ lúc mở trang quá chậm (đo: 22 giây cho 10 triệu sự kiện). Theo [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md), việc nền `field-seen` của `jobs` chạy 5 phút một lần, đọc lát theo **giờ nhận vào kho** (đo: 0,14 giây cho 35.000 sự kiện), ghi vào `siem.field_seen` nhóm (nguồn, parser, lớp, kênh Windows) cùng từng trường và lần thấy cuối. Cột kênh và giá trị của nó là phần [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md) **đề xuất** (TD-110).
+**Trường đã thấy.** Đọc `unmapped_json` của 24 giờ lúc mở trang quá chậm (đo: 22 giây cho 10 triệu sự kiện). Theo [ADR-0059](../adr/0059-truong-da-thay-cho-trang-do-phu.md), việc nền `field-seen` của `jobs` chạy 5 phút một lần, đọc lát theo **giờ nhận vào kho** (đo: 0,14 giây cho 35.000 sự kiện), ghi vào `siem.field_seen` nhóm (nguồn, parser, lớp, kênh Windows) cùng từng trường và lần thấy cuối. Cột kênh và giá trị của nó theo [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md) (TD-110).
 
 ```text
 jobs, mỗi 5 phút
@@ -510,7 +510,7 @@ ALTER TABLE siem.alerts
     ADD COLUMN IF NOT EXISTS rule_author    text NOT NULL DEFAULT '' CHECK (char_length(rule_author) <= 200),
     ADD COLUMN IF NOT EXISTS rule_reference text NOT NULL DEFAULT '' CHECK (char_length(rule_reference) <= 500);
 
--- ticket 46 (cột channel: ADR-0067, đề xuất)
+-- ticket 46 (cột channel: ADR-0067)
 CREATE TABLE IF NOT EXISTS siem.field_seen (
     source_id text        NOT NULL,
     parser    text        NOT NULL,
@@ -695,7 +695,7 @@ Ba ADR (chấp nhận ngày 30/12/2026, ddevtk):
 2. **ADR-0058:** kho luật nằm trong binary; khoá `reference`; tác giả trên cảnh báo, REST, webhook; điều kiện rời nháp.
 3. **ADR-0059:** bảng `field_seen` và `GET /v1/coverage`.
 
-**Còn chờ (thêm khi làm ticket 46):** [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md), đề xuất: cột kênh Windows trong `field_seen`, và `channels`, `rules`, `unknown_techniques`, `rule_ids` trong `GET /v1/coverage`.
+**Thêm khi làm ticket 46** (chấp nhận ngày 30/12/2026, ddevtk): [ADR-0067](../adr/0067-kenh-windows-trong-truong-da-thay.md), cột kênh Windows trong `field_seen`, và `channels`, `rules`, `unknown_techniques`, `rule_ids` trong `GET /v1/coverage`.
 
 Những chỗ **yếu hơn hoặc khác điều đã chốt**:
 

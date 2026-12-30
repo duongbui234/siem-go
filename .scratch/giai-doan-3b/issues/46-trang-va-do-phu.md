@@ -21,7 +21,7 @@
 **30/12/2026, làm xong.**
 
 - `/coverage` và `GET /v1/coverage`; việc nền `field-seen` của `jobs`; bảng `siem.field_seen`; bảng ATT&CK 20.2 ở `content/attack/` (`make attack-trim`); trang `mang`, `windows`; `viz: attack` cho tệp trang (chưa trang nào dùng).
-- Khác ADR-0059: bảng có thêm cột kênh Windows và `GET /v1/coverage` trả thêm kênh. [ADR-0067](../../../docs/adr/0067-kenh-windows-trong-truong-da-thay.md) đang **Đề xuất**.
+- Khác ADR-0059: bảng có thêm cột kênh Windows và `GET /v1/coverage` trả thêm kênh. [ADR-0067](../../../docs/adr/0067-kenh-windows-trong-truong-da-thay.md) được chấp nhận ngày 30/12/2026 (ddevtk).
 - "Kiểm nhanh" mới làm bằng `TestCoverage_SilentSource` trên lab (đẩy `last_seen` lùi 25 giờ), chưa tắt một nguồn Windows thật và chờ một ngày.
 - `loggen` không sinh đăng nhập Windows: `TestBuiltinDashboards` lấy dòng 4624, 4625 từ tệp mẫu của parser.
 - Chưa nhìn trang bằng trình duyệt; bài thử đọc HTML.

@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (14):** ADR-0067 chuyển sang Chấp nhận (ddevtk).
+
 **Thay đổi 30/12/2026 (13):** thêm ADR-0067 (Đề xuất), cho cột kênh Windows của ticket 46.
 
 **Thay đổi 30/12/2026 (12):** thêm ADR-0065 (Đề xuất), cho TD-106.
@@ -157,7 +159,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0064](0064-hop-dong-parser-dot-d.md) | Parser thêm dạng giờ không theo RFC 3339, `append`, `as: sha256` | Đề xuất | INV-04; bổ sung 0057 |
 | [0065](0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md) | Ca "chưa có lớp" được đặt `time` của thiết bị, và chỉ `time` | Đề xuất | T-28; TD-106; bổ sung 0050 |
 | [0066](0066-duong-rest-viec-can-lam.md) | Đường REST `GET /v1/todo` cho trang việc cần làm | Đề xuất | 3B.10; ticket 50 |
-| [0067](0067-kenh-windows-trong-truong-da-thay.md) | Bảng trường đã thấy giữ cả kênh Windows; `GET /v1/coverage` trả thêm kênh | Đề xuất | TD-110, T-86; bổ sung 0059 |
+| [0067](0067-kenh-windows-trong-truong-da-thay.md) | Bảng trường đã thấy giữ cả kênh Windows; `GET /v1/coverage` trả thêm kênh | Chấp nhận (ddevtk, 30/12/2026) | TD-110, T-86; bổ sung 0059 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

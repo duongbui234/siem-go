@@ -2,7 +2,7 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
-**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 46):** trang độ phủ có trong mã. Tên khoá `unmapped` và giá trị `unmapped.Channel` (tên kênh Windows, [ADR-0067](adr/0067-kenh-windows-trong-truong-da-thay.md), đề xuất) đi từ ClickHouse vào PostgreSQL; chúng chỉ dùng để so, không hiện ra: tên kênh trên trang lấy từ luật. `GET /v1/coverage` và `/coverage` đòi `events.search`, chỉ tính nguồn người xem được phép, và giấu mã, tên luật khi không có `rules.read`. T-86 thêm biện pháp.
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 46):** trang độ phủ có trong mã. Tên khoá `unmapped` và giá trị `unmapped.Channel` (tên kênh Windows, [ADR-0067](adr/0067-kenh-windows-trong-truong-da-thay.md)) đi từ ClickHouse vào PostgreSQL; chúng chỉ dùng để so, không hiện ra: tên kênh trên trang lấy từ luật. `GET /v1/coverage` và `/coverage` đòi `events.search`, chỉ tính nguồn người xem được phép, và giấu mã, tên luật khi không có `rules.read`. T-86 thêm biện pháp.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 45):** kho luật đi kèm mở ra trên web và REST, và `siemctl content import` có trong mã: T-13 và T-85 thêm biện pháp.
 

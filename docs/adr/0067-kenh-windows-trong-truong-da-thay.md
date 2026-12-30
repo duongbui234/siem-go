@@ -1,6 +1,6 @@
 # ADR-0067. Bảng trường đã thấy giữ cả kênh Windows, và `GET /v1/coverage` trả thêm kênh
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung [ADR-0059](0059-truong-da-thay-cho-trang-do-phu.md)
