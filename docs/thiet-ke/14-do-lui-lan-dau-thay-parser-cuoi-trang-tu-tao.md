@@ -1,0 +1,661 @@
+# LLD 14: dò lùi, "lần đầu thấy", parser cuối, trang tự tạo
+
+**Trạng thái:** Đã duyệt theo uỷ quyền (ddevtk, 27/12/2026), **trừ** các phần dựa trên [ADR-0061](../adr/0061-lan-dau-thay-bang-va-lenh-lookup.md), [ADR-0062](../adr/0062-do-lui-khi-danh-sach-co-muc-moi.md), [ADR-0063](../adr/0063-trang-nguoi-dung-tu-tao.md) và [ADR-0064](../adr/0064-hop-dong-parser-dot-d.md), đang Đề xuất. Các chỗ yếu hơn ở mục 12 chưa được duyệt.
+
+**Thuộc giai đoạn:** 3B, đợt D ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.2, 3B.6, 3B.8).
+
+**Ticket:** 52 (tài liệu này), 53 (dò lùi), 54, 55 ("lần đầu thấy"), 56, 57 (parser), 58, 59 (trang).
+
+**Thay đổi 30/12/2026:** bản đầu.
+
+## Tiêu chí đủ thiết kế
+
+| # | Câu | Ở đâu |
+|---|---|---|
+| 1 | Mục tiêu, `INV`, `NFR` | Mục 1 |
+| 2 | Phương án đã loại | Mục 10 |
+| 3 | Hợp đồng đã chạy thử | Mục 4.4: DDL trên PostgreSQL 18.7, DDL và SQL trên ClickHouse 26.8.62.8, regex của parser trên `regexp` của Go, [phép thử 8](../nghien-cuu/2026-12-30-thi-nghiem-8-gom-lan-dau-thay.md). Chưa thử: định dạng của IIS, PostgreSQL, MySQL, Docker, Kubernetes, CloudTrail trên log thật |
+| 4 | Trình tự có nhánh lỗi | Mục 3.2, 3.6, 3.9, 6 |
+| 5 | Danh tính và mối đe doạ | Mục 4.3; T-89 tới T-93 |
+| 6 | Trần có số | Mục 5 |
+| 7 | Số đo và log | Mục 7 |
+| 8 | Kế hoạch test gồm đường hỏng | Mục 9 |
+| 9 | Đường chuyển đổi giữ cây xanh | Mục 8 |
+| 10 | Câu còn mở không chặn | Mục 11 |
+| 11 | Không còn gì cần ddevtk | **Chưa**: bốn ADR và mục 12 |
+
+## 1. Phạm vi
+
+Làm: dò lùi cho danh sách IP xấu; bảng "lần đầu thấy", lệnh `lookup` trên nó, ô hồ sơ; parser IIS, PostgreSQL, MySQL, Docker, Kubernetes audit, AWS CloudTrail; trang người dùng tự tạo, chia sẻ, xuất và nhập.
+
+Không làm: dò lùi cho bảng người dùng tự tải lên; luật tức thời dùng "lần đầu thấy"; ghép log nhiều dòng; liên kết công khai; ghi trang qua REST.
+
+Phải giữ:
+
+- INV-03: nguồn lấy từ danh tính kết nối.
+- INV-04: parser không hiểu thì dòng vẫn vào kho.
+- INV-05: dò lùi chạy lại không sinh cảnh báo hay tín hiệu thứ hai.
+- INV-08: luật tính lại cửa sổ cũ ra cùng kết quả.
+- INV-10: mọi thứ có trần.
+- INV-15: danh sách tải hỏng không làm dừng việc khác.
+- NFR-04 (thông lượng): không việc nào ở đây thêm bước vào đường ghi.
+- F-21, F-22: mẫu và giấy phép của nội dung đi kèm.
+
+**Giả định về việc làm song song** (soát với `main` tại `53598cd`: ticket 32 với `siem.feed_tables`, `siem.lookup_load_feed` dọn bản cũ quá 1 giờ và bảng `ip_xau`, trường `query.hostname`, khoá `test_tables` của [ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md) đã có ở đó):
+
+| Giả định | Sai thì |
+|---|---|
+| Ticket 39 cho bộ đọc `json`, `split_array`, `keeps`, `when` danh sách đúng [ADR-0057](../adr/0057-hop-dong-parser-dot-c.md) và [LLD 13](13-kho-noi-dung-va-van-hanh.md) mục 3.1 | Mục 3.7, 3.8 theo mã thật |
+| Ticket 46, 47 cho `viz: attack`, biến `required`, `content/profiles/` | Mục 3.5, 3.9 theo mã thật |
+| Migration lấy số trống tiếp theo lúc làm (`migrations/postgres/siem/` sau `00055`, ClickHouse sau `0011`) | |
+
+## 2. Chạy thử khi xong
+
+```sh
+# 53: chuyển luật ket-noi-ip-xau sang cảnh báo; gửi một kết nối từ 203.0.113.7 (giờ cách đây ba ngày); rồi để
+#     danh sách tải có thêm địa chỉ đó. Sau khoảng 10 phút, web → Cảnh báo: một dòng "phát hiện muộn".
+# 54, 55:
+loggen -kind dns -once 20 …                       # vài phút sau bảng first_seen có dòng
+#   tìm: class_uid=4003 | lookup first_seen_domain query.hostname as fs | where fs.known="yes" | table query.hostname, fs.age
+# 56, 57:
+siemctl parser list                               # đủ mọi parser của ADR-0032, mỗi cái 6/6 cổng
+curl … --data-binary @cloudtrail-50-ban-ghi.json  # 50 sự kiện
+# 58, 59: web → Dashboard → Tạo trang (hai ô), Chia sẻ, Xuất, Xoá, Nhập.
+```
+
+## 3. Thiết kế
+
+### 3.1 "Lần đầu thấy": bảng và khoá (ticket 54)
+
+Một bảng cho cả bốn loại (DDL ở mục 4.2):
+
+| `kind` | `key` | `first_seen` | `last_seen` |
+|---|---|---|---|
+| `domain`, `dst_ip`, `file_hash`, `user_ip` | khoá | giờ nhận sớm nhất | giờ nhận muộn nhất |
+| `_since` | `_init` | mốc đầu của việc gom | lần chạy cuối |
+| `_since` | `_ready` | lúc gom bù xong | lần chạy cuối |
+| `_since` | tên loại | giờ nhận sớm nhất có khoá của loại đó | lần gom cuối |
+| `_gap` | tên loại | lúc bảng bắt đầu đầy | lúc cuối còn đầy |
+
+Khoá tính **trong ClickHouse**, bằng một hàm Go duy nhất dựng biểu thức (`storage.seenKey(kind)`), dùng chung cho việc gom và cho câu tra; lệch nhau là mọi thứ thành "mới".
+
+| Loại | Biểu thức (rỗng là không có khoá) |
+|---|---|
+| `domain` | `lower`, bỏ một dấu chấm cuối (đúng `KeyDomain` của bảng tra) |
+| `dst_ip` | `''` khi là `::`, không thì `toString(dst_ip)` (IPv4 ra dạng `::ffff:a.b.c.d`) |
+| `file_hash` | `file_sha256` |
+| `user_ip` | `''` khi thiếu một trong hai, không thì `lower(user_name)`, byte `0x1f`, `toString(src_ip)` |
+
+Mọi khoá cắt còn 512 byte bằng cùng biểu thức đó.
+
+Vì sao có `_since` theo loại: nguồn DNS thêm vào sau một năm thì ngày đầu mọi tên miền đều "chưa có dòng". Lịch sử của **loại đó** mới bắt đầu, nên trả "chưa biết" 14 ngày là đúng.
+
+### 3.2 Gom: việc `first-seen` (ticket 54)
+
+`jobs`, `lease.Job{Name: "first-seen", Period: 1 phút}`. Mốc ở `siem.seen_state` (PostgreSQL). Mã việc ở `internal/detect` (`seen.go`), SQL ở `internal/storage`, chạy bằng tài khoản `siem_lookup_writer` sẵn có (`storage.OpenLookups`): không thêm bí mật nào.
+
+```mermaid
+sequenceDiagram
+    participant J as jobs (first-seen)
+    participant P as PostgreSQL
+    participant C as ClickHouse
+    J->>P: đọc seen_state
+    J->>C: now64(3), và còn dòng _since/_init không
+    alt chưa có mốc, hay mất bảng (khôi phục)
+        J->>C: ghi _since/_init = M0
+        J->>P: started_at = live_mark = backfill_before = M0
+    end
+    J->>C: gom ingest_time trong [live_mark − 2 phút, min(now, live_mark + 10 phút))
+    J->>C: ghi _since của từng loại trong lô
+    J->>P: live_mark = đầu trên
+    opt đã đuổi kịp và chưa gom bù xong
+        loop tối đa 30 giây mỗi lượt
+            J->>C: gom received_at trong một lát, từ mới về cũ
+            J->>P: backfill_before = đầu dưới của lát
+        end
+    end
+    J->>C: ghi lại _init, _ready (khi xong), _gap (khi đầy)
+```
+
+Một lần gom một lát là **hai câu** `INSERT … SELECT` (mục 4.2): khoá trước, `_since` sau. Chết giữa hai câu thì `_since` chưa lùi, tức chỉ "chưa biết" lâu hơn. Gom trùng không đổi `min`, `max`.
+
+- **Đồng hồ** là của ClickHouse: `ingest_time` do nó đặt.
+- **Lát quá to:** câu lỗi vì hết giờ (60 giây) hay hết nhớ, hoặc ghi từ 200.000 dòng trở lên (có thể đã cắt), thì chia đôi lát và gom lại hai nửa, tới sàn 10 giây. Ở sàn mà vẫn đạt trần thì nhận phần đã cắt và đếm. Lát gom bù bắt đầu từ 1 giờ.
+- **Gom bù** dừng ở `max(M0 − 90 ngày, min(received_at) của events)`. 90 ngày là điều G3B-8 nói: khôi phục từ bản lưu 90 ngày thì lịch sử còn 90 ngày. Ở 1.000 EPS đầy 90 ngày, gom bù mất khoảng nửa ngày; trong lúc đó mọi loại trả "chưa biết" (chưa có `_ready`), nên kết quả không đổi giữa hai lần tính và không có "mới" giả.
+- **Mất bảng:** `seen_state` còn mà `_since/_init` mất thì xoá mốc, làm lại từ đầu.
+- **Bỏ qua** `source_id` `findings`, `audit`.
+- **Trần:** mỗi giờ đếm dòng theo loại. Loại nào quá 100 triệu thì thôi ghi khoá **của loại đó**, ghi `_gap`, mở mục báo `first-seen-full`. Hết đầy (TTL bỏ phần cũ, hay người vận hành `ALTER TABLE … DROP PARTITION`) thì gom tiếp; sự kiện nhận trong quãng đầy, cộng 14 ngày, vẫn là "chưa biết".
+
+**Luật theo lịch chờ việc gom.** Luật có `lookup first_seen_*` chỉ xét sự kiện có `ingest_time < live_mark` (bộ chạy lấy đầu trên là `min(đầu trên thường, live_mark)`). Nhờ vậy `age` không phụ thuộc việc gom nhanh hay chậm, kể cả khi `jobs` chạy bù sau lúc chết. Cái giá: trễ thêm tới khoảng hai phút (G3B-8 đã nhận "tới khoảng ba phút"). Việc gom đứng thì luật loại này đứng theo; quá 15 phút thì mở mục báo `first-seen-stalled`, quá `maxCatchUp` thì thành khoảng hở như mọi luật.
+
+### 3.3 Cột băm tệp (ticket 54)
+
+| Chỗ | Thêm |
+|---|---|
+| `ocsf.File` | `Hashes []Fingerprint` (`algorithm` "SHA-256", `algorithm_id` 3, `value` chữ thường) |
+| `event.proto` `Columns` | `string file_sha256 = 13`; lấy của `file`, không có thì của `process.file` |
+| ClickHouse `events` | `file_sha256 String DEFAULT ''` |
+| Trường tìm | `file.hashes.sha256` (`KindString`), thêm vào bảng cột của `storage` và `archive`; bản lưu cũ khôi phục ra chuỗi rỗng |
+| Parser | đích `file.hashes.sha256`, `process.file.hashes.sha256`, `as: sha256` (ADR-0064) |
+
+`sysmon` lên 1.2.0 (và `windows`, vì `include` nó): ca `sysmon-tien-trinh` (sự kiện 1) ghi `process.file.hashes.sha256` từ `Hashes` và **vẫn chép** `unmapped.Hashes`, vì luật Sigma đọc nó. Bốn ca còn lại của parser (3, 11, 13, 22) không mang băm. Vậy hôm nay "băm tệp" là băm của **chương trình được chạy**, và chỉ khi Sysmon cấu hình SHA-256.
+
+### 3.4 Lệnh `lookup first_seen_*` (ticket 55)
+
+```text
+lookup first_seen_domain    query.hostname           as fs
+lookup first_seen_dst_ip    dst_endpoint.ip          as fs
+lookup first_seen_file_hash file.hashes.sha256       as fs
+lookup first_seen_user_ip   user.name, src_endpoint.ip as fs
+```
+
+Chỉ đúng những trường đó. Ra `fs.known` và `fs.age` (nghĩa ở ADR-0061).
+
+```text
+# Lịch sử tên miền có từ 01/12. Sự kiện nhận lúc 30/12 10:00:00:
+query.hostname   first_seen trong bảng      fs.known  fs.age
+example.com      02/12 08:00                yes       2426400     # 28 ngày 2 giờ
+moi.example      (chưa có dòng)             yes       0
+""               —                          (trống)   (trống)     # không có khoá
+# cùng sự kiện nếu lịch sử mới có từ 25/12: known = no, age trống; "fs.age < 86400" không khớp
+```
+
+**`internal/query`:**
+
+- `Lookup` thêm `Seen SeenKind` (0 là bảng thường). `TableNames()` không kể, `Bind` bỏ qua, `Lookup.apply` **không làm gì** (giá trị do kho điền). `MaxLookups` (4) đếm cả chúng.
+- Chỉ đứng trước `stats`. `inputlookup first_seen_*` là lỗi. `internal/lookup` từ chối tên bảng người dùng bắt đầu bằng `first_seen_`.
+- `Run` và `Matches` trả `ErrNeedAllSources` khi câu có lệnh này mà `Sources` không phủ mọi nguồn (`only` rỗng, `except` chỉ gồm `findings`, `audit`). API và web trả 403 kèm câu đó; ô dashboard hiện "cần quyền mọi nguồn".
+- `ScanPlan` thêm `Seen []SeenLookup`, `Row` thêm `Seen []SeenValue{Known string; Age int64; HasAge bool}`; `scan()` chép vào cột của câu. `AggPlan` chở cùng thông tin trong danh sách lookup.
+
+**`internal/storage`:** mỗi lệnh thêm một `LEFT JOIN` và hai biểu thức (câu đầy đủ ở mục 4.2). Đẩy được phép gộp thì dùng slot như `lookupsql.go`; không thì đường Go đọc `Row.Seen`. Hai đường ra cùng kết quả (test so).
+
+**Mẫu của luật (F-21, ADR-0060).** `first_seen_*` không phải bảng tra: không khai trong `test_tables` (khai thì lỗi như bảng câu không tra). `Lookup.apply` không điền gì, nên `detect.RunSamples` chạy mẫu trên `plan.StubSeen()`, bản sao của kế hoạch mà lệnh seen trả `known="yes"`, `age=0` khi mọi trường khoá khác rỗng, để trống khi thiếu khoá. Kho giả trong bộ nhớ của test khác dùng cùng bản sao đó. Vì vậy mẫu chỉ chứng bộ lọc và khoá; ngưỡng `fs.age` do test tích hợp của kho chứng.
+
+### 3.5 Luật, tìm kiếm, hồ sơ (ticket 55)
+
+`checkShape`:
+
+- Luật tức thời (và `matcher`) từ chối: `a "realtime" rule cannot use "lookup first_seen_…": it needs history; write kind: scheduled`.
+- Luật theo lịch: `Pre` được có lệnh `lookup first_seen_*` và `where` đứng sau nó; mọi lệnh khác như cũ. `Post` vẫn phải rỗng.
+
+```yaml
+# content/rules/ten-mien-moi.yaml (ticket 55), mode: record
+kind: scheduled
+query: >-
+  class_uid=4003 query.hostname=* | lookup first_seen_domain query.hostname as fs
+  | where fs.age < 86400 | stats count() by device.hostname, query.hostname
+```
+
+Ba luật đi kèm thêm ở ticket 55, cả ba `mode: record` (chưa có số liệu kêu nhầm, G3B-11); cửa sổ, chu kỳ, mức và mẫu theo đúng khuôn luật theo lịch của ticket 33:
+
+| Tệp | Câu |
+|---|---|
+| `ten-mien-moi.yaml` | như trên |
+| `ip-dich-moi.yaml` | `class_uid=4001 dst_endpoint.location.country=* \| lookup first_seen_dst_ip dst_endpoint.ip as fs \| where fs.age < 86400 \| stats count() by src_endpoint.ip, dst_endpoint.ip` (chỉ địa chỉ công khai có nước; cần GeoIP) |
+| `dang-nhap-ip-moi.yaml` | `class_uid=3002 status_id=1 user.name=* src_endpoint.ip=* \| lookup first_seen_user_ip user.name, src_endpoint.ip as fs \| where fs.age < 86400 \| stats count() by user.name, src_endpoint.ip` |
+
+Mỗi luật có một mẫu `match` và một mẫu `no_match` (ADR-0034): `ten-mien-moi` dùng sự kiện lớp khác để không khớp, `dang-nhap-ip-moi` dùng một lần đăng nhập hỏng. Mẫu của `ip-dich-moi` viết dạng bảng trường, vì bộ chạy mẫu dòng thô không thêm GeoIP.
+
+Lab có "đồng hồ giả" bằng một dòng `_since` lùi 15 ngày, ghi trong README của lab:
+
+```sql
+INSERT INTO siem.first_seen VALUES ('_since', 'dst_ip', now64(3) - INTERVAL 15 DAY, now64(3));
+```
+
+**Hồ sơ.** Định dạng trang thêm ô `seen: {kind: dst_ip|user_ip, var: <tên biến required>}` thay cho `query`; `viz: table`; chỉ nhận trong `content/profiles/`. `dashboard.Service` đọc qua interface `SeenReader` do `storage` cài, **không** qua `search.Reader`: đây là tra khoá, không đọc sự kiện. Đòi quyền mọi nguồn.
+
+| Hồ sơ | Ô | Nội dung |
+|---|---|---|
+| IP | `seen: {kind: dst_ip, var: ip}` | lần đầu, lần cuối **là đích** (`key = toString(toIPv6(ip))`) |
+| Người | `seen: {kind: user_ip, var: nguoi}` | 50 IP của người đó, mới nhất trước (`startsWith(key, lower(người) \|\| '\x1f')`) |
+| Máy | ô câu thường | "Tên miền mới máy này hỏi": `class_uid=4003 device.hostname=$may \| lookup first_seen_domain query.hostname as fs \| where fs.age < 86400 \| stats count() by query.hostname \| sort -count \| head 10` |
+
+Tên biến (`ip`, `nguoi`, `may` ở trên) theo đúng tệp hồ sơ của ticket 47. Dưới ô `seen`: "lịch sử từ <ngày>", hay "đang gom lịch sử". `last_seen` chỉ hiện ở đây.
+
+### 3.6 Dò lùi (ticket 53)
+
+`jobs`, `lease.Job{Name: "retro-match", Period: 1 phút}`, mã ở `internal/detect` (`retro.go`). Chỉ cho bảng trong `siem.feed_tables`.
+
+**Trạng thái** (`siem.retro_state`, một dòng mỗi bảng): `scanned_version` là bản đã dò xong (0: chưa dò, tức bảng rỗng); `target_version` là bản đang dò.
+
+1. `target_version` trống và bản đang dùng (`siem.lookups.version`) lớn hơn `scanned_version`: đặt `target_version`, `target_ready_at = now()`, `target_from` = `lookup_versions.created_at` của bản đó.
+2. Chờ tới `target_ready_at + 10 phút`: để `matcher` đã dùng bản mới, và để người vừa bật danh sách kịp chuyển luật sang cảnh báo (G3B-9).
+3. Chụp `rule_ids`: luật tức thời đang bật (`record` hay `alert`), không bị cách ly, có `lookup` bảng đó. Không luật nào: không làm gì, mốc giữ nguyên, lượt sau xét lại; nhờ vậy luật bật sau đó vẫn được dò từ đầu. `range_end = target_ready_at + 10 phút`.
+4. Bước `i` = luật `i / 30`, ngày `i % 30`, khoảng `[range_end − (ngày+1)×24h, range_end − ngày×24h)` theo giờ sự kiện, như ô tìm kiếm. Mới nhất trước.
+5. Xong 30 × số luật bước: `scanned_version = target_version`, xoá `target_*`, ghi `finished_at`. Bản mới hơn (nếu có) được dò ở lượt sau, so với bản vừa xong: mỗi mục được tìm đúng một lần dù danh sách đổi giữa chừng.
+
+**Một bước:**
+
+```text
+planV  = luật, bảng đó bind bản target          # pushdown dictGet bản target
+planW  = luật, bảng đó bind bản scanned         # 0: bảng rỗng, không gì khớp
+query.MatchesExcept(store, planV, planW, khoảng, readable(luật), trường, 1.000.000, yield)
+    # yield: khớp planV và KHÔNG khớp planW; planW chạy trên bản sao của dòng, trước khi planV ghi cột
+bỏ sự kiện đã có InstantSignalID(bản cài, luật, sự kiện) trong siem.rule_signals
+tín hiệu mang Lookups (bản target) và FeedHits = planV.Hits(dòng, bảng đó), như matcher (ADR-0056)
+gom theo thực thể; ngoại lệ đang hiệu lực, thực thể rỗng: dùng chung hàm của đường tức thời
+mỗi thực thể: số tín hiệu được viết = 100 − event_count của cảnh báo đã có (không âm), mới nhất trước
+ghi tín hiệu vào Kafka
+một giao dịch: khoá dòng retro_state (steps_done phải còn là i), khoá rule_state của luật,
+    saveSignals, Record từng cảnh báo (mode alert), steps_done = i + 1
+```
+
+Chết trước khi commit thì làm lại cả bước: tín hiệu cùng mã (kho gộp), cảnh báo chưa được ghi. Đã commit thì bước sau. Đó là INV-05.
+
+Số 8 ngày giữ `rule_signals` thành **32 ngày**: không thì một địa chỉ rời danh sách rồi quay lại sẽ bị báo muộn cho sự kiện đã báo chín ngày trước.
+
+**Cảnh báo** (`alert.Firing` thêm `RunKind`):
+
+| Trường | Giá trị |
+|---|---|
+| `RunKind` | `backmatch`; `Record` bỏ `Candidates`/`Decide`, mã đích là `NewAlertID(…, WindowStart)` |
+| `WindowStart`, `WindowEnd` | `target_from`, `range_end` |
+| `EventCount`, giờ đầu, cuối, nguồn | của phần mới trong bước; `Additive = true` |
+| `Cooldown` | 0 |
+
+Câu `candidates` thêm `run_kind = 'live'` vào nhánh tìm theo thực thể, để cảnh báo thường không nhập vào cảnh báo muộn. Web hiện nhãn "phát hiện muộn" ở danh sách và chi tiết, tin nhắn mở đầu bằng cùng chữ, REST có `run_kind`. Liên kết "xem sự kiện" chạy câu của luật với danh sách **hiện tại**, trang ghi chú điều đó.
+
+**Giữ bản cũ.** Câu dọn trong `lookup/store.go` và `siem.lookup_load_feed` thêm `AND NOT EXISTS (SELECT 1 FROM siem.retro_state r WHERE r.table_name = v.name AND v.version IN (r.scanned_version, r.target_version))`, và `wanted()` kể cả hai bản đó, nên dictionary và dòng ClickHouse của chúng còn (ADR-0054).
+
+**Nhường làn.** Kho riêng cho việc này đặt `max_threads = 1`; mỗi lúc một câu. Trước mỗi bước: có luật theo lịch quá hạn hơn 30 giây (`rule_state`) thì dừng lượt, phút sau đi tiếp. Một lượt chạy tối đa 50 giây rồi trả `Again`.
+
+**Chạm trần:** quá 1.000.000 dòng khớp `planV` trong một ngày, hay quá 2.000 cảnh báo của một (luật, bản): ghi `rule_gap` lý do `limit` (phần cũ nhất bị bỏ), đi tiếp.
+
+Ticket 53 thêm luật đi kèm cho **đích**, vì `ket-noi-ip-xau` chỉ xét nguồn:
+
+```yaml
+# content/rules/ket-noi-toi-ip-xau.yaml, mode: record
+query: dst_endpoint.ip=* | lookup ip_xau dst_endpoint.ip as xau | where xau.nguon=*
+```
+
+Mẫu và `test_tables` của nó theo khuôn `ket-noi-ip-xau.yaml`.
+
+### 3.7 Parser IIS, PostgreSQL, MySQL (ticket 56)
+
+Chung: tệp `content/parsers/<id>.yaml`, `version: 1.0.0`, sáu cổng, mỗi ca khai `keeps`, mẫu viết tay theo tài liệu định dạng và log của máy mình đã thay tên, ghi nguồn và giấy phép. **Trường chép vào chỗ OCSF mà ô tìm không đọc được thì chép thêm vào `unmapped.<tên gốc>`** (như `sysmon`). Định dạng viết nhiều dòng: **chỉ đọc dòng đầu**, tài liệu của parser nói rõ.
+
+**`iis`** — `read: [syslog]`, dạng W3C mặc định của IIS 10 (15 cột), giờ UTC.
+
+```text
+2026-12-30 02:41:15 10.0.0.5 GET /login.aspx ReturnUrl=%2f 443 CORP\alice 198.51.100.7 Mozilla/5.0+(…) - 200 0 0 15
+^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (?P<sip>\S+) (?P<method>[A-Z]+) (?P<stem>\S+) (?:-|(?P<query>\S+)) (?P<port>\d+) (?:-|(?P<user>\S+)) (?P<cip>\S+) (?:-|(?P<ua>\S+)) (?:-|(?P<ref>\S+)) (?P<status>\d{3}) \d+ \d+ \d+\s*$
+```
+
+| Ca | Khi (`msg`) | Lớp | Ghi |
+|---|---|---|---|
+| `chu-thich` | `prefix: "#"` | `drop` | |
+| `yeu-cau` | regex trên | 4002, `activity: {from: method, as: http_method}` | `time` (`ts`, `time_utc`), `severity_id` 1, `dst_endpoint.ip`/`port`, `src_endpoint.ip`, `user.name` (`user`, `basename`), `http_request.http_method`, `.url.url_string` (`stem`, `append: {from: query, sep: "?"}`), `.user_agent`, `.referrer`, `http_response.code`, `device.hostname` (`host`), `metadata.product.name` IIS; chép thêm `unmapped.cs_method`, `unmapped.cs_username`, `unmapped.cs_user_agent`, `unmapped.cs_referer` |
+
+Trang cấu hình cột khác thì dòng thành Base Event; người dùng chép parser và sửa. Đích không khớp regex là `syntax`, nên việc canh định dạng sẽ kêu.
+
+**`postgresql`** — `read: [syslog]`, log `stderr` với `log_line_prefix` mặc định `'%m [%p] '`, của Debian `'%m [%p] %q%u@%d '`, hay thêm `%h` sau đó. Đặt `TS` = `(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?)` và `PFX` = `^TS \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?P<ip><địa chỉ>) )?`, với `<địa chỉ>` = `\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+`.
+
+| Ca, **đúng thứ tự này** | Regex | Lớp, trạng thái |
+|---|---|---|
+| `dang-nhap-hong` | `PFX FATAL:  password authentication failed for user "(?P<user>[^"]*)"$` | 3002, `activity` 1, `status_id` 2, `severity_id` 2 |
+| `dang-nhap-hong-ten-la` | `^TS \[\d+\] .*FATAL:  password authentication failed for user "(?P<user>[^"]*)"$` | như trên, không IP |
+| `dang-nhap-duoc` | `PFX LOG:  connection authorized: user=(?P<user>\S+)(?: database=(?P<db>\S+))?(?: .*)?$` | 3002, `status_id` 1; `unmapped.database` |
+| `ket-noi` | `PFX LOG:  connection received: host=(?:(?P<cip><địa chỉ>)\|(?P<chost>\S+))(?: port=(?P<cport>\d+))?$` | 4001, `activity` 1; `src_endpoint` |
+| `dong-khac` | `^TS \[\d+\] ` | 0 |
+| `dong-tiep` | `^\t` | 0 |
+
+Thứ tự và tiền tố chặt là biện pháp của T-92: tên đăng nhập do kẻ tấn công đặt đứng trong tiền tố, nên một tên như `a LOG:  connection authorized: user=root database=x` phải rơi vào ca **hỏng**, và nó rơi vào đó (đã thử).
+
+**`postgresql-json`** — `read: [syslog, json]`, `log_destination = jsonlog` (PostgreSQL 15 trở lên), **khuyên dùng**: không lẫn dòng, có `remote_host`. Cùng các ca, điều kiện trên `message` (`^password authentication failed for user "`, `^connection authorized: user=`, `^connection received`), mỗi ca đăng nhập có hai biến thể: `remote_host` khớp `<địa chỉ>` thì ghi `src_endpoint.ip`, không (`[local]`) thì không. `user.name` từ `user`; `time` từ `timestamp`. Ca cuối `{field: error_severity, exists: true}` lớp 0.
+
+**`mysql`** — `read: [syslog]`, error log và general query log của MySQL 8, giờ RFC 3339.
+
+| Ca | Khi | Lớp |
+|---|---|---|
+| `loi-dang-nhap` | `^(?P<ts>\d{4}-\d\d-\d\dT\S+) \d+ \[\w+\] \[MY-\d+\] \[\w+\] Access denied for user '(?P<user>[^']*)'@'(?:(?P<ip><địa chỉ>)\|(?P<host>[^']*))'(?: \(using password: (?:YES\|NO)\))?$` | 3002, `status_id` 2 |
+| `chung-tu-choi` | `^(?P<ts>…T\S+)\s+\d+ Connect\s+Access denied for user '…'@'…'(…)?$` | 3002, `status_id` 2 |
+| `chung-vao` | `^(?P<ts>…T\S+)\s+\d+ Connect\s+(?P<user>[^@\s']+)@(?:(?P<ip>…)\|(?P<host>\S+)) on (?P<db>\S*)(?: using .*)?$` | 3002, `status_id` 1 |
+| `chung-cau` | `^(?P<ts>…T\S+)\s+\d+ (?:Query\|Quit\|Init DB\|Prepare\|Execute\|Close stmt)(?:\s.*)?$` | 0 |
+| `loi-khac` | `^\d{4}-\d\d-\d\dT\S+ \d+ \[\w+\] ` | 0 |
+
+`host` không phải địa chỉ (`localhost`) vào `src_endpoint.hostname`. Slow log (nhiều dòng) **không đọc**. General log **không thoát** ký tự xuống dòng trong câu SQL, nên người chạy được SQL viết được dòng giả (T-92, chấp nhận; khuyên dùng error log với `log_error_verbosity = 3`, không bật general log để canh đăng nhập).
+
+### 3.8 Parser Docker, Kubernetes audit, CloudTrail (ticket 57)
+
+**`docker`** — `read: [syslog, json]`, đầu ra của `docker events --format '{{json .}}'`.
+
+| Ca | Khi | Lớp | Ghi |
+|---|---|---|---|
+| `chay-lenh` | `[{field: Type, eq: container}, {field: Action, regex: '^exec_(?:create\|start): (?P<cmd>.+)$'}]` | 1007, `activity` 1 | `process.cmd_line` (`cmd`), `time` (`time`, epoch giây), `device.hostname` (`host`) |
+| `su-kien` | `[{field: Type, exists: true}, {field: Action, exists: true}]` | 6003, `activity` 99 | `time`, `device.hostname` |
+| `dong-container` | `{field: stream, in: [stdout, stderr]}` | 0 | (log của container theo driver `json-file`; mang **giờ nhận**) |
+
+`Type`, `Action`, `Actor.ID`, `Actor.Attributes.name`, `Actor.Attributes.image` ở `unmapped`.
+
+**`kubernetes-audit`** — `read: [syslog, json]`, `split_array: items` (một dòng một sự kiện, hay một `EventList`).
+
+| Ca | Khi | Lớp 6003, `activity` 99 |
+|---|---|---|
+| `loi` | `{field: responseStatus.code, regex: '^[45]'}` | `status_id` 2, `severity_id` 2 |
+| `duoc` | `{field: responseStatus.code, regex: '^[123]'}` | `status_id` 1, `severity_id` 1 |
+| `chua-ro` | `{field: auditID, exists: true}` | không `status_id` |
+
+Ghi: `time` (`requestReceivedTimestamp`), `user.name` (`user.username`), `src_endpoint.ip` (`sourceIPs`, `split: {by: '"', take: 1}`, `as: ip`; mảng rỗng thì bỏ), `http_request.url.url_string` (`requestURI`), `.user_agent` (`userAgent`, chép thêm `unmapped.userAgent`), `http_response.code`, `metadata.product.name` Kubernetes. `verb`, `objectRef.*` ở `unmapped`.
+
+**`cloudtrail`** — `read: [syslog, json]`, `split_array: Records`.
+
+| Ca, đúng thứ tự | Khi | Lớp |
+|---|---|---|
+| `console-hong` | `eventName` eq `ConsoleLogin`, `responseElements.ConsoleLogin` eq `Failure` | 3002, `activity` 1, `status_id` 2, `severity_id` 2 |
+| `console-duoc` | như trên, `Success` | 3002, `status_id` 1 |
+| `api-loi-ip` | `errorCode` exists, `sourceIPAddress` khớp `^(?:<địa chỉ>)$` | 6003, `activity` 99, `status_id` 2 |
+| `api-loi` | `errorCode`, `eventName` exists | 6003, `status_id` 2 |
+| `api-ip` | `eventName` exists, `sourceIPAddress` là địa chỉ | 6003, `status_id` 1 |
+| `api` | `eventName` exists | 6003, `status_id` 1 |
+
+Ghi: `time` (`eventTime`), `user.name` (`userIdentity.userName`), `src_endpoint.ip` (ca có địa chỉ; `AWS Internal` hay tên dịch vụ thì không), `service.name` (`eventSource`), `.user_agent`, `metadata.product.name` CloudTrail; chép thêm `unmapped.sourceIPAddress`, `unmapped.eventSource`, `unmapped.userAgent`.
+
+**Cỡ.** `ingest` cắt dòng ở 256 KiB, nên tệp CloudTrail lấy từ S3 (một dòng nhiều MB) phải tách trước khi gửi (`jq -c '.Records[]'`; một bản ghi trần đi đường thường). Một bản ghi thường 1 tới 3 KiB, nên trần dòng chạm trước trần 1.000 phần tử. Ticket 57 đo bằng mẫu của `attack_data`: cỡ bản ghi trung vị và lớn nhất, ghi vào tài liệu của parser.
+
+**Sigma** (`internal/sigma/logsources.yaml`, sau khi ticket 44 ghim bản luật): thêm `{product: aws, service: cloudtrail}` → `parser="cloudtrail"`, `passthrough`, `fields`: `userIdentity.userName` → `user.name`; và `{product: kubernetes, service: audit}` → `parser="kubernetes-audit"`, `fields`: `user.username` → `user.name`, `requestURI` → `http_request.url.url_string`, `responseStatus.code` → `http_response.code`. `make content-report` là phép kiểm.
+
+### 3.9 Trang tự tạo: lưu, sửa, quyền (ticket 58)
+
+Bảng `siem.dashboards` (mục 4.1). `source` là YAML cùng định dạng trang đi kèm, đã chuẩn hoá bằng `yaml.Marshal` của `pageFile` khi lưu từ form, giữ nguyên chữ khi nhập tệp.
+
+- Kho: `content.DashboardStore` (chỉ PostgreSQL, hàm kiểm `dashboard.Parse` tiêm vào, như `ParserStore`).
+- Quyết quyền và nối với trang đi kèm: `dashboard.Service` (nhận interface `UserPages`). `api` khai interface cho web, `app` nối.
+- Trang của người dùng chỉ nhận `viz` `number|line|bar|table|map`; không `attack`, `seen`, biến `required`. Ô được dùng `lookup first_seen_*`; các bảng tra khác vẫn bị từ chối.
+- `dashboard.Parse` trả lỗi có chỗ: `PanelError{Index int; Field string; Err error}`, `VarError{Index int; Err error}`, để web đặt câu báo cạnh đúng ô.
+
+**Form không JavaScript.** `GET/POST /dashboards/new`, `/dashboards/{id}/edit`. Trường: `name`, `refresh`, `var.N.name|label|field`, `panel.N.title|viz|query|of|w|h`, `vars_count`, `panels_count`, `revision`, `action`. `action` là `save`, `add-panel`, `remove-panel.N`, `up.N`, `down.N`, `add-var`, `remove-var.N`. Mọi `action` khác `save` chỉ dựng lại form từ giá trị đã gửi, không lưu, không báo lỗi. Thân giới hạn 256 KiB (64 KiB YAML mã hoá URL).
+
+```text
+save → pageFile → yaml.Marshal → dashboard.Parse
+         lỗi: dựng lại form, câu báo cạnh ô/biến, mã 422
+       → UPDATE … WHERE page_key = $1 AND owner_id = $2 AND revision = $3
+         0 dòng: trang đã được sửa ở chỗ khác → 409, giữ chữ người dùng vừa gõ
+```
+
+**Chép** (`POST /dashboards/{id}/copy`): từ trang đi kèm hay trang chia sẻ; mã mới, `id` = mã mới, tên thêm " (bản chép)", cắt ở ranh giới ký tự. Trang có `attack`, `seen` hay `required` thì không chép được. **Xoá**: `POST /dashboards/{id}/delete`.
+
+Quyền (ADR-0063):
+
+| Việc | Ai |
+|---|---|
+| Liệt kê, xem trang đi kèm, trang chia sẻ, trang của mình | `events.search` |
+| Tạo, chép, nhập | `events.search` |
+| Sửa, chia sẻ, xuất trang riêng | chủ trang |
+| Xoá | chủ trang, `users.write` |
+| Bỏ chia sẻ trang người khác; thấy tên trang riêng của người khác | `users.write` |
+| Trang riêng của người khác | 404 cho mọi người, kể cả `users.write` |
+
+Mọi lần tạo, sửa, xoá, chia sẻ ghi kiểm toán `dashboard.*` với mã trang, tên, SHA-256 và câu của các ô (cắt theo trần chi tiết sẵn có). Kiểm toán không ghi được thì không lưu, như các đường ghi khác.
+
+### 3.10 Chia sẻ, xuất, nhập (ticket 59)
+
+- `POST /dashboards/{id}/share` (`shared=true|false`). Số trên trang chia sẻ tính theo quyền người xem, vì ô là câu tìm thường; cache đã khoá theo phạm vi nguồn.
+- `GET /dashboards/{id}/export`: `Content-Disposition: attachment; filename="<id trong YAML>.yaml"` (`id` đã qua regex), thân là `source`. Trang đi kèm cũng xuất được.
+- `GET/POST /dashboards/import`: tải một tệp tối đa 64 KiB; **luôn tạo trang mới** của người nhập, chưa chia sẻ.
+- REST: `GET /v1/dashboards` kể thêm trang thấy được (`owner`, `shared`, `mine`); `GET /v1/dashboards/{id}` chạy được trang người dùng; `GET /v1/dashboards/{id}/source` trả `application/yaml`.
+- `siemctl content import` (ticket 45) nhận thêm `dashboards/*.yaml`, bỏ câu báo "chưa nhận": tạo hay cập nhật trang chia sẻ không chủ có cùng `id`; kiểm mọi tệp trước khi ghi tệp nào (cùng bước một của ticket 45). Migration của ticket 59 cấp `SELECT, INSERT, UPDATE` trên `siem.dashboards` cho role mà lệnh đó dùng để ghi parser, nếu không phải `siem_api`. Không có lệnh `content export`: xuất làm trên web hay REST.
+- Không có liên kết công khai: mọi đường ở trên đòi đăng nhập.
+
+Trang đi kèm không được mang mã bắt đầu bằng `u-`, hay mã `new`, `import` (test).
+
+### 3.11 Chia việc song song
+
+| Ticket | Đụng | Chờ |
+|---|---|---|
+| 53 | `detect`, `alert`, `lookup`, `query` (`MatchesExcept`), `web`, `api` | 32 trên `main` |
+| 54 | `storage`, `detect` (`seen.go`), `ocsf`, `proto`, `sink`, `decl` (`sha256`), migration | 52 |
+| 55 | `query`, `storage`, `detect` (`checkShape`, đầu trên), `dashboard` (`seen`) | 47, 54 |
+| 56 | `decl` (giờ, `append`), `content/parsers` | 39 |
+| 57 | `content/parsers`, `sigma/logsources.yaml` | 39; phần Sigma chờ 43, 44 |
+| 58, 59 | `dashboard`, `content`, `web`, `api`, `siemctl`, migration | 46; phần `content import` chờ 45 |
+
+53 và 54 đụng `internal/detect` ở tệp khác nhau. `decl` có ba ticket thêm (54, 56, 57): ai vào sau rebase.
+
+## 4. Dữ liệu
+
+### 4.1 PostgreSQL
+
+```sql
+ALTER TABLE siem.alerts ADD COLUMN run_kind text NOT NULL DEFAULT 'live' CHECK (run_kind IN ('live', 'backmatch'));
+
+CREATE TABLE siem.retro_state (
+    table_name      text PRIMARY KEY REFERENCES siem.feed_tables (name),
+    scanned_version bigint NOT NULL DEFAULT 0 CHECK (scanned_version >= 0),
+    target_version  bigint CHECK (target_version > scanned_version),
+    target_ready_at timestamptz,
+    target_from     timestamptz,
+    range_end       timestamptz,
+    rule_ids        text[] NOT NULL DEFAULT '{}',
+    steps_done      int NOT NULL DEFAULT 0 CHECK (steps_done >= 0),
+    alerts          int NOT NULL DEFAULT 0,
+    events          bigint NOT NULL DEFAULT 0,
+    finished_at     timestamptz,
+    CHECK ((target_version IS NULL) = (target_ready_at IS NULL))
+);
+GRANT SELECT, INSERT, UPDATE ON siem.retro_state TO siem_app;
+GRANT SELECT ON siem.retro_state TO siem_api;
+
+CREATE TABLE siem.seen_state (
+    only_row        boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+    started_at      timestamptz NOT NULL,
+    live_mark       timestamptz NOT NULL,
+    backfill_before timestamptz NOT NULL,
+    backfill_done   boolean NOT NULL DEFAULT false
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON siem.seen_state TO siem_app;
+
+CREATE TABLE siem.dashboards (
+    page_key   text PRIMARY KEY CHECK (page_key ~ '^u-[0-9a-f]{16}$'),
+    owner_id   uuid REFERENCES siem.users (user_id),
+    shared     boolean NOT NULL DEFAULT false,
+    revision   int NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    name       text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 128),
+    source     text NOT NULL CHECK (octet_length(source) <= 65536),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (owner_id IS NOT NULL OR shared)
+);
+CREATE INDEX dashboards_owner ON siem.dashboards (owner_id);
+GRANT SELECT, INSERT, UPDATE, DELETE ON siem.dashboards TO siem_api;
+```
+
+### 4.2 ClickHouse
+
+```sql
+ALTER TABLE ${db}.events ADD COLUMN IF NOT EXISTS file_sha256 String DEFAULT '' CODEC(ZSTD(1));
+
+CREATE TABLE IF NOT EXISTS ${db}.first_seen (
+    kind       LowCardinality(String),
+    key        String,
+    first_seen SimpleAggregateFunction(min, DateTime64(3, 'UTC')),
+    last_seen  SimpleAggregateFunction(max, DateTime64(3, 'UTC'))
+) ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/${db}/first_seen', '{replica}')
+PARTITION BY toYear(last_seen)
+ORDER BY (kind, key)
+TTL toStartOfYear(last_seen) + INTERVAL 2 YEAR
+SETTINGS storage_policy = 'siem_hot', ttl_only_drop_parts = 1,
+         fsync_after_insert = 1, fsync_part_directory = 1, min_rows_to_fsync_after_merge = 1;
+```
+
+Quyền (thêm vào `accounts.sql`):
+
+```sql
+GRANT SELECT(source_id, received_at, ingest_time, user_name, src_ip, dst_ip, dns_query, file_sha256) ON ${db}.events TO siem_lookup_writer;
+GRANT SELECT, INSERT ON ${db}.first_seen TO siem_lookup_writer;
+GRANT SELECT ON ${db}.first_seen TO siem_search;
+```
+
+Gom một lát (live: điều kiện trên `ingest_time`; gom bù: trên `received_at`). `KHOA_*` là biểu thức của mục 3.1.
+
+```sql
+INSERT INTO ${db}.first_seen
+SELECT kv.1, kv.2, min(received_at), max(received_at)
+FROM (SELECT received_at, arrayJoin([('domain', KHOA_domain), ('dst_ip', KHOA_dst_ip),
+                                     ('file_hash', KHOA_file_hash), ('user_ip', KHOA_user_ip)]) AS kv
+      FROM ${db}.events
+      WHERE ingest_time >= {from} AND ingest_time < {to} AND source_id NOT IN ('findings', 'audit'))
+WHERE kv.2 != ''
+GROUP BY kv.1, kv.2
+ORDER BY kv.1, count() DESC, kv.2
+LIMIT 200000 BY kv.1
+SETTINGS max_threads = 2, max_memory_usage = 1000000000, max_bytes_before_external_group_by = 500000000,
+         max_execution_time = 60, optimize_functions_to_subcolumns = 0;
+
+INSERT INTO ${db}.first_seen
+SELECT '_since', s.1, assumeNotNull(s.2), now64(3, 'UTC')
+FROM (SELECT arrayJoin([('domain', minIfOrNull(received_at, KHOA_domain != '')),
+                        ('dst_ip', minIfOrNull(received_at, KHOA_dst_ip != '')),
+                        ('file_hash', minIfOrNull(received_at, KHOA_file_hash != '')),
+                        ('user_ip', minIfOrNull(received_at, KHOA_user_ip != ''))]) AS s
+      FROM ${db}.events WHERE <cùng điều kiện>)
+WHERE s.2 IS NOT NULL
+SETTINGS max_threads = 2, optimize_functions_to_subcolumns = 0;
+```
+
+**`optimize_functions_to_subcolumns = 0` là bắt buộc.** ClickHouse 26.8 đổi `dns_query != ''` thành đọc `dns_query.size`, và tài khoản chỉ có quyền theo cột bị từ chối "cần SELECT trên cả bảng". Bỏ dòng này rồi cấp quyền cả bảng thì tài khoản ghi đọc được mọi dòng log gốc.
+
+Tra trong câu (một lệnh `first_seen_domain`; `R` là `received_at`):
+
+```sql
+… FROM (SELECT …, KHOA_domain AS k0 FROM ${db}.events WHERE <lọc và khoảng của câu>) AS e
+LEFT JOIN (SELECT key, toNullable(min(first_seen)) AS first FROM ${db}.first_seen
+           WHERE kind = 'domain' AND key IN (SELECT KHOA_domain FROM ${db}.events WHERE <cùng lọc và khoảng>)
+           GROUP BY key) AS f0 ON f0.key = e.k0
+CROSS JOIN (SELECT if(countIf(key = '_ready') = 0, NULL, minIfOrNull(first_seen, key = 'domain')) AS since
+            FROM ${db}.first_seen WHERE kind = '_since' AND key IN ('_ready', 'domain')) AS s0
+CROSS JOIN (SELECT minOrNull(first_seen) AS gap_from, maxOrNull(last_seen) AS gap_to
+            FROM ${db}.first_seen WHERE kind = '_gap' AND key = 'domain') AS g0
+-- known: if(k0 = '', '', if(isNull(since) OR e.received_at < since + INTERVAL 14 DAY
+--          OR (NOT isNull(gap_from) AND e.received_at >= gap_from AND e.received_at < gap_to + INTERVAL 14 DAY), 'no', 'yes'))
+-- age:   if(known = 'yes', dateDiff('second', least(coalesce(f0.first, e.received_at), e.received_at), e.received_at), NULL)
+```
+
+Hồ sơ người: `SELECT splitByChar('\x1f', key)[2], min(first_seen), max(last_seen) … WHERE kind = 'user_ip' AND startsWith(key, …) GROUP BY key ORDER BY min(first_seen) DESC LIMIT 50`.
+
+### 4.3 Danh tính và biên tin cậy
+
+| Mã | Đe doạ | Biện pháp |
+|---|---|---|
+| T-89 | Người chỉ xem vài nguồn hỏi `first_seen_*` để biết điều đã xuất hiện ở nguồn khác | Đòi quyền xem mọi nguồn, ở `Run`, `Matches`, ô hồ sơ |
+| T-90 | Trang do một người viết chạy bằng quyền người khác; trang riêng bị người khác đọc hay sửa; chữ trong trang thành mã | Ô là câu tìm thường theo quyền người xem; 404 cho trang riêng của người khác; CSRF; `html/template` |
+| T-91 | Dội tên miền, tên đăng nhập ngẫu nhiên làm phình `first_seen` và làm mọi thứ thành "mới" | Trần mỗi lát và mỗi loại, khoá cắt 512 byte, mục báo khi đầy, đầy thì "chưa biết" chứ không "mới"; đường ghi không chạm |
+| T-92 | Kẻ tấn công đặt tên đăng nhập hay câu SQL giả một dòng đăng nhập thành công | Thứ tự ca và tiền tố chặt ở `postgresql`; `[^']`, `[^"]` ở tên; general log của MySQL không thoát xuống dòng: chấp nhận, tài liệu khuyên error log |
+| T-93 | Danh sách tải độc hay sai làm dò lùi sinh bão cảnh báo | Luật đi kèm ở `record`; 2.000 cảnh báo mỗi (luật, bản); trần cỡ danh sách sẵn có; làn nền nhường luật |
+
+Người gửi log không đổi được mốc "lần đầu": mọi mốc theo `received_at`, do `ingest` đặt.
+
+### 4.4 Đã chạy thử (30/12/2026)
+
+| Thứ | Kết quả |
+|---|---|
+| DDL PostgreSQL ở 4.1 trên 18.7 (bảng cha giả), câu dọn bản có `NOT EXISTS` | Chạy; bản đang trỏ được giữ; hai `CHECK` của `dashboards` từ chối đúng |
+| DDL `first_seen`, cột `file_sha256`, gom, `_since`, câu tra, hồ sơ người trên ClickHouse 26.8.62.8 | Chạy; `known`, `age` đúng với bốn sự kiện giả |
+| Quyền theo cột của tài khoản gom | Đỏ khi để `optimize_functions_to_subcolumns` mặc định, xanh khi đặt 0 |
+| Regex của `iis`, `postgresql`, `mysql`, `docker`, địa chỉ của `cloudtrail` trên `regexp` của Go | Đúng ca trên 22 dòng mẫu viết tay, gồm dòng giả qua tên đăng nhập |
+| [Phép thử 8](../nghien-cuu/2026-12-30-thi-nghiem-8-gom-lan-dau-thay.md), 101,7 triệu khoá | Gom 3 phút ở 3.000 EPS 0,8 tới 1,8 giây; tra 1.000 khoá 0,4 tới 0,75 giây. **Gom mỗi phút** |
+
+## 5. Trần
+
+| Thứ | Trần | Quá thì |
+|---|---|---|
+| Lát gom; một loại trong một lát | 10 phút; 200.000 khoá | Chia đôi tới 10 giây; ở sàn thì bỏ khoá ít gặp nhất, đếm |
+| Khoá mỗi loại trong `first_seen` | 100 triệu (khoảng 3,2 GiB) | Thôi ghi loại đó, `_gap`, `first-seen-full` |
+| Khoá `first_seen` | 512 byte | Cắt |
+| Gom bù | 90 ngày; 30 giây mỗi lượt | Lượt sau đi tiếp |
+| `lookup` trong một câu | 4 (kể cả `first_seen_*`) | Lỗi câu |
+| Dò lùi: khoảng; một bước | 30 ngày; 1 ngày của 1 luật, 1.000.000 dòng khớp | `rule_gap` lý do `limit` |
+| Dò lùi: cảnh báo; tín hiệu mỗi cảnh báo | 2.000 mỗi (luật, bản); 100 | `rule_gap`; chỉ cộng số |
+| Một lượt `retro-match` | 50 giây, 1 câu, 1 luồng | `Again` |
+| Hồ sơ người | 50 IP | Ghi "chỉ 50 địa chỉ mới nhất" |
+| Trang | 64 KiB, 20 ô, 10 biến; 100 mỗi người, 1.000 cả bản cài (đếm dưới `pg_advisory_xact_lock`) | Từ chối lúc lưu, nói trần nào |
+| Thân form trang; tệp nhập | 256 KiB; 64 KiB | 413 |
+| Dòng log | 256 KiB (sẵn có) | Cắt; JSON cụt thành Base Event |
+
+## 6. Khi lỗi
+
+| Hỏng | Người dùng thấy | Hệ thống |
+|---|---|---|
+| ClickHouse chậm hay chết lúc gom | Luật `first_seen` đứng chờ; tìm kiếm trả số cũ của bảng | Lượt lỗi, mốc không tiến, mục báo như mọi việc nền |
+| `jobs` chết | Bản khác (hay lần chạy lại) đi tiếp từ mốc | Gom trùng vô hại |
+| Khôi phục từ bản lưu (mất `first_seen`) | "chưa biết" tới khi gom bù xong | Phát hiện mất `_init`, làm lại |
+| `first_seen` đầy | "chưa biết" cho loại đó; dòng đỏ ở sức khoẻ | Thôi ghi loại đó |
+| `jobs` chết ngày thứ 12 của dò lùi | Không có gì | Chạy tiếp từ bước đã commit |
+| Kafka chết lúc dò lùi | Như mọi tín hiệu | Không commit bước, làm lại |
+| PostgreSQL chết | Dò lùi, gom, lưu trang dừng; trang đi kèm vẫn xem được | Thử lại |
+| Luật bị sửa hay tắt giữa lúc dò | Bước sau dùng bản đang chạy; tắt thì bỏ qua luật đó | |
+| Danh sách tải lỗi | Không bản mới, không dò | INV-15 |
+| Hai người sửa một trang | Người lưu sau nhận 409, chữ còn nguyên | `revision` |
+| Ô của trang đã lưu không biên dịch được ở bản siem-go mới | Riêng ô đó hiện lỗi | Trang vẫn mở, sửa được |
+
+## 7. Quan sát
+
+- Số đo: `siem_first_seen_runs_total{outcome}`, `siem_first_seen_lag_seconds`, `siem_first_seen_keys{kind}`, `siem_first_seen_truncated_total`, `siem_first_seen_backfill_days`; `siem_retro_steps_total{outcome}`, `siem_retro_events_total`, `siem_retro_alerts_total`, `siem_retro_pending_steps`.
+- `job_state.detail`: mốc gom, gom bù tới đâu; "dò lùi `ip_xau`: ngày N/30, luật K/M". Trang sức khoẻ hiện hai dòng đó.
+- Log: tên bảng, bản, id luật, con số, mã lỗi. **Không** khoá, không địa chỉ, không tên người, không câu của trang.
+
+## 8. Chuyển đổi từ mã hiện có
+
+- Migration chỉ thêm. Bản N−1 đọc được: cột mới có mặc định.
+- `Columns.file_sha256` là trường mới số 13; `event-sink` cũ bỏ qua.
+- Thứ tự trong một ticket: migration → mã đọc → mã ghi. Mỗi ticket xanh riêng.
+- Lần nâng cấp đầu: `first-seen` tự gom bù; dò lùi thấy `scanned_version = 0` nên **dò mọi mục đang có** của `ip_xau` một lần (bản cài đã bật danh sách nhận một đợt cảnh báo muộn nếu luật ở `alert`). README của bản phát hành nói điều này.
+- `candidates` thêm điều kiện `run_kind`: cảnh báo cũ là `live`, không đổi cách gộp.
+- Luật và trang đã có chạy không đổi.
+
+## 9. Test
+
+| Ticket | Test | Đường hỏng |
+|---|---|---|
+| 53 | `TestRetro_ThreeDaysAgo`; `TestRetro_Once_INV05` (giết sau khi ghi Kafka, trước commit); `TestRetro_Lane`; `TestRetro_NotMergedWithLive`; `TestRetro_SkipsSignalled`; `TestRetro_SignalCarriesFeedHits`; `TestLookup_KeepsRetroVersions`; test bảng của `MatchesExcept` | Kafka lỗi giữa bước; luật tắt giữa chừng; bản mới đến giữa lúc dò |
+| 54 | `TestFirstSeen_Recompute_INV08` (gom hai lần ra cùng số); `TestFirstSeen_ReceiveTime` (giờ log giả); `TestFirstSeen_SplitsLargeSlice`; `TestFirstSeen_Restored`; `TestAccounts_SeenWriterCannotReadRaw`; không materialized view (test đọc `system.tables`) | ClickHouse lỗi giữa hai câu |
+| 55 | `TestFirstSeen_Unknown14d`; luật tính lại cửa sổ cũ ra cùng kết quả; `TestSeenLookup_NeedsAllSources_T89`; `TestRule_RealtimeRejectsSeen`; `TestRunSamples_SeenLookup` (khoá thiếu thì không khớp; `test_tables` khai bảng seen là lỗi); hai đường gộp (ClickHouse, Go) ra cùng bảng; `TestScheduler_WaitsForSeenMark` | Việc gom đứng |
+| 56, 57 | Sáu cổng; test bảng từng ca; `TestPostgres_ForgedSuccess_T92`; `TestProcess_CloudTrail50`; `TestDecl_SHA256_Skips`; golden của parser cũ không đổi | Dòng cụt 256 KiB; `EventList` 1.001 phần tử |
+| 58 | `TestDashboard_Limits`; `TestDashboard_PanelError`; `TestDashboard_CSRF`; `TestDashboard_Revision409`; `TestDashboard_Audited`; `TestBuiltinPageIDs_Reserved` | PostgreSQL lỗi lúc lưu |
+| 59 | `TestDashboard_ViewerRights`; `TestDashboard_PrivatePageHidden_T90`; `TestDashboard_ExportImportRoundTrip`; `TestSiemctl_ImportDashboards_AllOrNothing` | Tệp hỏng, quá cỡ |
+
+Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc giờ mới của `decl`.
+
+## 10. Phương án đã loại
+
+- **Materialized view trên `events`:** ghi thử lại có thể lệch (G3B-8), lỗi ở view làm hỏng đường ghi.
+- **TTL theo dòng trên `first_seen`:** dòng cũ mang mốc đầu có thể bị xoá trước khi gộp với dòng mới, nên khoá quen thành "mới".
+- **Dictionary cho `first_seen`:** 100 triệu khoá trong RAM.
+- **`known = yes` ngay trong lúc gom bù:** hai lần tính cùng cửa sổ ra khác, và khoá chỉ thấy trước 60 ngày sẽ là "mới".
+- **Luật không chờ mốc gom:** `jobs` chạy bù sau lúc chết sẽ coi khoá thấy từ hôm qua là mới.
+- **Dò lùi theo khoá; đưa lại qua `matcher`:** ADR-0062.
+- **Ghi cảnh báo dò lùi một lần sau khi quét đủ 30 ngày:** đúng một lần ghi, nhưng phải giữ kết quả tạm trong một bảng nữa, và người trực không thấy gì cho tới khi xong.
+- **Đẩy `NOT khớp bản cũ` xuống ClickHouse:** phải bind hai bản của một bảng trong một câu; lọc ở Go đủ rẻ vì chỉ còn sự kiện đã khớp bản mới.
+- **Parser bằng Go cho IIS, PostgreSQL:** ADR-0064.
+- **Trang tự tạo bằng JSON từ JavaScript:** web không dùng JavaScript cho form.
+
+## 11. Nợ, còn mở
+
+Đề xuất vào sổ (người ghép đánh số):
+
+- Trần 100 triệu khoá mỗi loại của `first_seen` là hằng số; đầy thì người vận hành phải bỏ phần bằng tay.
+- Dò lùi chỉ cho danh sách tải; bảng người dùng tải lên và luật bật sau không được dò.
+- `first_seen_*` không dùng được cho người bị giới hạn nguồn.
+- Lịch sử băm tệp không gom bù.
+- Log nhiều dòng (PostgreSQL, MySQL slow log, stack trace của container) chỉ đọc dòng đầu.
+- Log container `json-file` mang giờ nhận.
+- `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần.
+- Định dạng của sáu parser chưa thử trên log thật.
+
+Còn mở, không chặn: `syslog.Detect` có nuốt đầu dòng của PostgreSQL, MySQL không (ticket 56 thử bằng mẫu; có thì thêm ca nhận cả dạng đã tách).
+
+## 12. Cần ddevtk xem
+
+**Bốn ADR:** 0061, 0062, 0063, 0064.
+
+**Yếu hơn hay khác điều đã chốt:**
+
+| Chỗ | Đã chốt | Ở đây | Cái mất |
+|---|---|---|---|
+| Dò lùi | "Mục mới trong danh sách thì tìm trong 30 ngày" (ADR-0032) | Chỉ danh sách tải, chỉ qua luật đang bật lúc dò | Bảng tự tải lên và luật bật sau không được dò |
+| Lịch sử "lần đầu thấy" | Không nói hạn | Quên khoá vắng từ trước đầu năm ngoái; trần 100 triệu khoá mỗi loại | Khoá cũ lại là "mới"; dội khoá làm một loại thành "chưa biết" |
+| `lookup` như bảng tra khác (ADR-0034) | Ai tìm được là dùng được | Đòi quyền mọi nguồn | Người bị giới hạn nguồn không dùng được |
+| Độ trễ luật | "Tới khoảng ba phút" (G3B-8) | Luật chờ mốc gom | Trong hạn đã chốt; gom đứng thì luật đứng |
+| Log nhiều dòng | Ticket 56 | Chỉ dòng đầu; slow log không đọc | Mất phần sau của câu, của lỗi |
+| Trang | ADR-0032 | Không ghi qua REST, không chia sẻ theo người | Tự động hoá phải dùng `siemctl content import` |
+| Băm tệp | "Băm tệp" (ADR-0034) | Chỉ có từ Sysmon sự kiện 1 | Băm của tệp được tạo, xoá, nạp không có |
+| Cảnh báo | `run_kind = BACKMATCH` (kế hoạch) | Viết thường `backmatch` | Không |

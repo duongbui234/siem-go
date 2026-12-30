@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (10):** thêm ADR-0061 tới 0064 (Đề xuất), khi viết LLD 14.
+
 **Thay đổi 30/12/2026 (9):** ADR-0060 chuyển sang Chấp nhận (ddevtk) và đã làm.
 
 **Thay đổi 30/12/2026 (8):** thêm ADR-0060 (Đề xuất), cho TD-95, từ ticket 32.
@@ -143,6 +145,10 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0058](0058-kho-luat-sigma-va-tac-gia-tren-canh-bao.md) | Kho luật Sigma nằm trong binary, tác giả luật đi theo cảnh báo | Chấp nhận (ddevtk, 30/12/2026) | T-85; bổ sung 0032, 0034 |
 | [0059](0059-truong-da-thay-cho-trang-do-phu.md) | `jobs` ghi những trường đã thấy, cho trang độ phủ ATT&CK | Chấp nhận (ddevtk, 30/12/2026) | T-86; bổ sung 0032 |
 | [0060](0060-mau-cua-luat-tra-bang.md) | Tệp luật khai được bảng tra dùng cho mẫu | Chấp nhận (ddevtk, 30/12/2026) | F-21; TD-95; bổ sung 0053 |
+| [0061](0061-lan-dau-thay-bang-va-lenh-lookup.md) | "Lần đầu thấy": bảng `siem.first_seen`, lệnh `lookup first_seen_*`, cột băm tệp; đòi quyền mọi nguồn | Đề xuất | INV-08, 10; T-89, 91; bổ sung 0034 |
+| [0062](0062-do-lui-khi-danh-sach-co-muc-moi.md) | Dò lùi chạy lại luật tức thời trên 30 ngày khi danh sách xấu có mục mới; cảnh báo `backmatch` không gộp | Đề xuất | INV-05; T-93; bổ sung 0032, 0054, 0056 |
+| [0063](0063-trang-nguoi-dung-tu-tao.md) | Trang người dùng tự tạo: bảng `siem.dashboards`, chủ trang sửa, chia sẻ cho người đã đăng nhập, không ghi qua REST | Đề xuất | T-90; bổ sung 0032 |
+| [0064](0064-hop-dong-parser-dot-d.md) | Parser thêm dạng giờ không theo RFC 3339, `append`, `as: sha256` | Đề xuất | INV-04; bổ sung 0057 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 

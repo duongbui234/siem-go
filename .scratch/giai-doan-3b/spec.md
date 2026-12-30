@@ -149,9 +149,9 @@ Chỗ còn phải hỏi trước khi viết mã: ADR cho TD-39 (ticket 01, 07).
 | 54 | D1 | Ghi lại lần đầu thấy tên miền, IP đích, băm tệp, cặp người và IP | 52 |
 | 55 | D1 | Luật "chưa từng thấy" và hồ sơ hiện lần đầu | 47, 54 |
 | 56 | D2 | Parser IIS, PostgreSQL, MySQL | 39 |
-| 57 | D2 | Parser Docker, Kubernetes audit, CloudTrail | 10, 39 |
+| 57 | D2 | Parser Docker, Kubernetes audit, CloudTrail | 10, 39, 43, 44 |
 | 58 | D3 | Tự tạo và sửa trang trên web, có biến | 46, 52 |
-| 59 | D3 | Chia sẻ, xuất và nhập trang | 58 |
+| 59 | D3 | Chia sẻ, xuất và nhập trang | 58, 45 |
 | 60 |  | Bật đợt D trên bản cài hằng ngày | 53, 55, 56, 57, 59 |
 | 61 |  | Bài thoát của giai đoạn 3B | 24, 37, 51, 60 |
 
