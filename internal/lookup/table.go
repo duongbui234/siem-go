@@ -159,6 +159,10 @@ func build(name string, kind Kind, body string) (*Table, error) {
 		if strings.Count(line, "\t")+1 != len(t.columns) || key == "" {
 			return nil, fmt.Errorf("row %d does not have %d cells and a key", len(t.rows)+1, len(t.columns))
 		}
+		// Find gập giá trị trước khi so, nên khoá cất chưa gập sẽ không bao giờ khớp. Báo lỗi thay vì để danh sách im lặng.
+		if kind != KindIP && kind.probe(key) != key {
+			return nil, fmt.Errorf("row %d: the key is not in its stored form; load the table again", len(t.rows)+1)
+		}
 		if len(t.rows) > 0 && key <= previous {
 			return nil, fmt.Errorf("row %d is out of order", len(t.rows)+1)
 		}

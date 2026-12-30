@@ -2,8 +2,11 @@ package lookup_test
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -83,7 +86,8 @@ func TestFind_IP(t *testing.T) {
 	}
 }
 
-// TestFind_Text: tên miền gập chữ và dấu chấm cuối, băm gập chữ, chữ thường thì so đúng từng byte.
+// TestFind_Text: tên miền gập chữ và dấu chấm cuối; băm và chữ thường gập chữ ASCII, còn khoảng trắng và chữ ngoài ASCII
+// thì so đúng từng byte.
 func TestFind_Text(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -98,7 +102,12 @@ func TestFind_Text(t *testing.T) {
 			[]string{"a.evil.example", "evil.exampl", "evil.example..", ""},
 		},
 		{lookup.KindHash, "bam,n\nABCDEF0123,x\n", []string{"abcdef0123", "AbCdEf0123"}, []string{"abcdef012", "abcdef0123."}},
-		{lookup.KindText, "ten,n\nAdministrator,x\n", []string{"Administrator"}, []string{"administrator", "Administrator "}},
+		{
+			lookup.KindText, "ten,n\nAdministrator,x\n",
+			[]string{"Administrator", "administrator", "ADMINISTRATOR"},
+			[]string{"Administrator ", "admin"},
+		},
+		{lookup.KindText, "ten,n\nĐức,x\n", []string{"Đức", "ĐứC"}, []string{"đức"}},
 	}
 	for _, tt := range tests {
 		table := read(t, tt.kind, tt.csv)
@@ -166,6 +175,7 @@ func TestReadCSV_Rejects(t *testing.T) {
 		{"thiếu ô", "a,b\nx\n", lookup.KindText, "wrong number of fields"},
 		{"trùng khoá", "a,b\nx,1\ny,2\nx,3\n", lookup.KindText, "lines 2 and 4 have the same key"},
 		{"trùng sau chuẩn hoá", "a\nEvil.example\nevil.example.\n", lookup.KindDomain, "lines 2 and 3 have the same key"},
+		{"trùng chỉ khác hoa thường", "a,b\nAn,1\nan,2\n", lookup.KindText, "lines 2 and 3 have the same key"},
 		{"địa chỉ và dải một máy", "a\n10.0.0.1\n10.0.0.1/32\n", lookup.KindIP, "the same key"},
 		{"bit thừa", "a\n10.0.0.1/8\n", lookup.KindIP, "write 10.0.0.0/8"},
 		{"trùm IPv4", "a\n::/0\n", lookup.KindIP, "covers every IPv4 address"},
@@ -249,6 +259,26 @@ func TestDecode(t *testing.T) {
 	}
 	if _, err := lookup.Decode("thu", lookup.KindIP, stored[:len(stored)-4], sum[:]); err == nil {
 		t.Error("a cut block was accepted")
+	}
+}
+
+// TestDecode_KeyNotStoredForm: một bản cất có khoá chữ còn chữ hoa (ghi trước khi khoá text gập chữ) bị từ chối kèm
+// cách sửa, thay vì nạp được mà dòng đó không bao giờ khớp.
+func TestDecode_KeyNotStoredForm(t *testing.T) {
+	t.Parallel()
+	const body = "ten\tn\nAdministrator\tx\n"
+	var stored bytes.Buffer
+	w := gzip.NewWriter(&stored)
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(body))
+	_, err := lookup.Decode("thu", lookup.KindText, stored.Bytes(), sum[:])
+	if err == nil || !strings.Contains(err.Error(), "load the table again") {
+		t.Errorf("Decode = %v, want an error that says to load the table again", err)
 	}
 }
 

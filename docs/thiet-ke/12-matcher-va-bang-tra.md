@@ -224,7 +224,8 @@ siem.lookup_versions (name text, version bigint, state text CHECK (state IN ('lo
   - `ip`: địa chỉ hay CIDR qua `netip`; IPv4 ánh xạ gỡ về IPv4; từ chối bit thừa sau độ dài dải, và dải IPv6 chứa trọn `::ffff:0:0/96` (`::/0` tới `::/80`) vì nó khớp mọi IPv4 (phép thử 2).
   - `domain`: chữ thường ASCII, bỏ một dấu chấm cuối; từ chối `*`, dấu chấm đầu, hai chấm cuối (cất vào thì không bao giờ khớp) và chữ ngoài ASCII (viết punycode).
   - `hash`: hex, chữ thường.
-  - `text`: nguyên văn, **phân biệt hoa thường**, khác với `=` của ngôn ngữ truy vấn (kế hoạch 3B.5 viết "so chính xác"; xem mục 12).
+  - `text`: chữ thường ASCII, nên khớp không phân biệt hoa thường như phép `=` của ô tìm (ddevtk chốt 30/12/2026, thay câu "so chính xác" của kế hoạch 3B.5). Cái mất: `inputlookup` và cột khoá của `lookup` in chữ thường.
+  - Bản đã cất mang khoá chưa đúng dạng thì không đọc được, câu lỗi bảo nạp lại, thay vì nạp được mà dòng đó không bao giờ khớp.
   - Hai dòng cùng khoá sau chuẩn hoá là lỗi.
 - **Ô rỗng** được cất; lúc tra nó sẽ được coi như thiếu trường (ticket 30), vì `dictGetOrDefault(..., '')` không phân biệt được hai thứ (INV-08).
 - **Bảng đi kèm:** `content/lookups/<tên>.yaml` khai loại và cột khoá, không có dữ liệu và không có dòng nào trong PostgreSQL cho tới khi được nạp. Loại và cột khoá của chúng cố định. Ba bảng: `may_quan_trong` (`domain`, khoá `may`), `tai_khoan_quan_tri` (`text`, `tai_khoan`), `dia_chi_mien` (`ip`, `dia_chi`).
@@ -392,10 +393,11 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 ## 12. Còn mở và chờ ddevtk
 
-Chờ ddevtk (chặn ticket 31 trở đi, **không** chặn 26 tới 30):
+ddevtk chốt ngày 30/12/2026:
 
-1. **ADR cho hai tài khoản ClickHouse mới** (mục 3.10): thêm bí mật và đổi biên tin cậy. Mật khẩu tài khoản nguồn nằm rõ trong tệp metadata của ClickHouse (chỉ đọc được `lookup_rows`, chỉ từ máy đó). Đổi mật khẩu phải tạo lại dictionary. Kế hoạch mục 8 đã lường việc này và đề nghị đúng tài khoản riêng đó.
-2. **Khoá loại `text` phân biệt hoa thường** (mục 3.10.1), trong khi `=` của ngôn ngữ truy vấn thì không. Tên tài khoản Windows không phân biệt hoa thường, nên `tai_khoan_quan_tri` ghi `Administrator` không khớp `administrator` trong log. Đề nghị đổi `text` sang không phân biệt (gập ASCII như `=`) trước ticket 31. Lệnh `lookup` đã có từ ticket 30 nên đổi bây giờ đổi kết quả của câu dùng nó, nhưng chưa bản nào mang lệnh này được phát hành.
+1. **Hai tài khoản ClickHouse cho bảng tra** (mục 3.10.3): [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md) đã chấp nhận.
+2. **Khoá loại `text` không phân biệt hoa thường** (mục 3.10.1).
+3. **Cảnh báo bị cắt** (ADR-0022) sẽ được làm trước khi bật luật tức thời trên bản cài hằng ngày (TD-91).
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 

@@ -38,7 +38,7 @@ const (
 	KindDomain Kind = "domain"
 	// KindHash: băm của tệp, viết bằng hex; chữ thường.
 	KindHash Kind = "hash"
-	// KindText: chữ so đúng từng byte, phân biệt hoa thường.
+	// KindText: chữ khác (tên tài khoản, mã…), không phân biệt hoa thường ASCII, được cất ở dạng chữ thường.
 	KindText Kind = "text"
 )
 
@@ -141,20 +141,24 @@ func (k Kind) normalizeKey(s string) (string, error) {
 		if s == "" {
 			return "", errors.New("the key is empty")
 		}
-		return s, nil
+		return lowerASCII(s), nil
 	}
 	return "", fmt.Errorf("unknown kind %q", k)
 }
 
 // probe đưa một giá trị lấy từ sự kiện về dạng so được với khoá đã lưu của tên miền, băm và chữ. Phải gập chữ đúng như
-// normalizeKey, và chỉ ASCII: sau này ClickHouse dùng lower(), không gập chữ ngoài ASCII (INV-08).
+// normalizeKey, và chỉ ASCII: sau này ClickHouse dùng lower(), không gập chữ ngoài ASCII (INV-08). Với ba loại đó, một
+// khoá đã lưu đúng dạng thì probe trả chính nó; build dựa vào điều này.
+//
+// Chữ gập như phép "=" của ô tìm: tên tài khoản Windows không phân biệt hoa thường, nên danh sách ghi "Administrator"
+// phải khớp "administrator" trong log (ddevtk, 30/12/2026).
 func (k Kind) probe(s string) string {
 	switch k {
 	case KindDomain:
 		return foldDomain(s)
-	case KindHash:
+	case KindHash, KindText:
 		return lowerASCII(s)
-	case KindIP, KindText: // địa chỉ được so theo số, chữ được so đúng từng byte
+	case KindIP: // địa chỉ được so theo số
 	}
 	return s
 }

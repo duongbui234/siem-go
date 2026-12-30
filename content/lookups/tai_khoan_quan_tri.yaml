@@ -1,8 +1,8 @@
-# Tài khoản có quyền quản trị. Khoá so đúng từng chữ, phân biệt hoa thường. Bảng trống cho tới khi bạn nạp.
+# Tài khoản có quyền quản trị. Khoá không phân biệt hoa thường ASCII. Bảng trống cho tới khi bạn nạp.
 name: tai_khoan_quan_tri
 author: siem-go
 license: MIT
-description: Tài khoản có quyền quản trị (tên như trong user.name, phân biệt hoa thường).
+description: Tài khoản có quyền quản trị (tên như trong user.name, không phân biệt hoa thường).
 kind: text
 key: tai_khoan
 columns: [ghi_chu]
