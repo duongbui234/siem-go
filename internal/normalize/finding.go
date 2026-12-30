@@ -47,7 +47,9 @@ type Finding struct {
 	Exception uuid.UUID // ngoại lệ chặn lần khớp; uuid.Nil là không bị chặn
 	// Lookups là các bảng tra luật đã đọc, dạng "tên@bản" nối bằng dấu phẩy; rỗng là không tra bảng. Người gọi dựng chuỗi:
 	// normalize không import gói truy vấn.
-	Lookups    string
+	Lookups string
+	// FeedHits là các dòng của bảng danh sách tải đã khớp, người gọi đã viết thành chữ; rỗng là không có (ADR-0056).
+	FeedHits   string
 	ReceivedAt time.Time
 	Policy     retention.Policy
 }
@@ -79,6 +81,9 @@ func BuildFinding(f Finding) *eventv1.NormalizedEvent {
 	}
 	if f.Lookups != "" {
 		extra["lookups"] = f.Lookups
+	}
+	if f.FeedHits != "" {
+		extra["feed_hits"] = f.FeedHits
 	}
 	ev := ocsf.Event{
 		ClassUID: ocsf.ClassDetectionFinding, CategoryUID: ocsf.CategoryFindings, ActivityID: activity,

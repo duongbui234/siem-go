@@ -29,7 +29,7 @@ type pages struct {
 	rules, rule, newRule, ruleTest                                 *template.Template
 	exceptions, newException                                       *template.Template
 	sources, source, token, health                                 *template.Template
-	admin, audit, secret, channels                                 *template.Template
+	admin, audit, secret, channels, feeds                          *template.Template
 	code, totp                                                     *template.Template
 	dashboards, dashboard                                          *template.Template
 	parsers, parser                                                *template.Template
@@ -88,7 +88,7 @@ func parsePages() (pages, error) {
 		"rules": &p.rules, "rule": &p.rule, "newrule": &p.newRule, "ruletest": &p.ruleTest,
 		"exceptions": &p.exceptions, "newexception": &p.newException,
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health,
-		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels,
+		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels, "feeds": &p.feeds,
 		"code": &p.code, "totp": &p.totp,
 		"dashboards": &p.dashboards, "dashboard": &p.dashboard,
 		"parsers": &p.parsers, "parser": &p.parser,

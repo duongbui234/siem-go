@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +149,7 @@ func (s *ruleSnapshot) close() {
 type ruleSet struct {
 	holder  *snapshot.Holder[detect.RealtimeTable]
 	lookups *snapshot.Holder[lookup.Image]
+	feeds   []match.FeedTable // bảng danh sách tải, để tín hiệu chép dòng đã khớp
 	log     *slog.Logger
 
 	from     *detect.RealtimeTable // hai bản chụp đã dựng set
@@ -158,9 +160,9 @@ type ruleSet struct {
 	identity string                 // các "mã@bản" và bản bảng của set, để bản chụp đọc lại mà không đổi gì thì giữ set cũ
 }
 
-// newRuleSet dựng ruleSet đọc bản chụp của s.
-func newRuleSet(s *ruleSnapshot, log *slog.Logger) *ruleSet {
-	return &ruleSet{holder: s.holder, lookups: s.lookups, log: log}
+// newRuleSet dựng ruleSet đọc bản chụp của s. feeds là các bảng danh sách tải (feedTables).
+func newRuleSet(s *ruleSnapshot, feeds []match.FeedTable, log *slog.Logger) *ruleSet {
+	return &ruleSet{holder: s.holder, lookups: s.lookups, feeds: feeds, log: log}
 }
 
 // Loaded thực hiện match.Rules: đóng khi có cả luật lẫn bảng tra. Khớp khi mới có luật thì luật dùng bảng bị bỏ, và
@@ -188,7 +190,7 @@ func (s *ruleSet) Current() *match.Set {
 		return s.set
 	}
 	s.from, s.image = table, image
-	rules, compiled, identity := compileRealtime(table.Rules, s.compiled, s.log)
+	rules, compiled, identity := compileRealtime(table.Rules, s.compiled, s.feeds, s.log)
 	s.compiled = compiled
 	rules, s.tables, identity = bindRules(rules, image, s.tables, identity, s.log)
 	if s.set == nil || identity != s.identity {
@@ -238,7 +240,7 @@ func bindRules(rules []match.Rule, image *lookup.Image, have boundTables, identi
 // được, cache mới (chỉ giữ phiên bản đang chạy, để bộ nhớ không lớn theo số lần sửa) và chuỗi nhận diện của tập.
 // Luật không biên dịch được bị bỏ riêng nó: bộ chạy theo lịch của jobs ghi lỗi của nó vào sức khoẻ, ở đây chỉ một
 // dòng log với mã và số bản, không kèm lỗi vì lỗi trích nội dung tệp luật.
-func compileRealtime(stored []detect.Stored, cache map[string]*match.Rule, log *slog.Logger) (
+func compileRealtime(stored []detect.Stored, cache map[string]*match.Rule, feeds []match.FeedTable, log *slog.Logger) (
 	rules []match.Rule, next map[string]*match.Rule, identity string,
 ) {
 	if len(stored) > detect.MaxRealtimeRules {
@@ -252,7 +254,7 @@ func compileRealtime(stored []detect.Stored, cache map[string]*match.Rule, log *
 		key := s.ID + "@" + strconv.Itoa(int(s.Version))
 		rule, known := cache[key]
 		if !known {
-			if rule = compileRule(s); rule == nil {
+			if rule = compileRule(s, feeds); rule == nil {
 				log.Warn("realtime rule cannot be compiled, not matched", logging.KeyRule, s.ID, logging.KeyVersion, s.Version)
 			}
 		}
@@ -266,15 +268,23 @@ func compileRealtime(stored []detect.Stored, cache map[string]*match.Rule, log *
 	return rules, next, id.String()
 }
 
-// compileRule biên dịch một luật của bảng; nil khi phiên bản đang chạy không dùng được làm luật tức thời.
-func compileRule(s detect.Stored) *match.Rule {
+// compileRule biên dịch một luật của bảng; nil khi phiên bản đang chạy không dùng được làm luật tức thời. Luật đọc một
+// bảng của feeds thì tín hiệu của nó mang theo dòng đã khớp.
+func compileRule(s detect.Stored, feeds []match.FeedTable) *match.Rule {
 	r := s.Rule()
 	if r.Broken != nil || !r.Realtime || r.Plan == nil || !r.Plan.PerRow() {
 		return nil
 	}
+	names := r.Plan.TableNames()
+	var copied []match.FeedTable
+	for _, f := range feeds {
+		if slices.Contains(names, f.Name) {
+			copied = append(copied, f)
+		}
+	}
 	return &match.Rule{
 		ID: r.ID, Version: uint32(r.Version), Plan: r.Plan, //nolint:gosec // G115: version của luật luôn dương
-		Audit: r.Plan.Names(query.FieldSourceID, query.AuditSource), Entity: r.EntityFields(),
+		Audit: r.Plan.Names(query.FieldSourceID, query.AuditSource), Entity: r.EntityFields(), Copy: copied,
 	}
 }
 
@@ -298,13 +308,17 @@ func newMatcher(_ context.Context, d Deps) (Service, error) {
 	if d.rules == nil {
 		return nil, errNoRuleSnapshot
 	}
+	feeds, err := feedTables()
+	if err != nil {
+		return nil, err
+	}
 	return match.New(match.Config{
 		Kafka:      d.Kafka("matcher"),
 		Install:    d.Config.Install.UUID(),
 		Group:      d.Group(match.Group),
 		InputTopic: d.Topics.EventsNorm,
 		AlertTopic: d.Topics.Alert,
-		Rules:      newRuleSet(d.rules, d.Logger),
+		Rules:      newRuleSet(d.rules, feeds, d.Logger),
 		Decode:     eventDecoder(d.Gate("matcher")),
 	}, d.Logger, d.Metrics)
 }

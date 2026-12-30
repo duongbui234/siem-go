@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
 )
@@ -32,6 +33,7 @@ const keepVersions = time.Hour
 // DB là phần của *pgx.Conn, *pgxpool.Pool và pgx.Tx mà Store dùng.
 type DB interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }

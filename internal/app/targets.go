@@ -237,7 +237,12 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				}
 				signIn = append(signIn, auth.OnRefresh(report))
 			}
+			feeds, err := newFeedAdmin(deps.DB, key)
+			if err != nil {
+				return nil, err
+			}
 			return web.New(web.Config{
+				Feeds:    feeds,
 				Channels: channelAdmin{db: deps.DB, key: key},
 				Auth:     auth.NewAuthenticator(deps.DB, deps.Denials, key, EmergencyAlarm(deps.Log), signIn...), Alerts: alert.NewStore(deps.DB),
 				Triage: api.NewTriage(deps.DB), History: audit.NewReader(deps.DB), Searches: deps.Searches,

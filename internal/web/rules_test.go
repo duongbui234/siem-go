@@ -207,7 +207,7 @@ func newRules(t *testing.T, rules api.Rules, who auth.Principal, opts ...api.Rul
 	sessions := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}}
 	site, err := web.New(web.Config{
 		Dashboards: &fakeDashboards{},
-		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Sources:    noSources(), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: f.searches,
 		Rules:      api.NewRuleDesk(rules, f.searches, f.denials, opts...),
 		Exceptions: noExceptions(),

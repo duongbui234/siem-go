@@ -95,6 +95,24 @@ func TestBuildFinding(t *testing.T) {
 	}
 }
 
+// TestBuildFinding_FeedHits: dòng danh sách tải đã khớp nằm trong unmapped.feed_hits của sự kiện phát hiện, nguyên chữ;
+// không có dòng nào thì không có khoá đó.
+func TestBuildFinding_FeedHits(t *testing.T) {
+	t.Parallel()
+	in := finding()
+	in.FeedHits = "ip_xau 45.9.1.0/24 nguon=spamhaus_drop ngay_them=2026-12-30"
+	var unmapped map[string]string
+	if err := json.Unmarshal([]byte(normalize.BuildFinding(in).GetUnmappedJson()), &unmapped); err != nil {
+		t.Fatal(err)
+	}
+	if unmapped["feed_hits"] != in.FeedHits {
+		t.Errorf("unmapped = %v", unmapped)
+	}
+	if strings.Contains(normalize.BuildFinding(finding()).GetUnmappedJson(), "feed_hits") {
+		t.Errorf("không khớp danh sách nào mà có feed_hits")
+	}
+}
+
 // Ghi lại một tín hiệu: cùng mã, activity "cập nhật", giờ muộn hơn đúng 1 ms mỗi phiên bản để người đọc giữ bản mới.
 func TestBuildFinding_Rewrite(t *testing.T) {
 	t.Parallel()

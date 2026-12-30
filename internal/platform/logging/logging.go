@@ -79,6 +79,7 @@ const (
 	KeyPath        = "path"      // đường dẫn một tệp trên máy, do người vận hành đặt
 	KeyGeoIP       = "geoip_db"  // loại tệp GeoIP: city hay asn
 	KeyLookup      = "lookup"    // tên bảng tra; không bao giờ khoá hay ô của nó
+	KeyFeed        = "feed"      // tên danh sách tải; không bao giờ URL hay khoá của nó
 )
 
 const redacted = "[redacted]"

@@ -164,7 +164,9 @@ type HealthView struct {
 	Watching      bool // việc canh sự cố còn chạy, tức danh sách sự cố trống nghĩa là không có
 	BlindRules    int  // số luật đang hỏng, bị ngắt hay chạy thiếu
 	NeverRanRules int  // số luật đang canh mà chưa chạy lần nào
-	RuleCount     int  // số luật, kể cả nháp; 0 là chưa có gì để nói
+	// EmptyTableRules là số luật đang bật tra một bảng chưa có dòng nào.
+	EmptyTableRules int
+	RuleCount       int // số luật, kể cả nháp; 0 là chưa có gì để nói
 	// RuleHealth là sức khoẻ từng luật cho người được xem luật, cùng kiểu với trang luật; nil với người khác. Rules của
 	// HealthSnapshot luôn nil ở đây.
 	RuleHealth map[string]*HealthInfo
@@ -198,6 +200,9 @@ func (d *HealthDesk) Read(ctx context.Context, by Caller) (HealthView, error) {
 	}
 	view.RuleCount = len(snapshot.Rules)
 	for _, h := range snapshot.Rules {
+		if len(h.EmptyTables) > 0 {
+			view.EmptyTableRules++
+		}
 		switch h.State {
 		case detect.HealthBroken, detect.HealthDisabled, detect.HealthPartial:
 			view.BlindRules++

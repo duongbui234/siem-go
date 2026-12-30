@@ -487,7 +487,7 @@ func TestShippedRules(t *testing.T) {
 	}
 	want := []string{
 		"dang-nhap-duoc-sau-nhieu-lan-hong", "do-mat-khau-siem-go", "do-mat-khau", "do-nhieu-tai-khoan",
-		"linux-them-tai-khoan", "sudo-khong-duoc-phep", "thu-duong-di", "web-chen-ma", "web-do-mat-khau",
+		"ket-noi-ip-xau", "linux-them-tai-khoan", "sudo-khong-duoc-phep", "thu-duong-di", "web-chen-ma", "web-do-mat-khau",
 		"web-lo-tep-bi-mat", "web-quet-duong-dan", "windows-powershell-ma-hoa", "windows-tao-tai-khoan",
 		"windows-them-quan-tri", "windows-xoa-nhat-ky",
 	}

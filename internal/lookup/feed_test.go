@@ -129,7 +129,7 @@ attribution: A
 func TestFeed_Fetch(t *testing.T) {
 	t.Parallel()
 	body := drop("45.9.1.0/24", "1.10.16.0/20", "45.9.1.0/24", "2a14:c380::/29", "203.0.113.9")
-	list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(body), 0)
+	list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(body), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestFeed_Fetch(t *testing.T) {
 func TestFeed_Copyright(t *testing.T) {
 	t.Parallel()
 	body := `{"cidr":"45.9.1.0/24"}` + "\n" + `{"type":"metadata","records":1,"copyright":"a\u001b[31m\u202eb` + strings.Repeat("ệ", 200) + `"}`
-	list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(body), 0)
+	list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(body), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestFeed_Poisoned_T36(t *testing.T) {
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(tt.body), tt.previous)
+			list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), serves(tt.body), "", tt.previous)
 			if reason(err) != tt.want || (err == nil) != (tt.want == "") {
 				t.Fatalf("%v, muốn mã %q", err, tt.want)
 			}
@@ -251,7 +251,7 @@ func TestFeed_Ceiling_INV10(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			client := doer(func(*http.Request) (*http.Response, error) { return tt.response(), nil })
-			if _, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, 0); reason(err) != tt.want {
+			if _, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, "", 0); reason(err) != tt.want {
 				t.Errorf("%v, muốn mã %q", err, tt.want)
 			}
 		})
@@ -286,7 +286,7 @@ func TestFeed_Redirects_T37(t *testing.T) {
 				}
 				return answer(http.StatusOK, strings.NewReader(drop("45.9.1.0/24")), ""), nil
 			})
-			_, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, 0)
+			_, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, "", 0)
 			if reason(err) != tt.want {
 				t.Fatalf("%v, muốn mã %q", err, tt.want)
 			}
@@ -299,7 +299,7 @@ func TestFeed_Redirects_T37(t *testing.T) {
 		client := doer(func(*http.Request) (*http.Response, error) {
 			return answer(status, strings.NewReader(""), "/b"), nil
 		})
-		if _, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, 0); reason(err) != lookup.FeedFetch {
+		if _, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, "", 0); reason(err) != lookup.FeedFetch {
 			t.Errorf("mã %d: %v, muốn %q", status, err, lookup.FeedFetch)
 		}
 	}
@@ -357,7 +357,7 @@ func TestFeed_SSRF_T37(t *testing.T) {
 		{name: "chuyển hướng vào trong", address: "https://feed.example" + path, client: redirecting},
 	}
 	for _, tt := range cases {
-		_, err := feedAt(tt.address).Fetch(t.Context(), tt.client, 0)
+		_, err := feedAt(tt.address).Fetch(t.Context(), tt.client, "", 0)
 		if !errors.Is(err, egress.ErrBlocked) || reason(err) != lookup.FeedFetch {
 			t.Errorf("%s: %v, muốn bị chặn", tt.name, err)
 		}
@@ -376,7 +376,7 @@ func TestFeed_Cancelled(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := feedAt("https://feed.example/a.json").Fetch(ctx, egress.New(egress.Config{}), 0)
+	_, err := feedAt("https://feed.example/a.json").Fetch(ctx, egress.New(egress.Config{}), "", 0)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("%v, muốn context.Canceled", err)
 	}
@@ -393,7 +393,7 @@ func FuzzFeed(f *testing.F) {
 		client := doer(func(*http.Request) (*http.Response, error) {
 			return answer(http.StatusOK, bytes.NewReader(data), ""), nil
 		})
-		list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, 0)
+		list, err := feedAt("https://feed.example/a.json").Fetch(t.Context(), client, "", 0)
 		if err != nil {
 			if reason(err) == "" || list.Ranges != nil {
 				t.Fatalf("lỗi không mã, hay lỗi kèm danh sách: %v %v", err, list.Ranges)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -494,4 +495,25 @@ func TestEmergencyAccount_ReminderFromRealJobs(t *testing.T) {
 	if out := p.ctl(t, "issues"); !strings.Contains(out, "emergency-untried:khan-cap") {
 		t.Errorf("siemctl issues thiếu lời nhắc:\n%s", out)
 	}
+}
+
+// TestJobs_FeedProblems_T36: tiến trình jobs thật chạy việc feed-download và nêu sự cố của các danh sách đang hỏng, là
+// đoạn nối mà bài thử của Downloader không đi qua. Trạng thái được ghi thẳng với checked_at là bây giờ: chưa tới hạn hỏi
+// lại, nên không lượt nào gọi ra Internet.
+func TestJobs_FeedProblems_T36(t *testing.T) {
+	t.Parallel()
+	p := startJobs(t, "INSERT INTO siem.feeds (name, enabled, checked_at, rejected) VALUES ('spamhaus_drop', true, now(), 'empty'); "+
+		"INSERT INTO siem.feeds (name, enabled, checked_at, failures) VALUES ('spamhaus_dropv6', true, now(), 3)")
+	want := []string{"feed-rejected:spamhaus_drop", "feed-failed:spamhaus_dropv6"}
+	waitUntil(t, "feed-download nêu hai sự cố", func() bool {
+		s, err := lease.ReadStatus(t.Context(), p.conn, "feed-download")
+		if err != nil {
+			return false // việc chưa đăng ký
+		}
+		var keys []string
+		for _, problem := range s.Problems {
+			keys = append(keys, problem.Key)
+		}
+		return slices.Equal(keys, want)
+	})
 }

@@ -76,6 +76,10 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl lookup list
        siemctl lookup load <name> <file>|- [-kind ip|domain|hash|text] [-allow-empty] [-wait 30s]
        siemctl lookup show <name>
+       siemctl feed list
+       siemctl feed enable <name> -accept-terms [-alert=false]
+       siemctl feed disable <name>
+       siemctl feed key <name>
        siemctl source address add|remove <name> -channel udp|tcp -cidr <address-or-range>
        siemctl source address list
        siemctl source cert add <name> -file <pem>
@@ -188,6 +192,8 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 			return runParser(ctx, args[1:], env, in, out, errOut)
 		case "lookup":
 			return runLookup(ctx, args[1:], env, in, out, errOut)
+		case "feed":
+			return runFeed(ctx, args[1:], env, in, out, errOut)
 		case "token":
 			return runIdentity(ctx, source.KindToken, args[1:], env, out, errOut)
 		case "retention":

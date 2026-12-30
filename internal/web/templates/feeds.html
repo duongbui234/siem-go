@@ -1,0 +1,38 @@
+{{define "content" -}}
+{{- with .Notice}}
+<p class="notice" role="status">{{.}}</p>
+{{- end}}
+<p>Danh sách địa chỉ xấu do người ngoài công bố. Bật một danh sách thì siem-go tải nó định kỳ và ghép vào bảng tra; luật đọc bảng đó. Tải hỏng hay tệp bất thường thì bản đã nhận trước vẫn được dùng, và sức khoẻ báo lên.</p>
+{{- $publish := .CanPublish}}
+{{- range .Feeds}}
+<section>
+<h2>{{.Title}}</h2>
+<p>Bảng <code>{{.Table}}</code>: {{.State}}.{{with .Copy}} {{.}}.{{end}}</p>
+<p class="asof">{{.Attribution}}{{with .Copyright}} · {{.}}{{end}}</p>
+<p>{{.Terms}} <a href="{{.TermsURL}}" rel="noreferrer">Điều khoản</a></p>
+{{- with .Accepted}}
+<p class="asof">{{.}}</p>
+{{- end}}
+{{- if .TermsChanged}}
+<p class="notice">Điều khoản đã đổi từ lúc được nhận. Đọc lại rồi tắt và bật lại danh sách để nhận bản mới.</p>
+{{- end}}
+{{- if $publish}}
+{{- if .Enabled}}
+<form method="post" action="/feeds/{{.Name}}/disable"><button type="submit">Tắt danh sách</button></form>
+{{- else}}
+<form class="stack" method="post" action="/feeds/{{.Name}}/enable">
+<label><input type="checkbox" name="accept" value="yes" required> Tôi đã đọc điều khoản và đồng ý thay cho tổ chức</label>
+<label><input type="checkbox" name="alert" value="yes" checked> Chuyển luật dùng danh sách này sang cảnh báo</label>
+<button type="submit">Bật danh sách</button>
+</form>
+{{- end}}
+{{- if .NeedsKey}}
+<form class="stack" method="post" action="/feeds/{{.Name}}/key">
+<label>Khoá của nguồn{{if .HasKey}} (đã có; nhập để thay){{end}} <input name="key" type="password" autocomplete="new-password" required></label>
+<button type="submit">Cất khoá</button>
+</form>
+{{- end}}
+{{- end}}
+</section>
+{{- end}}
+{{- end}}

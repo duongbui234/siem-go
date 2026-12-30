@@ -105,6 +105,13 @@ Chữ sau dấu `:` là loại tệp: `city` (nước, thành phố, toạ độ
 | `geoip-missing:` | Nhẹ | Không có tệp quá 10 phút | Bật `enrich.geoip.download: true`, hay chạy `siemctl content update geoip`; máy không ra Internet thì chép tệp vào chỗ câu sự cố nêu. Tải lỗi thì log của `normalizer` nói vì sao | Trỏ `enrich.geoip.asn_file` vào một tệp không có |
 | `geoip-old:` | Nhẹ | Dữ liệu đang dùng dựng quá 60 ngày, nên địa chỉ đã đổi chủ có thể ra sai nước | Xem log `geoip database was not downloaded` của `normalizer`; chạy `siemctl content update geoip`. Tệp của bạn thì tự cập nhật | Dùng một tệp dựng từ hơn 60 ngày trước |
 
+## Danh sách tải
+
+| Khoá | Mức | Nghĩa là gì | Làm gì | Cho kêu thử |
+|---|---|---|---|---|
+| `feed-rejected:` | Nhẹ | Bản mới nhất của một danh sách tải bị từ chối vì nội dung (rỗng, đứt, mất quá nửa, dải quá rộng hay thuộc mạng nội bộ). Bản nhận trước đó vẫn đang dùng, nên luật không câm | Câu báo nói vì sao. Mở trang nguồn của danh sách xem họ có đổi gì. Muốn ngừng dùng thì `siemctl feed disable <tên>` | Mới chỉ bài diễn tập làm được: ghi thẳng trạng thái vào PostgreSQL |
+| `feed-failed:` | Nhẹ | Không tải được danh sách ba lần liền (mỗi lần cách một giờ). Bản nhận trước đó, nếu có, vẫn đang dùng và cũ dần | Máy có ra được Internet không; `siemctl feed list` và log của `jobs`. Danh sách đòi khoá thì `siemctl feed key <tên>` | Chặn máy ra Internet hơn ba giờ; hay kịch bản diễn tập |
+
 ## Chính việc canh
 
 | Khoá | Mức | Nghĩa là | Làm gì | Cho kêu thử |
@@ -139,6 +146,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 `geoip-old:`, `geoip-broken:` và `geoip-missing:` thêm ngày 30/12/2026 (ticket 16 của 3B) và **chưa có thư thật**: chỉ kịch bản `tep-geoip` chạy với máy nhận giả. Tệp cũ đi sau 35 giây, tệp hỏng sau 1 phút 30 giây, tệp thiếu sau khi thiếu đủ 10 phút. Tệp trong bài là tệp thử nhỏ, dựng ngày lùi 100 ngày rồi bị ghi rác đè.
 
 `rule-matcher:`, `matcher-stuck` và `alerts-stuck` thêm ngày 30/12/2026 (ticket 28 của 3B) và **chưa có thư thật**: chỉ ba kịch bản `matcher-ngat-luat`, `matcher-dung` và `alerts-dung` chạy với máy nhận giả. Tin đi lần lượt sau 1 phút 5 giây, 6 phút và 6 phút kể từ lúc bài bắt đầu chờ.
+
+`feed-rejected:` và `feed-failed:` thêm ngày 30/12/2026 (ticket 32 của 3B). Kịch bản `danh-sach-tai` **chưa được chạy lần nào** và chưa có thư thật; đường từ danh sách hỏng tới sự cố chỉ mới thử ở `internal/app`.
 
 Điều các lượt đó **chưa** chứng minh:
 

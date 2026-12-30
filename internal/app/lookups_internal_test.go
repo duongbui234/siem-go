@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -113,5 +114,59 @@ func TestLookupUses(t *testing.T) {
 	}
 	if text := tableUses(nil); text != "" {
 		t.Errorf("tableUses(nil) = %q, muốn rỗng", text)
+	}
+}
+
+// TestFeedHits_Decode_T82: dòng danh sách tải đi cùng tín hiệu được kiểm trước khi vào sự kiện: tên bảng hay khoá sai thì
+// bỏ riêng mục đó, chữ lạ ở nguồn hay ngày thì bỏ riêng ô đó, không quá bốn mục; sự kiện ghi chúng thành một chuỗi.
+func TestFeedHits_Decode_T82(t *testing.T) {
+	t.Parallel()
+	hit := func(table, key, sources, added string) *alertv1.FeedHit {
+		return &alertv1.FeedHit{Table: table, Key: key, Sources: sources, Added: added}
+	}
+	got := decodeFeedHits([]*alertv1.FeedHit{
+		hit("ip_xau", "45.9.1.0/24", "spamhaus_drop,spamhaus_dropv6", "2026-12-30"),
+		hit("Sai Tên", "45.9.1.1", "a", "2026-12-30"),
+		hit("ip_xau", "không phải địa chỉ", "a", "2026-12-30"),
+		hit("ip_xau", "2001:db9::1", "<script>", "hôm qua"),
+		hit("ip_xau", "45.9.9.9", "a", "2026-12-30"), // mục thứ năm: quá trần
+	})
+	want := []detect.FeedHit{
+		{Table: "ip_xau", Key: "45.9.1.0/24", Sources: "spamhaus_drop,spamhaus_dropv6", Added: "2026-12-30"},
+		{Table: "ip_xau", Key: "2001:db9::1"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("decodeFeedHits = %+v, muốn %+v", got, want)
+	}
+	text := feedHitText(got[:1])
+	if text != "ip_xau 45.9.1.0/24 nguon=spamhaus_drop,spamhaus_dropv6 ngay_them=2026-12-30" {
+		t.Errorf("feedHitText = %q", text)
+	}
+	if feedHitText(nil) != "" {
+		t.Errorf("không có dòng nào mà ra chữ")
+	}
+	// Trần cỡ: địa chỉ IPv6 mang "vùng" dài tuỳ ý vẫn đọc được như địa chỉ, nên riêng phép đọc không chặn được nó.
+	long := decodeFeedHits([]*alertv1.FeedHit{
+		hit("ip_xau", "fe80::1%"+strings.Repeat("z", maxFeedHitKey), "a", "2026-12-30"),
+		hit("ip_xau", "45.9.1.1", strings.Repeat("a", maxFeedHitSources+1), "2026-12-30"),
+	})
+	if long != nil {
+		t.Errorf("ô quá cỡ vẫn được nhận: %d mục", len(long))
+	}
+}
+
+// TestFeedIssues: mỗi danh sách hỏng thành một sự cố có khoá theo kiểu hỏng, câu nói rõ lý do, và không gấp.
+func TestFeedIssues(t *testing.T) {
+	t.Parallel()
+	got := feedIssues([]lookup.FeedProblem{
+		{Name: "spamhaus_drop", Title: "DROP", Rejected: lookup.FeedShrunk},
+		{Name: "spamhaus_dropv6", Title: "DROPv6", Failures: 4},
+	})
+	if len(got) != 2 || got[0].Key != "feed-rejected:spamhaus_drop" || got[1].Key != "feed-failed:spamhaus_dropv6" ||
+		got[0].Urgent || got[1].Urgent {
+		t.Fatalf("sự cố = %+v", got)
+	}
+	if !strings.Contains(got[0].Text, "mất quá nửa") || !strings.Contains(got[1].Text, "4 lần liền") {
+		t.Errorf("câu sự cố = %q và %q", got[0].Text, got[1].Text)
 	}
 }

@@ -46,6 +46,9 @@ type Signal struct {
 	// Lookups là các bảng tra và số bản mà matcher đã đọc khi khớp; chỉ có ở tín hiệu của luật khớp từng sự kiện có tra
 	// bảng. Nó chỉ vào sự kiện của tín hiệu, không vào PostgreSQL.
 	Lookups []query.TableUse
+	// FeedHits là các dòng của bảng danh sách tải đã khớp; chỉ có ở tín hiệu của luật khớp từng sự kiện. Như Lookups, nó
+	// chỉ vào sự kiện của tín hiệu.
+	FeedHits []FeedHit
 	// EmptyEntity: sự kiện không có giá trị nào ở các trường thực thể. Sức khoẻ của luật đếm chúng: một luật mà phần lớn
 	// tín hiệu không nói được "ai" thì trường thực thể của nó sai.
 	EmptyEntity bool

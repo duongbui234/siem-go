@@ -47,7 +47,7 @@ func (p *Plan) MatchEvent(event map[string]string) (bool, error) {
 			row.extra[i] = []string{v}
 		}
 	}
-	return match(p.Filter, row) && keeps(p.Pre, row), nil
+	return match(p.Filter, row) && keeps(p.Pre, row, nil), nil
 }
 
 // stored viết chữ v của trường f đúng như kho đưa lên trong Row.Values (xem Row): số viết thập phân, địa chỉ theo

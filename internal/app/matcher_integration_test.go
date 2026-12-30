@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/duongbui234/siem-go/content"
 	alertv1 "github.com/duongbui234/siem-go/gen/siem/alert/v1"
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
@@ -45,11 +47,13 @@ query: class_uid=1003 device.hostname=%s
 
 // runningMatcher là một tiến trình -target=matcher thật cùng những gì bài test đưa vào và đọc ra.
 type runningMatcher struct {
-	conn    *pgx.Conn         // PostgreSQL bằng tài khoản quản trị, để thêm luật và nạp bảng như api và siemctl
-	send    func(host string) // ghi một sự kiện xoá nhật ký của host vào events.norm
-	signals []*alertv1.Signal // mọi tín hiệu đã đọc, theo thứ tự
-	poll    func(wait time.Duration)
-	logs    *logBuffer
+	conn *pgx.Conn         // PostgreSQL bằng tài khoản quản trị, để thêm luật và nạp bảng như api và siemctl
+	send func(host string) // ghi một sự kiện xoá nhật ký của host vào events.norm
+	// sendFrom ghi một sự kiện đăng nhập đến từ địa chỉ ip vào events.norm.
+	sendFrom func(ip string)
+	signals  []*alertv1.Signal // mọi tín hiệu đã đọc, theo thứ tự
+	poll     func(wait time.Duration)
+	logs     *logBuffer
 }
 
 // waitFor đọc tín hiệu tới khi done trả true, gọi again (nil được) giữa hai lần đọc. Hỏng bài sau 30 giây, kèm what.
@@ -122,14 +126,15 @@ func startMatcher(t *testing.T, prepare func(m *runningMatcher)) *runningMatcher
 	}
 	t.Cleanup(producer.Close)
 	seq := byte(0)
-	m.send = func(host string) {
+	// emit ghi một sự kiện lớp class mang các cột cols.
+	emit := func(class uint32, cols *eventv1.Columns) {
 		t.Helper()
 		seq++
 		now := timestamppb.Now()
 		value, err := proto.Marshal(&eventv1.NormalizedEvent{
 			SchemaVersion: 1, EventId: bytes.Repeat([]byte{seq}, 16), SourceId: "win-01", Time: now, ReceivedAt: now,
-			ExpiresAt: timestamppb.New(time.Now().AddDate(0, 0, 30)), ClassUid: 1003,
-			Columns: &eventv1.Columns{DeviceHostname: host}, RawData: []byte("log cleared"), OcsfJson: []byte("{}"),
+			ExpiresAt: timestamppb.New(time.Now().AddDate(0, 0, 30)), ClassUid: class,
+			Columns: cols, RawData: []byte("log line"), OcsfJson: []byte("{}"),
 			InstallId: identity.ID[:], SourceAuth: ingestv1.SourceAuth_SOURCE_AUTH_TOKEN,
 		})
 		if err != nil {
@@ -138,6 +143,12 @@ func startMatcher(t *testing.T, prepare func(m *runningMatcher)) *runningMatcher
 		if err := producer.ProduceSync(t.Context(), &kafkax.Record{Topic: names.EventsNorm, Value: value}); err != nil {
 			t.Fatalf("ghi events.norm: %v", err)
 		}
+	}
+	m.send = func(host string) { t.Helper(); emit(1003, &eventv1.Columns{DeviceHostname: host}) }
+	m.sendFrom = func(ip string) {
+		t.Helper()
+		address := netip.MustParseAddr(ip).As16()
+		emit(3002, &eventv1.Columns{SrcIp: address[:]})
 	}
 
 	consumer := testkit.Consumer(t, names.Alert)
@@ -235,5 +246,59 @@ query: class_uid=1003 | lookup may_quan_trong device.hostname as quan | where qu
 		if uses(s) == "may_quan_trong@2" && !bytes.Contains(s.GetEvent(), []byte("dc-02")) {
 			t.Errorf("bản 2 của bảng không có dc-01 mà vẫn khớp nó")
 		}
+	}
+}
+
+// TestFeed_AlertKeepsRow: tín hiệu của luật tra bảng danh sách tải chép khoá, nguồn và ngày thêm của dòng đã khớp. Danh
+// sách đổi rồi thì tín hiệu đã ra vẫn mang giá trị cũ, chỉ tín hiệu mới mang giá trị mới. Luật dùng ở đây là tệp đi kèm.
+func TestFeed_AlertKeepsRow(t *testing.T) {
+	t.Parallel()
+	var publish func(row string)
+	m := startMatcher(t, func(m *runningMatcher) {
+		shipped, err := lookup.Shipped(content.Lookups)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := lookup.NewStore(m.conn, shipped)
+		publish = func(row string) {
+			t.Helper()
+			table, err := lookup.ReadCSV(strings.NewReader("dia_chi,nguon,ngay_them\n"+row+"\n"), "ip_xau", lookup.KindIP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Publish(t.Context(), table); err != nil {
+				t.Fatalf("nạp bảng: %v", err)
+			}
+			lookuptest.Promote(t, m.conn)
+		}
+		publish("45.9.1.0/24,spamhaus_drop,2026-12-01")
+		rule, err := content.Rules.ReadFile("rules/ket-noi-ip-xau.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.create(t, rule)
+	})
+	hits := func(sig *alertv1.Signal) string {
+		var out []string
+		for _, h := range sig.GetFeedHits() {
+			out = append(out, h.GetTable()+" "+h.GetKey()+" "+h.GetSources()+" "+h.GetAdded())
+		}
+		return strings.Join(out, ";")
+	}
+	const old, renewed = "ip_xau 45.9.1.0/24 spamhaus_drop 2026-12-01", "ip_xau 45.9.1.0/24 spamhaus_dropv6 2026-12-05"
+
+	m.sendFrom("10.0.1.5") // ngoài danh sách: không ra tín hiệu
+	m.sendFrom("45.9.1.2")
+	m.waitFor(t, "chưa có tín hiệu", func() bool { return len(m.signals) > 0 }, nil)
+	if got := hits(m.signals[0]); got != old {
+		t.Fatalf("tín hiệu đầu mang %q, muốn %q", got, old)
+	}
+
+	publish("45.9.1.0/24,spamhaus_dropv6,2026-12-05")
+	m.waitFor(t, "bản bảng mới chưa có hiệu lực", func() bool {
+		return slices.ContainsFunc(m.signals, func(s *alertv1.Signal) bool { return hits(s) == renewed })
+	}, func() { m.sendFrom("45.9.1.2") })
+	if got := hits(m.signals[0]); got != old {
+		t.Errorf("tín hiệu cũ đã đổi: %q", got)
 	}
 }

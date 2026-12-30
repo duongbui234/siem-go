@@ -27,11 +27,24 @@ type Rule struct {
 	// Entity là các trường thực thể của luật. Chỉ trần tín hiệu dùng, để nhận ra thực thể mới; thực thể của cảnh báo do
 	// jobs tính lại.
 	Entity []query.Field
+	// Copy là các bảng danh sách tải mà Plan đọc: dòng sự kiện đã khớp ở chúng đi theo tín hiệu, vì bảng đổi mỗi ngày
+	// (ADR-0056). Rỗng với luật không đọc bảng nào như vậy.
+	Copy []FeedTable
+
+	copyNames []string // tên các bảng của Copy, dựng một lần cho Plan.Hits
 
 	index int // chỗ của luật trong Set, để bộ ngắt tra trạng thái không qua map
 	// lookups là bản của các bảng tra mà Plan đã gắn, ở dạng đi vào tín hiệu. NewSet dựng một lần; mọi tín hiệu của luật
 	// dùng chung, không ai sửa.
 	lookups []*alertv1.LookupUse
+}
+
+// FeedTable là một bảng mà dòng đã khớp của nó đi theo tín hiệu, cùng tên hai cột cần chép. Gói này không biết danh
+// sách tải là gì: app nói bảng nào và cột nào.
+type FeedTable struct {
+	Name    string
+	Sources string // cột tên các danh sách
+	Added   string // cột ngày khoá vào bảng
 }
 
 // Set là tập luật matcher khớp trong một lô, xếp sẵn theo lớp OCSF để một sự kiện không phải thử luật của lớp
@@ -48,7 +61,10 @@ func NewSet(rules []Rule) *Set {
 	s := &Set{byClass: map[uint32][]*Rule{}, rules: make([]*Rule, 0, len(rules))}
 	for _, r := range rules {
 		rule := &r
-		rule.index, rule.lookups = len(s.rules), nil
+		rule.index, rule.lookups, rule.copyNames = len(s.rules), nil, nil
+		for _, f := range rule.Copy {
+			rule.copyNames = append(rule.copyNames, f.Name)
+		}
 		for _, u := range rule.Plan.TableUses() {
 			rule.lookups = append(rule.lookups, &alertv1.LookupUse{Table: u.Table, Version: uint64(u.Version)}) //nolint:gosec // G115: số bản không âm
 		}

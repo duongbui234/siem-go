@@ -317,7 +317,7 @@ func TestShipped(t *testing.T) {
 	for _, d := range definitions {
 		got = append(got, fmt.Sprintf("%s:%s:%s", d.Name, d.Kind, d.Key))
 	}
-	want := []string{"dia_chi_mien:ip:dia_chi", "may_quan_trong:domain:may", "tai_khoan_quan_tri:text:tai_khoan"}
+	want := []string{"dia_chi_mien:ip:dia_chi", "ip_xau:ip:dia_chi", "may_quan_trong:domain:may", "tai_khoan_quan_tri:text:tai_khoan"}
 	if !slices.Equal(got, want) {
 		t.Errorf("shipped tables %v, want %v", got, want)
 	}

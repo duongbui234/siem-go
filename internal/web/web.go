@@ -168,6 +168,8 @@ type Config struct {
 	People People
 	// Channels là kênh thông báo và tin đã gửi của trang /admin/channels.
 	Channels Channels
+	// Feeds là các danh sách tải của trang /feeds.
+	Feeds Feeds
 	// Searches đặt và đọc câu tìm: cùng một dịch vụ với REST.
 	Searches Searches
 	// Rules là bộ luật của các trang /rules.
@@ -201,6 +203,7 @@ type Site struct {
 	chain      Chain
 	people     People
 	channels   Channels
+	feeds      Feeds
 	searches   Searches
 	rules      Rules
 	exceptions Exceptions
@@ -237,9 +240,9 @@ var (
 // không ở yêu cầu đầu tiên.
 func New(cfg Config) (*Site, error) {
 	if cfg.Auth == nil || cfg.Alerts == nil || cfg.Triage == nil || cfg.History == nil || cfg.Searches == nil ||
-		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Parsers == nil || cfg.Health == nil || cfg.Dashboards == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil ||
+		cfg.Rules == nil || cfg.Exceptions == nil || cfg.Sources == nil || cfg.Parsers == nil || cfg.Health == nil || cfg.Dashboards == nil || cfg.Chain == nil || cfg.People == nil || cfg.Channels == nil || cfg.Feeds == nil ||
 		cfg.Metrics == nil || cfg.Log == nil || cfg.InstallID == uuid.Nil {
-		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Searches, Rules, Exceptions, Sources, Parsers, Health, Dashboards, InstallID, Metrics and Log are required")
+		return nil, errors.New("web: Auth, Alerts, Triage, History, Chain, People, Channels, Feeds, Searches, Rules, Exceptions, Sources, Parsers, Health, Dashboards, InstallID, Metrics and Log are required")
 	}
 	p, err := parsePages()
 	if err != nil {
@@ -257,7 +260,7 @@ func New(cfg Config) (*Site, error) {
 		return nil, fmt.Errorf("register login metric: %w", err)
 	}
 	return &Site{
-		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels,
+		auth: cfg.Auth, alerts: cfg.Alerts, triage: cfg.Triage, history: cfg.History, audits: cfg.History, chain: cfg.Chain, people: cfg.People, channels: cfg.Channels, feeds: cfg.Feeds,
 		searches: cfg.Searches, rules: cfg.Rules, exceptions: cfg.Exceptions, sources: cfg.Sources, parsers: cfg.Parsers, healthDesk: cfg.Health, log: cfg.Log,
 		dashboards: cfg.Dashboards,
 		cookie:     cookieName("siem_session", cfg.InstallID, cfg.Secure), step: cookieName("siem_step", cfg.InstallID, cfg.Secure),
@@ -351,6 +354,10 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "POST /admin/channels/{name}/enable", Perm: auth.NotifyWrite, Action: ActionChannelUpdate, Handler: s.enableChannel},
 		{Pattern: "POST /admin/channels/{name}/disable", Perm: auth.NotifyWrite, Action: ActionChannelUpdate, Handler: s.disableChannel},
 		{Pattern: "POST /admin/channels/{name}/test", Perm: auth.NotifyWrite, Action: ActionChannelTest, Handler: s.testChannel},
+		{Pattern: "GET /feeds", Perm: auth.RulesRead, Handler: s.feedsPage},
+		{Pattern: "POST /feeds/{name}/enable", Perm: auth.RulesPublish, Action: ActionFeedEnable, Handler: s.enableFeed},
+		{Pattern: "POST /feeds/{name}/disable", Perm: auth.RulesPublish, Action: ActionFeedDisable, Handler: s.disableFeed},
+		{Pattern: "POST /feeds/{name}/key", Perm: auth.RulesPublish, Action: ActionFeedKey, Handler: s.keyFeed},
 		{Pattern: "GET /audit", Perm: auth.AuditRead, Handler: s.auditPage},
 		{Pattern: "GET /me", Perm: auth.SignedIn, Setup: true, Handler: s.me},
 		{Pattern: "POST /me/password", Perm: auth.SignedIn, Action: auth.ActionChangePassword, Setup: true, Handler: s.changePassword},

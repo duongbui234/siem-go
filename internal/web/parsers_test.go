@@ -102,7 +102,7 @@ func newParsers(t *testing.T, who auth.Principal, store *fakeParsers) (*api.Hand
 		Auth:       &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": who}},
 		Alerts:     &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(),
-		Parsers: api.NewParserDesk(store, denials), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Parsers: api.NewParserDesk(store, denials), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})
 	if err != nil {

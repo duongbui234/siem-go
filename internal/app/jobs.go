@@ -216,7 +216,20 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, export, publish, monitor.UDPJob(udpTotals(classes)))
+	// Khoá bản cài đã được newSender kiểm dạng; ở đây chỉ cần nó cho khoá của nguồn danh sách tải.
+	var installKey *secretbox.Key
+	if d.Config.Install.Key != "" {
+		k, err := secretbox.ParseKey(d.Config.Install.Key)
+		if err != nil {
+			return fail(&UsageError{Err: fmt.Errorf("install.key (SIEM_INSTALL_KEY): %w", err)})
+		}
+		installKey = &k
+	}
+	downloader, err := feedDownloader(pool, newFeedClient(), installKey, nil, d.Logger)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates, export, publish, feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {

@@ -34,6 +34,13 @@ func (p *Plan) MatchRow(r *Row) bool {
 	if p.unbound {
 		return false
 	}
+	p.prepare(r)
+	return match(p.Filter, r) && keeps(p.Pre, r, nil)
+}
+
+// prepare đặt lại các cột động của r cho câu p: cột của câu trước trên cùng dòng bị bỏ, trường "unmapped.*" của p được
+// điền từ đối tượng unmapped.
+func (p *Plan) prepare(r *Row) {
 	r.extra = nil
 	if r.fold == nil {
 		r.fold = &foldCache{}
@@ -44,12 +51,42 @@ func (p *Plan) MatchRow(r *Row) bool {
 		}
 		r.extra = unmappedPick(r.obj, p.Extra)
 	}
-	return match(p.Filter, r) && keeps(p.Pre, r)
+}
+
+// Hit là dòng của một bảng tra mà một sự kiện đã khớp: thứ cảnh báo chép lại khi bảng có thể đổi sau đó (ADR-0056).
+type Hit struct {
+	Table   string
+	Columns []string // tên cột của bản đã tra, cột khoá đứng đầu
+	Cells   []string // mọi ô của dòng khớp, theo Columns
+}
+
+// Hits chạy lại các lệnh trên từng dòng của p trên r và trả dòng khớp của mỗi lệnh lookup đọc một bảng trong tables,
+// theo thứ tự lệnh, không lặp cùng một dòng. Một lệnh không khớp dòng nào thì không góp gì. Người gọi chỉ gọi khi
+// MatchRow(r) vừa hay đã trả true; chạy lại thay vì nhớ trong MatchRow để đường khớp, chạy trên mọi sự kiện, không cấp
+// thêm gì cho thứ chỉ cần khi có tín hiệu. Cùng quy tắc dùng r như MatchRow.
+func (p *Plan) Hits(r *Row, tables []string) []Hit {
+	if p.unbound {
+		return nil
+	}
+	p.prepare(r)
+	var out []Hit
+	keeps(p.Pre, r, func(l *Lookup) {
+		if !slices.Contains(tables, l.Table) {
+			return
+		}
+		cells := l.find(r)
+		if cells == nil || slices.ContainsFunc(out, func(h Hit) bool { return h.Table == l.Table && h.Cells[0] == cells[0] }) {
+			return
+		}
+		out = append(out, Hit{Table: l.Table, Columns: l.data.Columns(), Cells: cells})
+	})
+	return out
 }
 
 // keeps chạy các lệnh trên từng dòng stages lên r theo thứ tự viết: eval và lookup điền cột động, where loại dòng. false
-// khi một where loại r. Chỉ nhận stages của một câu PerRow.
-func keeps(stages []Stage, r *Row) bool {
+// khi một where loại r. looked khác nil được gọi ở mỗi lệnh lookup, trước khi lệnh điền cột. Chỉ nhận stages của một câu
+// PerRow.
+func keeps(stages []Stage, r *Row, looked func(*Lookup)) bool {
 	for _, s := range stages {
 		switch s := s.(type) {
 		case *Eval:
@@ -57,6 +94,9 @@ func keeps(stages []Stage, r *Row) bool {
 				r.set(a.Field, r.environment().eval(a.Value, r))
 			}
 		case *Lookup:
+			if looked != nil {
+				looked(s)
+			}
 			s.apply(r)
 		case *Where:
 			if !match(s.Cond, r) {

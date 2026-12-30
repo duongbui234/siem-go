@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -399,6 +400,42 @@ func SetMode(ctx context.Context, tx pgx.Tx, id string, to Mode, expect int32, a
 		return Switch{}, err
 	}
 	return Switch{Change: Change{From: current, To: next}, From: from}, after.exceeds(before)
+}
+
+// Switched là một luật vừa được SwitchToAlert chuyển chế độ, kèm lần đổi để người gọi ghi kiểm toán.
+type Switched struct {
+	RuleID string
+	Switch Switch
+}
+
+// SwitchToAlert đổi mọi luật đang "chỉ ghi nhận" mà đọc bảng tra table sang "cảnh báo", trong giao dịch tx. Dùng lúc bật
+// một danh sách tải có ô "chuyển luật dùng danh sách này sang cảnh báo" (LLD 12 mục 3.11.2). Luật đang nháp hay tạm dừng
+// giữ nguyên: ai đó đã cố ý để vậy. Luật do Git quản không sửa được ở đây, nên mã của chúng trả về ở managed để người
+// gọi nói ra. Người gọi đã kiểm rules.publish và ghi một dòng kiểm toán cho mỗi luật trong switched, cùng tx.
+func SwitchToAlert(ctx context.Context, tx pgx.Tx, table, author string) (switched []Switched, managed []string, err error) {
+	rules, err := List(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, stored := range rules {
+		if Mode(stored.Mode) != ModeRecord {
+			continue
+		}
+		rule := stored.Rule()
+		if rule.Plan == nil || !slices.Contains(rule.Plan.TableNames(), table) {
+			continue
+		}
+		if stored.Managed {
+			managed = append(managed, stored.ID)
+			continue
+		}
+		sw, err := SetMode(ctx, tx, stored.ID, ModeAlert, stored.Version, author)
+		if err != nil {
+			return nil, nil, fmt.Errorf("switch rule %s to alert: %w", stored.ID, err)
+		}
+		switched = append(switched, Switched{RuleID: stored.ID, Switch: sw})
+	}
+	return switched, managed, nil
 }
 
 // TableShapes đọc các bảng tra đang có, đủ để gắn thử một câu: tên bảng, tên cột và số bản, không cần dữ liệu. detect

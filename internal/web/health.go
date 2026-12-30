@@ -371,15 +371,27 @@ func (d *healthData) rules(v api.HealthView, zone *time.Location) {
 		return
 	}
 	d.RuleSummary = fmt.Sprintf("%d luật đang mù, %d chưa chạy lần nào, trên %d luật.", v.BlindRules, v.NeverRanRules, v.RuleCount)
+	if v.EmptyTableRules > 0 {
+		d.RuleSummary += fmt.Sprintf(" %d luật đang bật tra một bảng chưa có dòng nào.", v.EmptyTableRules)
+	}
 	if !v.Watching {
 		d.RuleSummary += " Việc nền đã dừng, nên đây là trạng thái lúc cuối."
 	}
 	for _, id := range slices.Sorted(maps.Keys(v.RuleHealth)) {
 		h := v.RuleHealth[id]
-		if !h.State.NeedsAttention() && len(h.Gaps) == 0 {
+		if !h.State.NeedsAttention() && len(h.Gaps) == 0 && len(h.EmptyTables) == 0 {
 			continue
 		}
 		row := healthRuleRow{ID: id, State: named(healthNames, string(h.State))}
+		if len(h.EmptyTables) > 0 {
+			// Luật chạy được mà chưa có gì để so thì không được đọc thành "ổn" (INV-06).
+			empty := noData + ": bảng " + strings.Join(h.EmptyTables, ", ") + " chưa có dòng nào"
+			if h.State == "ok" {
+				row.State = empty
+			} else {
+				row.State += "; " + empty
+			}
+		}
 		if h.Error != "" {
 			row.Error = named(errorNames, h.Error)
 		}

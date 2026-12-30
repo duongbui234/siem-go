@@ -11,6 +11,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
 	"github.com/duongbui234/siem-go/internal/lookup"
+	"github.com/duongbui234/siem-go/internal/match"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/snapshot"
@@ -19,6 +20,22 @@ import (
 
 // Tệp này nối bảng tra (internal/lookup) vào ngôn ngữ truy vấn (LLD 12 mục 3.10.4). query không import lookup, nên phần
 // đổi một bản bảng thành query.LookupTable nằm ở đây, gói duy nhất biết cả hai.
+
+// feedTables trả các bảng mà danh sách tải đi kèm ghép vào, kèm tên hai cột của hợp đồng: dòng đã khớp ở chúng đi theo
+// tín hiệu (ADR-0056). Lỗi là tệp đi kèm viết sai, tức lỗi của bản dựng.
+func feedTables() ([]match.FeedTable, error) {
+	feeds, err := lookup.Feeds(content.Feeds)
+	if err != nil {
+		return nil, err
+	}
+	var out []match.FeedTable
+	for _, f := range feeds {
+		if !slices.ContainsFunc(out, func(t match.FeedTable) bool { return t.Name == f.Table }) {
+			out = append(out, match.FeedTable{Name: f.Table, Sources: lookup.FeedSourcesColumn, Added: lookup.FeedAddedColumn})
+		}
+	}
+	return out, nil
+}
 
 // shippedLookups trả định nghĩa các bảng tra đi kèm binary. Lỗi là tệp đi kèm viết sai, tức lỗi của bản dựng.
 func shippedLookups() ([]lookup.Definition, error) { return lookup.Shipped(content.Lookups) }

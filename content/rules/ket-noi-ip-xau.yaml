@@ -1,0 +1,21 @@
+# Một sự kiện đến từ địa chỉ nằm trong bảng ip_xau, tức danh sách tải đang bật (Spamhaus DROP; bật bằng
+# "siemctl feed enable spamhaus_drop" hay trang Danh sách tải). DROP là dải bị chiếm hay do tội phạm thuê, nên một lần
+# chạm đã đáng nhìn, kể cả lần bị từ chối. Chưa bật danh sách nào thì luật không khớp gì, và trang sức khoẻ ghi
+# "chưa có dữ liệu". Chế độ thử: chưa đo mức kêu nhầm ở bản cài thật.
+# Tệp luật chưa mang được mẫu cho luật tra bảng (TD-95); mẫu của luật này ở internal/rulesample/rules_test.go.
+id: ket-noi-ip-xau
+version: 1
+name: Sự kiện từ địa chỉ nằm trong danh sách xấu
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [src_endpoint.ip]
+requires: [src_endpoint.ip]
+cooldown: 60m
+technique: [T1133, T1190]
+ignore_when: 'Địa chỉ đó là cổng ra của một đối tác hay chi nhánh đã xác minh.'
+suspicious_when: 'Ngay sau đó địa chỉ này đăng nhập được, hay nhận một phản hồi 200 khác thường.'
+query: |
+  src_endpoint.ip=* | lookup ip_xau src_endpoint.ip as xau | where xau.nguon=*

@@ -11,6 +11,7 @@ import (
 
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/retention"
@@ -38,6 +39,7 @@ func (s *findingSink) WriteSignals(ctx context.Context, signals []detect.Signal)
 				Title: sig.RuleName, SeverityID: uint32(sig.Severity), //nolint:gosec // G115: mức 1 tới 5
 				Revision: sig.Revision, Count: sig.Count, WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd, At: sig.At,
 				Entity: sig.Entity, Origin: sig.Origin, Exception: sig.Exception, Lookups: tableUses(sig.Lookups),
+				FeedHits:   feedHitText(sig.FeedHits),
 				ReceivedAt: now, Policy: policy,
 			})
 		}
@@ -57,4 +59,15 @@ func tableUses(uses []query.TableUse) string {
 		parts[i] = u.Table + "@" + strconv.FormatInt(u.Version, 10)
 	}
 	return strings.Join(parts, ",")
+}
+
+// feedHitText viết các dòng danh sách tải đã khớp thành chữ ghi vào sự kiện của tín hiệu (unmapped.feed_hits), mỗi dòng
+// "bảng khoá nguon=… ngay_them=…", cách nhau bằng "; ". Một chuỗi phẳng như unmapped.lookups, để tìm được bằng ký tự đại
+// diện và đọc được ngay trên trang sự kiện. Không có dòng nào thì trả chuỗi rỗng.
+func feedHitText(hits []detect.FeedHit) string {
+	parts := make([]string, len(hits))
+	for i, h := range hits {
+		parts[i] = h.Table + " " + h.Key + " " + lookup.FeedSourcesColumn + "=" + h.Sources + " " + lookup.FeedAddedColumn + "=" + h.Added
+	}
+	return strings.Join(parts, "; ")
 }

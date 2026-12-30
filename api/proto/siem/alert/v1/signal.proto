@@ -19,6 +19,17 @@ message Signal {
   uint32 rule_version = 3; // phiên bản đã khớp; jobs đọc đúng phiên bản đó từ rule_versions
   bytes event = 4;         // nguyên văn bản ghi events.norm (siem.event.v1.NormalizedEvent)
   repeated LookupUse lookups = 5; // bản của từng bảng tra mà phép khớp đã dùng; rỗng khi luật không tra bảng nào
+  // Dòng đã khớp của các bảng danh sách tải (ADR-0056): bảng đó đổi mỗi ngày, nên cảnh báo phải tự mang dòng nó khớp.
+  // Chỉ bảng danh sách tải, không bảng nào khác: nội dung bảng của người vận hành không đi theo tín hiệu (T-82).
+  repeated FeedHit feed_hits = 6;
+}
+
+// FeedHit là một dòng của bảng danh sách tải mà sự kiện đã khớp.
+message FeedHit {
+  string table = 1;
+  string key = 2;     // khoá đã khớp: một địa chỉ hay một dải
+  string sources = 3; // tên các danh sách có khoá đó, cách nhau bằng dấu phẩy
+  string added = 4;   // ngày khoá vào bảng, UTC, dạng 2006-01-02
 }
 
 // LookupUse là một bản của một bảng tra (LLD 12 mục 3.10.4).

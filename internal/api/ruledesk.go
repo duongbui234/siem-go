@@ -179,6 +179,9 @@ type HealthInfo struct {
 	// EmptyEntity vắng khi chưa có tín hiệu nào: tỉ lệ luôn đi cùng cỡ mẫu của nó.
 	EmptyEntity *Ratio    `json:"empty_entity,omitempty"`
 	Gaps        []GapInfo `json:"gaps"`
+	// EmptyTables là detect.Health.EmptyTables, cho trang sức khoẻ. Không vào JSON: thêm trường vào phản hồi REST là đổi
+	// hợp đồng, cần ADR.
+	EmptyTables []string `json:"-"`
 }
 
 // Ratio là một tỉ lệ cùng số mẫu nó được tính trên.
@@ -602,7 +605,7 @@ func describeHealth(h detect.Health) *HealthInfo {
 	out := &HealthInfo{
 		State: h.State, LastRun: h.LastRun.UTC(), LastOK: h.LastOK.UTC(), LastMatch: h.LastMatch.UTC(), Error: h.Error,
 		ErrorSince: h.ErrorSince.UTC(), DisabledAt: h.DisabledAt.UTC(), PartialAt: h.PartialAt.UTC(), Matches: h.Matches,
-		Gaps: make([]GapInfo, len(h.Gaps)),
+		Gaps: make([]GapInfo, len(h.Gaps)), EmptyTables: h.EmptyTables,
 	}
 	if h.Matches > 0 {
 		out.EmptyEntity = &Ratio{Ratio: float64(h.EmptyEntities) / float64(h.Matches), Sample: h.Matches}

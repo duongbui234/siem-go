@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -330,7 +331,7 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 			if !s.guard.admit(rule, &row) {
 				continue
 			}
-			if err := s.signal(&out, rule, ev, recs[i].Value); err != nil {
+			if err := s.signal(&out, rule, ev, &row, recs[i].Value); err != nil {
 				return err
 			}
 			if !out.full() {
@@ -366,12 +367,13 @@ func (s *Service) handle(ctx context.Context, p *health.Probe, recs []*kafkax.Re
 	return s.commitBatch(ctx, p, recs)
 }
 
-// signal thêm vào out bản ghi tín hiệu của luật rule trên sự kiện ev, raw là nguyên văn bản ghi events.norm của
-// nó. Khoá là signal_id, tính từ mã bản cài, mã luật và mã sự kiện: đọc lại lô ra đúng khoá cũ.
-func (s *Service) signal(out *outbox, rule *Rule, ev *eventv1.NormalizedEvent, raw []byte) error {
+// signal thêm vào out bản ghi tín hiệu của luật rule trên sự kiện ev, row là dòng vừa khớp và raw là nguyên văn bản ghi
+// events.norm của nó. Khoá là signal_id, tính từ mã bản cài, mã luật và mã sự kiện: đọc lại lô ra đúng khoá cũ.
+func (s *Service) signal(out *outbox, rule *Rule, ev *eventv1.NormalizedEvent, row *query.Row, raw []byte) error {
 	id := ids.InstantSignalID(s.install, rule.ID, ids.EventID(ev.GetEventId()))
 	value, err := proto.Marshal(&alertv1.Signal{
 		InstallId: s.install[:], RuleId: rule.ID, RuleVersion: rule.Version, Event: raw, Lookups: rule.lookups,
+		FeedHits: feedHits(rule, row),
 	})
 	if err != nil {
 		// Chỉ xảy ra khi mã luật không phải UTF-8: lỗi lập trình, không phải dữ liệu.
@@ -486,4 +488,24 @@ func (s *Service) Close(ctx context.Context) error {
 	s.insp.Close()
 	s.prod.Close()
 	return nil
+}
+
+// feedHits trả dòng của các bảng danh sách tải mà sự kiện row đã khớp ở luật rule, nil khi luật không đọc bảng nào như
+// vậy. Chỉ chạy khi đã có tín hiệu, nên đường khớp của mọi sự kiện không trả thêm gì.
+func feedHits(rule *Rule, row *query.Row) []*alertv1.FeedHit {
+	if len(rule.Copy) == 0 {
+		return nil
+	}
+	var out []*alertv1.FeedHit
+	for _, h := range rule.Plan.Hits(row, rule.copyNames) {
+		table := rule.Copy[slices.Index(rule.copyNames, h.Table)]
+		cell := func(column string) string {
+			if i := slices.Index(h.Columns, column); i >= 0 {
+				return h.Cells[i]
+			}
+			return ""
+		}
+		out = append(out, &alertv1.FeedHit{Table: h.Table, Key: h.Cells[0], Sources: cell(table.Sources), Added: cell(table.Added)})
+	}
+	return out
 }

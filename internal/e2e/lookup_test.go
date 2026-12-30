@@ -22,18 +22,18 @@ func TestE2E_Lookup(t *testing.T) {
 	t.Parallel()
 	rules := t.TempDir()
 	rule := "id: ip-xau\nversion: 1\nname: Đăng nhập hỏng từ IP xấu\nseverity: high\nmode: alert\nkind: realtime\n" +
-		"entity: [user.name]\nquery: \"class_uid=3002 status_id=2 | lookup ip_xau src_endpoint.ip as x | where x.nguon=*\"\n"
+		"entity: [user.name]\nquery: \"class_uid=3002 status_id=2 | lookup ip_rieng src_endpoint.ip as x | where x.nguon=*\"\n"
 	if err := os.WriteFile(filepath.Join(rules, "ip-xau.yaml"), []byte(rule), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	in := newInstall(t, rules)
-	list := filepath.Join(t.TempDir(), "ip_xau.csv")
+	list := filepath.Join(t.TempDir(), "ip_rieng.csv")
 	if err := os.WriteFile(list, []byte("ip,nguon\n45.9.1.0/24,thu\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Nạp trước khi chạy: luật đã nằm trong bảng từ lúc cài, và matcher bỏ nó tới khi thấy bảng. Chưa có jobs nên không
 	// đợi bản lên "ready".
-	in.siemctl(t, "lookup", "load", "ip_xau", list, "-kind", "ip", "-wait", "0")
+	in.siemctl(t, "lookup", "load", "ip_rieng", list, "-kind", "ip", "-wait", "0")
 	in.apiKey, _ = in.siemctl(t, "apikey", "create", "script-lookup", "-user", "truc-1",
 		"-perm", "alerts.read", "-perm", "events.search", "-perm", "rules.read", "-expires-in", "1d")
 	run := in.start(t)
@@ -79,26 +79,26 @@ func TestE2E_Lookup(t *testing.T) {
 		return status, request(t, http.DefaultClient, http.MethodGet, url+"/"+created.SearchID+"/results", in.apiKey, "", "", http.StatusOK)
 	}
 
-	status, page := query("| inputlookup ip_xau")
-	if !strings.Contains(status, `"lookups":[{"table":"ip_xau","version":1}]`) || !strings.Contains(page, `["45.9.1.0/24","thu"]`) {
+	status, page := query("| inputlookup ip_rieng")
+	if !strings.Contains(status, `"lookups":[{"table":"ip_rieng","version":1}]`) || !strings.Contains(page, `["45.9.1.0/24","thu"]`) {
 		t.Errorf("inputlookup: %s %s", status, page)
 	}
 	// Đúng một địa chỉ trong hai nằm trong danh sách, và câu đi qua lookup của api.
 	var found string
 	eventually(t, "sự kiện đăng nhập vào kho", time.Minute, func() bool {
-		_, found = query("class_uid=3002 | lookup ip_xau src_endpoint.ip as x | where x.nguon=* | table user.name, x.ip")
+		_, found = query("class_uid=3002 | lookup ip_rieng src_endpoint.ip as x | where x.nguon=* | table user.name, x.ip")
 		return strings.Contains(found, `["xau","45.9.1.0/24"]`)
 	})
 	if strings.Contains(found, "sach") {
 		t.Errorf("lookup giữ cả địa chỉ không có trong danh sách: %s", found)
 	}
 	// Câu đếm gom theo cột khoá của bảng chạy ngay trong ClickHouse bằng dictionary mà jobs vừa tạo.
-	_, counted := query("class_uid=3002 status_id=2 | lookup ip_xau src_endpoint.ip as x | where x.nguon=* | stats count by x.ip")
+	_, counted := query("class_uid=3002 status_id=2 | lookup ip_rieng src_endpoint.ip as x | where x.nguon=* | stats count by x.ip")
 	if !strings.Contains(counted, `["45.9.1.0/24",`) || strings.Contains(counted, "198.51.100.7") {
 		t.Errorf("đếm theo dải: %s", counted)
 	}
 	eventually(t, "sự kiện phát hiện ghi bản của danh sách", time.Minute, func() bool {
 		_, page := query("class_uid=2004 unmapped.lookups=* | table unmapped.lookups")
-		return strings.Contains(page, `["ip_xau@1"]`)
+		return strings.Contains(page, `["ip_rieng@1"]`)
 	})
 }

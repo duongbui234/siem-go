@@ -222,7 +222,7 @@ func newSources(t *testing.T, who auth.Principal, store *fakeSources, errs api.S
 		Dashboards: &fakeDashboards{},
 		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, f.denials), Exceptions: noExceptions(),
-		Sources: api.NewSourceDesk(store, errs, f.denials), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Sources: api.NewSourceDesk(store, errs, f.denials), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})
 	if err != nil {

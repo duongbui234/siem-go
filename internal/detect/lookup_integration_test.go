@@ -4,7 +4,9 @@ package detect_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,3 +93,40 @@ type noTables struct{}
 
 // Table luôn trả không có.
 func (noTables) Table(string) (query.LookupTable, bool) { return nil, false }
+
+// TestHealth_LookupEmpty_INV06: luật đang bật tra một bảng chưa có dòng nào thì sức khoẻ nói tên bảng, để "không kêu" không
+// bị đọc thành "không có gì"; bảng có dòng thì hết nói; luật về nháp thì không nói, vì nó không canh.
+func TestHealth_LookupEmpty_INV06(t *testing.T) {
+	t.Parallel()
+	admin, api := catalog(t)
+	if err := pgx.BeginFunc(t.Context(), admin, func(tx pgx.Tx) error {
+		_, _, err := detect.Create(t.Context(), tx, []byte(lookupRule), "test")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty := func(want ...string) {
+		t.Helper()
+		got := readHealth(t, api)["do-mat-khau"].EmptyTables
+		if !slices.Equal(got, want) {
+			t.Errorf("EmptyTables = %v, muốn %v", got, want)
+		}
+	}
+
+	empty("xau") // chưa có bảng nào tên đó
+	exec(t, admin, "INSERT INTO siem.lookups (name, kind) VALUES ('xau', 'ip')")
+	version := func(n, rows int) {
+		t.Helper()
+		exec(t, admin, fmt.Sprintf(`INSERT INTO siem.lookup_versions (name, version, state, rows, columns, sha256, body)
+			VALUES ('xau', %d, 'ready', %d, '{ip,nguon}', sha256('%d'::bytea), '\x00')`, n, rows, n))
+		exec(t, admin, fmt.Sprintf("UPDATE siem.lookups SET version = %d WHERE name = 'xau'", n))
+	}
+	version(1, 0)
+	empty("xau") // bản đang chạy không dòng nào: danh sách đã tắt hết
+	version(2, 3)
+	empty()
+
+	version(3, 0)
+	exec(t, admin, "UPDATE siem.rules SET mode = 'draft'")
+	empty()
+}

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,10 +23,12 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
-// Danh sách tải (LLD 12 mục 3.11.1): một tệp IP xấu do người ngoài công bố. Tệp này khai nguồn, tải và kiểm; ghép vào
-// bảng tra, bật tắt và báo động là việc của mục 3.11.2, chưa có.
+// Danh sách tải (LLD 12 mục 3.11.1): một tệp IP xấu do người ngoài công bố. Tệp này khai nguồn, tải và kiểm; bật tắt
+// và cất bản được nhận ở feedstore.go, ghép thành bảng tra ở feedtable.go, việc nền ở feedjob.go (mục 3.11.2).
 //
 // Mọi byte tải về do người lạ viết. Một tệp bị sửa có thể làm mù phép phát hiện (rỗng), biến mọi kết nối thành cảnh
 // báo (0.0.0.0/0, dải nội bộ) hay làm hết bộ nhớ, nên đường đọc chỉ nhận đúng dạng đã biết, có trần, và hỏng một chỗ là
@@ -50,6 +55,16 @@ const (
 
 // formatSpamhaus là dạng duy nhất bản này đọc: mỗi dòng một đối tượng JSON, dòng cuối là thông tin của cả tệp.
 const formatSpamhaus = "spamhaus-jsonl"
+
+// keyHole là chỗ trong URL của một danh sách mà khoá của người vận hành được đặt vào. abuse.ch đặt khoá trong đường dẫn.
+const keyHole = "{key}"
+
+// maxFeedKey là số byte nhiều nhất của một khoá nguồn.
+const maxFeedKey = 256
+
+// feedKeyForm là dạng của một khoá nguồn: chỉ ký tự không đổi nghĩa của URL, nên đặt khoá vào đường dẫn không đổi được
+// máy đích hay đường dẫn.
+var feedKeyForm = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 
 // internalRanges là những dải không bao giờ là địa chỉ của kẻ tấn công ngoài Internet. Một dải của danh sách chạm vào
 // chúng thì cảnh báo sẽ nổ trên chính mạng của người dùng. Khác danh sách của platform/egress ở chỗ không có các dải
@@ -132,10 +147,42 @@ func readFeed(fsys fs.FS, file string) (Feed, error) {
 		return Feed{}, errors.New("every must be at least 1h: publishers block clients that ask more often")
 	case !httpsAddress(f.URL) || !httpsAddress(f.TermsURL):
 		return Feed{}, errors.New("url and terms_url must be https addresses")
+	case strings.Count(f.URL, "{") != strings.Count(f.URL, keyHole) || strings.Count(f.URL, keyHole) > 1:
+		return Feed{}, errors.New("url may hold one " + keyHole + " and no other brace")
 	case f.Title == "" || f.License == "" || f.Terms == "" || f.Attribution == "":
 		return Feed{}, errors.New("title, license, terms and attribution are all required")
 	}
 	return f, nil
+}
+
+// NeedsKey báo danh sách đòi một khoá của người vận hành mới tải được.
+func (f Feed) NeedsKey() bool { return strings.Contains(f.URL, keyHole) }
+
+// TermsDigest là dấu của điều khoản đang hiện cho người bật: ghi cạnh tên người đó, nên bản phát hành sau đổi điều
+// khoản thì thấy được ai đã nhận bản nào.
+func (f Feed) TermsDigest() string {
+	sum := sha256.Sum256([]byte(f.TermsURL + "\n" + f.Terms))
+	return hex.EncodeToString(sum[:])
+}
+
+// CheckKey kiểm một khoá người vận hành đưa vào, trước khi niêm và cất. Lỗi không chứa khoá.
+func CheckKey(key logging.Secret) error {
+	if k := key.Reveal(); len(k) > maxFeedKey || !feedKeyForm.MatchString(k) {
+		return fmt.Errorf("a source key holds 1 to %d letters, digits, '.', '_', '~' or '-'", maxFeedKey)
+	}
+	return nil
+}
+
+// address trả URL sẽ tải: keyHole được thay bằng key. Thiếu khoá mà URL đòi là lỗi. Kết quả là bí mật: không log, không
+// đưa vào lỗi (T-11).
+func (f Feed) address(key logging.Secret) (string, error) {
+	if !f.NeedsKey() {
+		return f.URL, nil
+	}
+	if err := CheckKey(key); err != nil {
+		return "", refuse(FeedFetch, "this list needs a key: %w", err)
+	}
+	return strings.Replace(f.URL, keyHole, key.Reveal(), 1), nil
 }
 
 // httpsAddress báo s là một địa chỉ https có tên máy.
@@ -192,12 +239,17 @@ type Doer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-// Fetch tải một lần danh sách f qua client và kiểm nó. previous là số dải của bản được nhận gần nhất, 0 khi chưa có bản
-// nào. Trả danh sách dùng được, hay một *FeedError và không có gì: người gọi giữ bản cũ.
+// Fetch tải một lần danh sách f qua client và kiểm nó. key là khoá của nguồn, rỗng khi f không đòi (NeedsKey).
+// previous là số dải của bản được nhận gần nhất, 0 khi chưa có bản nào. Trả danh sách dùng được, hay một *FeedError và
+// không có gì: người gọi giữ bản cũ. Lỗi không chứa URL, nên không chứa khoá.
 //
 // Hạn của cả lần tải là hạn của client và của ctx. Hàm chặn tới khi đọc xong; dùng đồng thời được.
-func (f Feed) Fetch(ctx context.Context, client Doer, previous int) (FeedList, error) {
-	body, err := download(ctx, client, f.URL)
+func (f Feed) Fetch(ctx context.Context, client Doer, key logging.Secret, previous int) (FeedList, error) {
+	address, err := f.address(key)
+	if err != nil {
+		return FeedList{}, err
+	}
+	body, err := download(ctx, client, address)
 	if err != nil {
 		return FeedList{}, err
 	}

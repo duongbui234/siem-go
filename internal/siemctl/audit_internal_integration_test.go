@@ -3,8 +3,11 @@
 package siemctl
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,9 @@ import (
 	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/ids"
+	"github.com/duongbui234/siem-go/internal/lookup"
+	"github.com/duongbui234/siem-go/internal/platform/install"
+	"github.com/duongbui234/siem-go/internal/platform/secretbox"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/recovery"
 )
@@ -71,5 +77,54 @@ func TestAudit_BackupAndSmokeRecorded(t *testing.T) {
 		if r := rows[i]; r.Actor != "cli:test-op" || r.Action != w.action || r.Object != w.object || r.Detail != w.detail {
 			t.Errorf("dòng %d = %+v, muốn %+v", i+1, r, w)
 		}
+	}
+}
+
+// TestAudit_FeedKeyRecorded_T11: "feed key" niêm khoá bằng khoá bản cài rồi cất, ghi đúng một dòng feed.key; chuỗi khoá
+// không nằm trong cột đã cất, trong dòng kiểm toán hay trong lời in ra. Không danh sách đi kèm nào đòi khoá, nên bài gọi
+// thẳng hàm mà lệnh gọi.
+func TestAudit_FeedKeyRecorded_T11(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	identity := testkit.InstallPostgres(t, pg)
+	conn, err := pgx.Connect(t.Context(), pg.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	raw := secretbox.NewKey()
+	key, err := secretbox.ParseKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := install.BindKey(t.Context(), conn, identity.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"SIEM_OPERATOR=test-op", "SIEM_INSTALL_KEY=" + raw.Reveal()}
+
+	const typed = "KHOA-BI-MAT-42"
+	var out bytes.Buffer
+	in := Stdin{Reader: strings.NewReader(typed + "\n")}
+	if err := setFeedKey(t.Context(), conn, env, "co_khoa", in, &out); err != nil {
+		t.Fatalf("setFeedKey: %v", err)
+	}
+	var sealed []byte
+	if err := conn.QueryRow(t.Context(), "SELECT key_sealed FROM siem.feeds WHERE name = 'co_khoa'").Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := key.Open(sealed, lookup.FeedKeyBinding("co_khoa")...)
+	if err != nil || string(plain) != typed || bytes.Contains(sealed, []byte(typed)) {
+		t.Errorf("khoá đã cất không mở lại đúng, hay còn nguyên chữ: %v", err)
+	}
+	rows, err := audit.List(t.Context(), conn, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := fmt.Sprintf("%+v", rows)
+	if len(rows) != 1 || rows[0].Action != lookup.ActionFeedKey || rows[0].Object != "co_khoa" {
+		t.Errorf("kiểm toán = %s", all)
+	}
+	if strings.Contains(all, typed) || strings.Contains(out.String(), typed) {
+		t.Errorf("khoá lọt ra kiểm toán hay đầu ra")
 	}
 }

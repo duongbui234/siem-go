@@ -52,6 +52,17 @@ type Match struct {
 	// Lookups là các bảng tra mà luật đã đọc khi khớp, mỗi bảng với số bản của nó (LLD 12 mục 3.10.4). Rỗng là luật
 	// không tra bảng.
 	Lookups []query.TableUse
+	// FeedHits là các dòng của bảng danh sách tải mà sự kiện đã khớp, matcher chép lại lúc khớp (ADR-0056).
+	FeedHits []FeedHit
+}
+
+// FeedHit là một dòng của bảng danh sách tải mà một sự kiện đã khớp. Bảng đó đổi mỗi ngày, nên lần khớp tự mang dòng
+// nó đã khớp thay vì để người xem tra lại.
+type FeedHit struct {
+	Table   string
+	Key     string // khoá đã khớp: một địa chỉ hay một dải
+	Sources string // tên các danh sách có khoá đó, cách nhau bằng dấu phẩy
+	Added   string // ngày khoá vào bảng, UTC, dạng 2006-01-02
 }
 
 // Applied đếm những lần khớp Apply bỏ qua vì luật, cho số đo của người gọi. Tín hiệu và cảnh báo đã có số đo riêng của
@@ -266,7 +277,7 @@ func instantSignals(r Rule, matches []Match) []Signal {
 			RuleID: r.ID, RuleVersion: r.Version, RuleName: r.Name, Severity: r.Severity, Entity: entity,
 			WindowStart: start, WindowEnd: start.Add(r.Window), At: m.Row.Time, Count: 1,
 			Origin: []string{m.Row.Values[query.FieldSourceID]}, Exception: r.blockedBy(m.Row, entity),
-			Event: m.Event, EmptyEntity: empty, Lookups: m.Lookups,
+			Event: m.Event, EmptyEntity: empty, Lookups: m.Lookups, FeedHits: m.FeedHits,
 		}
 	}
 	return out

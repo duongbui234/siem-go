@@ -42,7 +42,7 @@ func newHealth(t *testing.T, who auth.Principal, store api.HealthStore, profile 
 		Dashboards: &fakeDashboards{},
 		Auth:       sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, denials), Exceptions: noExceptions(), Sources: noSources(), Parsers: noParsers(),
-		Health: api.NewHealthDesk(store, profile), People: noPeople(), Channels: noChannels(), Chain: noChain{},
+		Health: api.NewHealthDesk(store, profile), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})
 	if err != nil {
@@ -156,6 +156,25 @@ func TestWeb_Health_Full(t *testing.T) {
 	wantAll(t, sectionText(t, h, "certificates"), "Cửa nhận HTTP", "còn 300 ngày", "Cửa syslog TLS", "còn 10 ngày",
 		"sắp hết hạn", "private key does not match", "không ai ghi", "Web và REST chưa có dữ liệu")
 	wantAll(t, sectionText(t, h, "audit-copy"), "Đã chép tới dòng 1190", "Đang chờ chép 14", "bản sao đang ở cùng máy")
+}
+
+// TestWeb_Health_EmptyTable_INV06: luật chạy được mà tra một bảng chưa có dòng nào thì trang ghi "chưa có dữ liệu" chứ
+// không để nó lẫn vào các luật ổn; luật đang hỏng thì cả hai câu cùng hiện.
+func TestWeb_Health_EmptyTable_INV06(t *testing.T) {
+	t.Parallel()
+	snapshot := fullSnapshot()
+	snapshot.Rules["ket-noi-ip-xau"] = detect.Health{State: detect.HealthOK, Realtime: true, EmptyTables: []string{"ip_xau"}}
+	broken := snapshot.Rules["quet-cong"]
+	broken.EmptyTables = []string{"ip_xau"}
+	snapshot.Rules["quet-cong"] = broken
+	h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, platforminstall.Single)
+
+	got := sectionText(t, h, "rules")
+	wantAll(t, got, "2 luật đang bật tra một bảng chưa có dòng nào", "ket-noi-ip-xau",
+		"chưa có dữ liệu: bảng ip_xau chưa có dòng nào", "đang hỏng; chưa có dữ liệu")
+	if strings.Contains(got, "do-mat-khau") {
+		t.Errorf("luật ổn không được kể: %s", got)
+	}
 }
 
 // TestWeb_Health_AuditCopy_T07: trang nói bản sao kiểm toán có giữ được việc của nó không. Kafka chết, nhật ký bị đụng,

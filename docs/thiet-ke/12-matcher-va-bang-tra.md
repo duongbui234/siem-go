@@ -1,6 +1,6 @@
 # LLD 12: `matcher`, bảng tra và danh sách tải
 
-**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3, ticket 31) làm xong theo [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md). Danh sách tải (mục 3.11, ticket 32) chưa có mã. Dấu "đếm thiếu" trên cảnh báo (mục 3.7, [ADR-0055](../adr/0055-canh-bao-mang-dau-dem-thieu.md)) làm xong ngày 30/12/2026.
+**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3, ticket 31) làm xong theo [ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md). Danh sách tải (mục 3.11, ticket 32) làm xong theo [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md). Dấu "đếm thiếu" trên cảnh báo (mục 3.7, [ADR-0055](../adr/0055-canh-bao-mang-dau-dem-thieu.md)) làm xong ngày 30/12/2026.
 **Thuộc giai đoạn:** 3B, đợt B ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.4, 3B.5).
 **Ticket:** 25 (tài liệu này), 26 tới 28 (`matcher`), 29 tới 32 (bảng tra, danh sách tải).
 
@@ -367,7 +367,7 @@ Liệt kê tên còn dòng là `SELECT DISTINCT dictionary` mỗi 5 giây: 10 tr
 
 ### 3.11 Danh sách tải (ticket 32)
 
-Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Mục 3.11.1 đã có mã; mục 3.11.2 theo [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) (chấp nhận 30/12/2026), chưa có mã.
+Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi công. Mục 3.11.1 và 3.11.2 đã có mã; mục 3.11.2 theo [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) (chấp nhận 30/12/2026).
 
 #### 3.11.1 Tải và kiểm một tệp (`lookup.Feed.Fetch`)
 
@@ -380,14 +380,27 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 
 #### 3.11.2 Phát hành, bật và cảnh báo (ADR-0056)
 
-- **Việc `feed-download` ở `jobs`**, nhịp một phút: danh sách đang bật mà lần kiểm cuối đã quá `every` (lần trước hỏng thì sau một giờ).
-- **Ghép:** bản được nhận của mỗi danh sách cất ở `siem.feeds`. Bảng đích là ghép của mọi danh sách đang bật: khoá trùng gộp `nguon`; `ngay_them` chép từ bản bảng đang chạy khi khoá đã có, không thì ngày hôm nay (UTC). Ghi bằng `siem.lookup_load_feed`; từ đó đi đúng đường `lookup-publish` của mọi bảng.
-- **Tắt** một danh sách: ghép lại không có nó; bảng có thể còn 0 dòng.
-- **Báo động:** tệp bị từ chối vì nội dung thì sự cố `feed-rejected:<tên>` ngay; không tải được ba lần liền thì `feed-failed:<tên>`; hết khi nhận được bản mới.
-- **Trang và lệnh:** danh sách, điều khoản, ghi công kèm ngày và dòng bản quyền của tệp, nút bật (bắt tích đã đọc), ô "chuyển luật dùng danh sách này sang cảnh báo" chọn sẵn; `siemctl feed list|enable|disable|key`.
-- **Luật đi kèm** `ket-noi-ip-xau` (`realtime`, chế độ thử).
-- **Sức khoẻ:** luật đang bật tra một bảng 0 dòng thì ghi "chưa có dữ liệu".
-- **Đã loại:** một danh sách mang nhiều URL (phép "mất quá nửa" trên tổng bỏ lọt một tệp rỗng); người dùng tự khai URL (chưa ai cần; nạp CSV bằng cron vẫn được).
+**Dữ liệu** (migration `00055`): `siem.feed_tables` (bảng nào nhận danh sách tải, chỉ migration ghi), `siem.feeds` (mỗi danh sách từng được bật: bật hay tắt, ai nhận điều khoản nào, khoá niêm, bản được nhận gần nhất, lỗi), hàm `siem.lookup_load_feed` (`SECURITY DEFINER`, chỉ nhận bảng trong `feed_tables` với đúng cột khoá; ghi một bản `loading`, trả NULL khi nội dung y bản mới nhất chưa bị loại). `siem_app` chỉ ghi cột bản tải và lỗi, `siem_api` chỉ ghi cột bật, điều khoản, khoá và không đọc lại được khoá.
+
+**Việc `feed-download` ở `jobs`** (`lookup.Downloader.Step`), nhịp một phút, mỗi lượt:
+
+1. Với mỗi danh sách đang bật đã tới hạn (chưa hỏi lần nào, hay quá `every`; lần trước không nhận được thì sau một giờ): mở khoá nếu cần, `Fetch`, rồi ghi bản được nhận hay lý do bị từ chối, trong giao dịch của quyền chạy. Một lần tải bị cắt vì tắt tiến trình không được tính là hỏng.
+2. Với mỗi bảng đích: ghép bản được nhận của mọi danh sách đang bật. Khoá trùng gộp `nguon`; `ngay_them` chép từ bản bảng mới nhất chưa bị loại (đang chạy hay còn chờ) khi khoá đã có, không thì ngày hôm nay (UTC). Ghi bằng `siem.lookup_load_feed`; từ đó đi đúng đường `lookup-publish` của mọi bảng (INV-08).
+3. Ba lúc **không đụng bảng**: chưa ai bật danh sách nào; có danh sách bật mà chưa bản nào được nhận (ghép rỗng sẽ đè dữ liệu đang có); mọi danh sách đã tắt mà bảng không do danh sách làm ra.
+
+**Tắt** một danh sách: lượt sau ghép lại không có nó; tắt hết thì bảng còn 0 dòng. Bật lại thì `ngay_them` tính lại từ hôm đó.
+
+**Báo động** (sự cố không gấp, luật vẫn chạy trên bản đã nhận): tệp bị từ chối vì nội dung thì `feed-rejected:<tên>` ngay; không tải được ba lần liền thì `feed-failed:<tên>`; hết khi nhận được bản mới.
+
+**Bật:** trang "Danh sách tải" (`GET /feeds` đòi `rules.read`; bật, tắt, đặt khoá đòi `rules.publish`) hay `siemctl feed list|enable|disable|key`. Bật bắt nói đã đọc điều khoản (`accept`, `-accept-terms`), ghi băm của điều khoản đã hiện, và mặc định chuyển luật đang `record` mà đọc bảng đó sang `alert` trong cùng giao dịch (luật do Git quản thì giữ nguyên, lệnh nói tên). Mỗi việc một dòng kiểm toán `feed.enable`, `feed.disable`, `feed.key`; mỗi luật đổi chế độ một dòng `rule.mode`. `siemctl lookup load` từ chối bảng của danh sách tải.
+
+**Cảnh báo chép dòng đã khớp**, chỉ với bảng của danh sách tải: `matcher` chạy lại các lệnh `lookup` của luật khi đã có tín hiệu (`query.Plan.Hits`) và ghi `Signal.feed_hits` (bảng, khoá đã khớp, các nguồn, ngày thêm); `jobs` kiểm lại dạng của từng ô rồi ghi `unmapped.feed_hits` vào sự kiện phát hiện. Đổi danh sách sau đó không đổi sự kiện đã ghi. Dải lồng nhau: phép tra lấy dải hẹp nhất, nên `nguon` chỉ kể các danh sách có đúng dải đó. Luật **theo lịch** không chép (TD-100); trang cảnh báo chưa hiện các dòng này, phải mở sự kiện (TD-101).
+
+**Luật đi kèm** `ket-noi-ip-xau` (`realtime`, chế độ thử). Tệp luật chưa mang được mẫu cho luật tra bảng (TD-95), nên mẫu và bảng của nó nằm ở `internal/rulesample/rules_test.go` và đi qua đúng hai phép kiểm F-21; [ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md) đề xuất đưa vào tệp.
+
+**Sức khoẻ:** `detect.ReadHealth` ghi cho mỗi luật đang bật (`record`, `alert`) tên các bảng nó đọc mà bản đang chạy 0 dòng, kể cả bảng chưa nạp; trang sức khoẻ ghi "chưa có dữ liệu: bảng … chưa có dòng nào" và đếm số luật như vậy. Áp cho mọi bảng, kể cả bảng miễn trừ để trống: người đọc quyết. Không vào JSON của REST (thêm trường là đổi hợp đồng API).
+
+**Đã loại:** một danh sách mang nhiều URL (phép "mất quá nửa" trên tổng bỏ lọt một tệp rỗng); người dùng tự khai URL (chưa ai cần; nạp CSV bằng cron vẫn được); sửa bảng đang có thay vì ghép lại từ đầu (tắt một danh sách phải nhớ dải nào của ai).
 
 ## 4. Gói và chiều phụ thuộc
 
@@ -396,9 +409,9 @@ Danh sách khai sẵn, tắt sẵn; bật thì hiện điều khoản và ghi c�
 | `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `contract` (hằng của topic `alert`), `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
 | `detect` | bản chụp luật, xử lý `alert`, việc `matcher-check` | như cũ |
 | `alert` | cộng dồn số sự kiện | như cũ |
-| `lookup` (mới, ticket 29) | đọc CSV, chuẩn hoá khoá, một bản, tra, `Store` PostgreSQL, máy trạng thái phát hành (`Publisher`) qua interface `Warehouse` | `platform`. Không gói nội bộ nào khác; nơi dùng bảng import nó |
+| `lookup` (mới, ticket 29) | đọc CSV, chuẩn hoá khoá, một bản, tra, `Store` PostgreSQL, máy trạng thái phát hành (`Publisher`) qua interface `Warehouse`; tải, ghép và trạng thái của danh sách tải (ticket 32) qua interface `Doer` | `platform`. Không gói nội bộ nào khác; nơi dùng bảng import nó |
 | `storage` | bảng `lookup_rows`, tạo và xoá dictionary, dịch `lookup` và `where` thành SQL | như cũ; **không** import `lookup` |
-| `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match`, nối `lookup.Warehouse` vào `storage`, việc `lookup-publish` | mọi gói |
+| `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match`, nối `lookup.Warehouse` vào `storage`, việc `lookup-publish`, `feed-download`, trang danh sách tải | mọi gói |
 
 `match` nhận phép giải bản ghi từ `app` (dùng `sink/row.Decode`) thay vì import `sink`, vì `sink` kéo theo `storage`.
 

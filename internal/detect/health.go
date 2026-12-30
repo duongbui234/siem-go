@@ -67,6 +67,10 @@ type Health struct {
 	// Hai số đi cùng nhau: tỉ lệ không có cỡ mẫu thì "100%" của một tín hiệu trông như một sự cố.
 	Matches, EmptyEntities int64
 	Gaps                   []HealthGap // mới nhất trước
+	// EmptyTables là những bảng tra mà một luật đang bật đọc nhưng chưa có dòng nào, xếp theo tên: luật không hỏng, nó chỉ
+	// chưa có gì để so (danh sách tải chưa bật, bảng chưa nạp). Không phải một State, vì "không có ngoại lệ nào" cũng là
+	// một bảng trống hợp lệ; người đọc quyết.
+	EmptyTables []string
 }
 
 // HealthGap là một quãng luật đã không xét, hay đang không xét.
@@ -195,7 +199,63 @@ func ReadHealth(ctx context.Context, db DB) (map[string]Health, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("read rule gaps: %w", err)
 	}
+	if err := markEmptyTables(ctx, db, out); err != nil {
+		return nil, fmt.Errorf("read the lookup tables of the rules: %w", err)
+	}
 	return out, nil
+}
+
+const (
+	// lookupRules đọc bản đang chạy của những luật đang bật mà chữ của nó có "lookup". Lọc ở đây để không phải biên dịch cả
+	// kho luật mỗi lần mở trang: luật không có chữ đó thì không tra bảng nào.
+	lookupRules = `SELECT r.rule_id, v.source FROM siem.rules r
+JOIN siem.rule_versions v ON v.rule_id = r.rule_id AND v.version = r.version
+WHERE r.removed_at IS NULL AND r.mode IN ('record', 'alert') AND v.source ILIKE '%lookup%'`
+	// filledTables là những bảng có ít nhất một dòng ở bản đang chạy.
+	filledTables = `SELECT l.name FROM siem.lookups l
+JOIN siem.lookup_versions v ON v.name = l.name AND v.version = l.version WHERE v.rows > 0`
+)
+
+// markEmptyTables ghi Health.EmptyTables cho các luật đang bật trong out (LLD 12 mục 3.11.2), bước cuối của ReadHealth.
+// Đọc bằng SQL thẳng chứ không qua gói lookup, vì detect không được import nó và chỉ cần tên bảng cùng số dòng. Bản
+// không biên dịch được thì bỏ qua: trạng thái của nó đã nói nó hỏng. Lỗi là của PostgreSQL. Chặn tới khi đọc xong.
+func markEmptyTables(ctx context.Context, db DB, out map[string]Health) error {
+	rows, err := db.Query(ctx, lookupRules)
+	if err != nil {
+		return err
+	}
+	var id, source string
+	reads := map[string][]string{}
+	if _, err := pgx.ForEachRow(rows, []any{&id, &source}, func() error {
+		if r, err := parse(id+".yaml", []byte(source), false); err == nil && r.Plan != nil {
+			if names := r.Plan.TableNames(); len(names) > 0 {
+				reads[id] = names
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(reads) == 0 {
+		return nil // không luật nào tra bảng: không cần hỏi về bảng
+	}
+	rows, err = db.Query(ctx, filledTables)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for id, tables := range reads {
+		h, ok := out[id]
+		if !ok {
+			continue // luật vừa được thêm giữa hai câu đọc
+		}
+		h.EmptyTables = slices.DeleteFunc(slices.Clone(tables), func(t string) bool { return slices.Contains(names, t) })
+		out[id] = h
+	}
+	return nil
 }
 
 // orZero đổi cột giờ có thể NULL thành time.Time, zero khi NULL.

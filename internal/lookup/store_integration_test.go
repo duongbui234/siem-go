@@ -79,18 +79,18 @@ func TestStore_Publish(t *testing.T) {
 	before := config()
 
 	tables, err := store.List(ctx)
-	if err != nil || len(tables) != 3 || tables[0].Name != "dia_chi_mien" || tables[0].Version != 0 || !tables[0].Shipped {
+	if err != nil || len(tables) != 4 || tables[0].Name != "dia_chi_mien" || tables[0].Version != 0 || !tables[0].Shipped {
 		t.Fatalf("List khi chưa nạp: %+v, %v", tables, err)
 	}
 	if _, err := store.Load(ctx, "dia_chi_mien"); !errors.Is(err, lookup.ErrUnknown) {
 		t.Errorf("Load bảng trống: %v", err)
 	}
 
-	first, err := store.Publish(ctx, load(t, "ip_xau", lookup.KindIP, "ip,nguon,ngay\n10.0.0.0/8,tay,hôm nay\n"))
+	first, err := store.Publish(ctx, load(t, "ip_rieng", lookup.KindIP, "ip,nguon,ngay\n10.0.0.0/8,tay,hôm nay\n"))
 	if err != nil || first.Version != 1 || first.Rows != 1 || first.Shipped || first.UpdatedAt.IsZero() || len(first.Removed) != 0 {
 		t.Fatalf("Publish lần đầu: %+v, %v", first, err)
 	}
-	second, err := store.Publish(ctx, load(t, "ip_xau", lookup.KindIP, "ip,nguon\n10.0.0.0/8,tay\n192.0.2.1,tay\n"))
+	second, err := store.Publish(ctx, load(t, "ip_rieng", lookup.KindIP, "ip,nguon\n10.0.0.0/8,tay\n192.0.2.1,tay\n"))
 	if err != nil || second.Version != 2 || !slices.Equal(second.Removed, []string{"ngay"}) {
 		t.Fatalf("Publish lần hai: %+v, %v", second, err)
 	}
@@ -99,8 +99,8 @@ func TestStore_Publish(t *testing.T) {
 		table *lookup.Table
 		want  error
 	}{
-		{"y hệt bản đang chạy", load(t, "ip_xau", lookup.KindIP, "ip,nguon\n192.0.2.1/32,tay\n10.0.0.0/8,tay\n"), lookup.ErrUnchanged},
-		{"khác loại khoá", load(t, "ip_xau", lookup.KindText, "ip\nx\n"), lookup.ErrShape},
+		{"y hệt bản đang chạy", load(t, "ip_rieng", lookup.KindIP, "ip,nguon\n192.0.2.1/32,tay\n10.0.0.0/8,tay\n"), lookup.ErrUnchanged},
+		{"khác loại khoá", load(t, "ip_rieng", lookup.KindText, "ip\nx\n"), lookup.ErrShape},
 		{"bảng đi kèm sai loại", load(t, "dia_chi_mien", lookup.KindText, "dia_chi\nx\n"), lookup.ErrShape},
 		{"bảng đi kèm sai cột khoá", load(t, "dia_chi_mien", lookup.KindIP, "ip\n10.0.0.1\n"), lookup.ErrShape},
 	} {
@@ -114,17 +114,17 @@ func TestStore_Publish(t *testing.T) {
 
 	// Chưa ai chép bản xuống kho: bảng chưa có bản đang chạy, bản 2 đang chờ, bản 1 đã bị loại.
 	tables, err = store.List(ctx)
-	if err != nil || len(tables) != 4 || tables[1].Name != "ip_xau" || tables[1].Version != 0 || tables[1].Pending != 2 {
+	if err != nil || len(tables) != 5 || tables[1].Name != "ip_rieng" || tables[1].Version != 0 || tables[1].Pending != 2 {
 		t.Fatalf("List khi bản còn chờ: %+v, %v", tables, err)
 	}
-	if _, err := store.Load(ctx, "ip_xau"); !errors.Is(err, lookup.ErrUnknown) {
+	if _, err := store.Load(ctx, "ip_rieng"); !errors.Is(err, lookup.ErrUnknown) {
 		t.Errorf("Load khi bản còn chờ: %v, muốn ErrUnknown", err)
 	}
-	if state, err := store.State(ctx, "ip_xau", 1); err != nil || state != "rejected" {
+	if state, err := store.State(ctx, "ip_rieng", 1); err != nil || state != "rejected" {
 		t.Errorf("bản 1 = %q, %v; muốn rejected vì có bản mới hơn", state, err)
 	}
 	lookuptest.Promote(t, conn)
-	table, err := store.Load(ctx, "ip_xau")
+	table, err := store.Load(ctx, "ip_rieng")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestStore_Publish(t *testing.T) {
 		"WHERE superseded_at IS NOT NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Publish(ctx, load(t, "ip_xau", lookup.KindIP, "ip\n192.0.2.9\n")); err != nil {
+	if _, err := store.Publish(ctx, load(t, "ip_rieng", lookup.KindIP, "ip\n192.0.2.9\n")); err != nil {
 		t.Fatal(err)
 	}
 	if got := scalar(t, conn, "SELECT string_agg(version::text, '' ORDER BY version)::bigint FROM siem.lookup_versions"); got != 23 {
@@ -146,14 +146,14 @@ func TestStore_Publish(t *testing.T) {
 	lookuptest.Promote(t, conn)
 
 	tables, err = store.List(ctx)
-	if err != nil || len(tables) != 4 || tables[1].Version != 3 || tables[1].Rows != 1 || tables[1].Pending != 0 {
+	if err != nil || len(tables) != 5 || tables[1].Version != 3 || tables[1].Rows != 1 || tables[1].Pending != 0 {
 		t.Errorf("List sau khi bản 3 lên ready: %+v, %v", tables, err)
 	}
 	// Đưa lại một bản đã cũ lên không được: bản đang chạy chỉ tiến.
-	if ready, err := store.Ready(ctx, "ip_xau", 2); err != nil || ready {
+	if ready, err := store.Ready(ctx, "ip_rieng", 2); err != nil || ready {
 		t.Errorf("Ready(bản 2) = %v, %v; muốn false", ready, err)
 	}
-	if got := scalar(t, conn, "SELECT version FROM siem.lookups WHERE name = 'ip_xau'"); got != 3 {
+	if got := scalar(t, conn, "SELECT version FROM siem.lookups WHERE name = 'ip_rieng'"); got != 3 {
 		t.Errorf("bản đang chạy = %d, muốn vẫn 3", got)
 	}
 }
@@ -165,7 +165,7 @@ func TestStore_Ceiling_INV10(t *testing.T) {
 	conn := connect(t, testkit.MigratedPostgres(t))
 	store := newStore(t, conn)
 	ctx := t.Context()
-	for i := range lookup.MaxTables - 3 {
+	for i := range lookup.MaxTables - 4 {
 		if _, err := conn.Exec(ctx, "INSERT INTO siem.lookups (name, kind) VALUES ($1, 'text')", "t"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}

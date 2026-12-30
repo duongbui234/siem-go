@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -326,7 +328,7 @@ func (r *alertReader) decodeSignal(rec *kafkax.Record) (detect.Match, error) {
 	match.EventRow(row, ev)
 	return detect.Match{
 		RuleID: msg.GetRuleId(), Version: int32(version), Event: ids.EventID(ev.GetEventId()), Row: row,
-		Lookups: decodeLookups(msg.GetLookups()),
+		Lookups: decodeLookups(msg.GetLookups()), FeedHits: decodeFeedHits(msg.GetFeedHits()),
 	}, nil
 }
 
@@ -340,6 +342,38 @@ func decodeLookups(uses []*alertv1.LookupUse) []query.TableUse {
 			continue
 		}
 		out = append(out, query.TableUse{Table: u.GetTable(), Version: int64(v)})
+	}
+	return out
+}
+
+// Trần của một chữ trong một dòng danh sách tải đi cùng tín hiệu: khoá là một dải, sources là vài tên danh sách.
+const (
+	maxFeedHitKey     = 64
+	maxFeedHitSources = 512
+)
+
+// decodeFeedHits đổi các dòng danh sách tải của một tín hiệu. Mục sai dạng bị bỏ, không làm hỏng tín hiệu, như
+// decodeLookups: mất một cảnh báo vì một ghi chú đi kèm là mất âm thầm (INV-06). Chữ được kiểm dù do matcher ghi: chúng
+// đi vào sự kiện mà người trực đọc.
+func decodeFeedHits(hits []*alertv1.FeedHit) []detect.FeedHit {
+	var out []detect.FeedHit
+	for _, h := range hits[:min(len(hits), query.MaxLookups)] {
+		key, sources, added := h.GetKey(), h.GetSources(), h.GetAdded()
+		if !query.ValidTableName(h.GetTable()) || len(key) > maxFeedHitKey || len(sources) > maxFeedHitSources {
+			continue
+		}
+		if _, err := netip.ParsePrefix(key); err != nil {
+			if _, err := netip.ParseAddr(key); err != nil {
+				continue
+			}
+		}
+		if strings.ContainsFunc(sources, func(r rune) bool { return r != ',' && r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+			sources = ""
+		}
+		if _, err := time.Parse(time.DateOnly, added); err != nil {
+			added = ""
+		}
+		out = append(out, detect.FeedHit{Table: h.GetTable(), Key: key, Sources: sources, Added: added})
 	}
 	return out
 }

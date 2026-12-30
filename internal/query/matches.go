@@ -23,7 +23,7 @@ func Matches(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, 
 	plan := ScanPlan{Filter: p.Filter, Range: r.millis(), Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Max: maxRows + 1}
 	source := &feed{ctx: ctx, s: s, plan: plan, e: &env{}, max: maxRows, unique: true}
 	source.rows(func(row *Row) bool {
-		if keeps(p.Pre, row) {
+		if keeps(p.Pre, row, nil) {
 			yield(row)
 		}
 		return true

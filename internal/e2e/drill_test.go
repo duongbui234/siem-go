@@ -101,6 +101,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"matcher-ngat-luat":   (*drill).ruleDisabledByMatcher,
 			"matcher-dung":        (*drill).matcherStuck,
 			"alerts-dung":         (*drill).alertsStuck,
+			"danh-sach-tai":       (*drill).feedsBroken,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -705,6 +706,17 @@ func (d *drill) ruleDisabledAndGap() {
 	d.exec("INSERT INTO siem.rule_gaps (rule_id, kind, from_time, to_time, reason) " +
 		"VALUES ('thu-duong-di', 'event_window', now() - interval '5 minutes', now(), 'too_many_entities')")
 	d.waitSent(20*time.Minute, "rule-disabled:", "rule-gap:", "rule-uncovered:")
+}
+
+// feedsBroken: hai danh sách đang bật mà hỏng theo hai kiểu. Bài không điều khiển được Internet, còn địa chỉ tải nằm trong
+// binary, nên ghi thẳng trạng thái: một danh sách có bản mới bị từ chối, một danh sách đã hỏng ba lần. checked_at là bây giờ
+// để jobs không tải đè lên trạng thái đó trong lúc bài chạy.
+func (d *drill) feedsBroken() {
+	d.t.Helper()
+	d.exec("INSERT INTO siem.feeds (name, enabled, checked_at, rejected) VALUES ('spamhaus_drop', true, now(), 'empty')")
+	d.exec("INSERT INTO siem.feeds (name, enabled, checked_at, failures) VALUES ('spamhaus_dropv6', true, now(), 3)")
+	d.run("jobs", nil)
+	d.waitSent(5*time.Minute, "feed-rejected:", "feed-failed:")
 }
 
 // liveRuleID là luật tức thời mà các kịch bản của matcher thêm vào bảng.

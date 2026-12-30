@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -87,6 +88,15 @@ func loadLookup(ctx context.Context, env []string, definitions []lookup.Definiti
 	req, err := parseLoad(args)
 	if err != nil {
 		return err
+	}
+	// Bảng của danh sách tải do jobs ghép lại, nên bản nạp tay sẽ bị đè ở lượt sau mà không ai thấy (ADR-0056).
+	feeds, err := lookup.Feeds(shipped.Feeds)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(feeds, func(f lookup.Feed) bool { return f.Table == req.name }) {
+		return &UsageError{Err: fmt.Errorf("table %q is filled by the download lists; turn one on with siemctl feed enable, "+
+			"and put your own addresses in a table of your own", req.name)}
 	}
 	file, closeFile, err := openLookupFile(req.path, in)
 	if err != nil {

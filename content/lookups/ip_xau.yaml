@@ -1,0 +1,10 @@
+# Địa chỉ xấu, ghép từ các danh sách tải đang bật (content/feeds/). Không nạp tay: bật một danh sách bằng
+# `siemctl feed enable` hay trên trang Danh sách. Bảng trống cho tới khi đó. Cột nguon là danh sách có dải đó, ngay_them là
+# ngày dải vào bảng lần đầu (UTC).
+name: ip_xau
+author: siem-go
+license: MIT
+description: Địa chỉ xấu từ các danh sách tải đang bật; siem-go tự nạp, không nạp tay được.
+kind: ip
+key: dia_chi
+columns: [nguon, ngay_them]
