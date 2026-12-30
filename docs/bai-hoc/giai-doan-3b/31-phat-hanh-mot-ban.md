@@ -43,7 +43,7 @@ p.warehouse.Write(ctx, name, table)                    // xem bước 3
 **Bước 3: chép xuống ClickHouse** (`storage.Lookups.Create`).
 
 ```go
-l.copyRows(ctx, name, count, row)   // INSERT vào lookup_rows theo khối, token "lk_…-0": chạy lại không nhân đôi
+l.copyRows(ctx, name, count, row)   // INSERT vào lookup_rows theo khối; chạy lại chỉ ghi khối còn thiếu
 l.Drop(ctx, name)                   // phòng lượt trước tạo dở
 l.writer.Exec(ctx, l.createSQL(…))  // CREATE DICTIONARY … LAYOUT(IP_TRIE()) LIFETIME(0)
 l.verify(ctx, …)                    // tra một lần để nạp thật, rồi element_count == 1?
@@ -61,6 +61,26 @@ err := commit(ctx, func(tx pgx.Tx) error {                    // giao dịch c�
 ```
 
 Một giao dịch: bản 3 thành `ready`, `lookups.version = 3`, bản 2 ghi `superseded_at = now()`, phiên bản cấu hình tăng. `matcher`, `jobs`, `api` thấy phiên bản đổi và nạp bản 3.
+
+**Bước 4b: dọn (ADR-0054).** Cùng lượt, mọi tên không còn bản nào cần bị xoá dictionary rồi xoá dòng. Ví dụ một giờ sau khi bản 3 thay bản 2:
+
+```go
+held, _ := p.warehouse.Copies(ctx)   // [lk_ip_xau_v2_9f01…, lk_ip_xau_v3_20b4…]  ← đọc TRƯỚC
+wanted, _ := store.wanted(ctx)       // [bản 3]                                      ← đọc SAU
+p.warehouse.Drop(ctx, "lk_ip_xau_v2_9f01…")                 // dictionary trước
+p.warehouse.DeleteRows(ctx, []string{"lk_ip_xau_v2_9f01…"}) // rồi dòng nó đọc
+```
+
+Thứ tự hai câu đọc là chỗ dễ sai nhất. Một bản khác (do `jobs` vừa nhận quyền) có thể được ghi **giữa** hai câu. Đọc `held` trước thì bản đó không nằm trong `held`, nên không thể bị xoá. Đọc `wanted` trước thì nó nằm trong `held` mà không nằm trong `wanted`: bị coi là rác.
+
+**Token khử trùng và xoá.** Câu `INSERT` mang token; ClickHouse nhớ token đã thấy một giờ và bỏ lần ghi trùng. Xoá dòng **không** quên token, nên nếu token tính từ tên bản thì bản đã xoá rồi cần lại sẽ "ghi xong" mà không có dòng nào. Đã đo đúng như vậy trên lab. Vì thế token giờ là ngẫu nhiên (`crypto/rand.Text()`), còn chuyện không nhân đôi do một phép hỏi đảm nhiệm: khối này đã có khoá đầu trong bảng chưa?
+
+```go
+if held > 0 {                        // bảng đã có một phần bản này
+	present, _ := l.number(ctx, "SELECT count() FROM lookup_rows WHERE dictionary = {d} AND key = {k}", …)
+	if present > 0 { continue }      // một INSERT là một khối: có khoá đầu thì có đủ khối
+}
+```
 
 **Bước 5: câu tìm sau đó** gắn bản 3, nên SQL ghi thẳng tên dictionary của bản 3:
 
@@ -80,15 +100,17 @@ type Warehouse interface {
 	Dictionaries(ctx context.Context) (usable, failed []string, err error)
 	Write(ctx context.Context, name string, t *Table) error
 	Drop(ctx context.Context, name string) error
+	Copies(ctx context.Context) ([]string, error)            // tên còn dòng
+	DeleteRows(ctx context.Context, names []string) error    // ADR-0054
 }
 ```
 
 `storage` không biết interface này tồn tại. Trong NestJS bạn thường khai token và `implements` ở lớp hạ tầng; Go không có `implements`: đủ hàm là khớp.
 
-**Nhúng struct để mượn hàm.** `storage.Lookups` có sẵn `Dictionaries` và `Drop`, chỉ thiếu `Write` nhận `*lookup.Table`. `app` bọc nó:
+**Nhúng struct để mượn hàm.** `storage.Lookups` có sẵn `Dictionaries`, `Drop`, `Copies` và `DeleteRows`, chỉ thiếu `Write` nhận `*lookup.Table`. `app` bọc nó:
 
 ```go
-type lookupWarehouse struct{ *storage.Lookups }   // nhúng: Dictionaries, Drop dùng được luôn
+type lookupWarehouse struct{ *storage.Lookups }   // nhúng: bốn hàm của Lookups dùng được luôn
 
 func (w lookupWarehouse) Write(ctx context.Context, name string, t *lookup.Table) error {
 	return w.Create(ctx, name, t.Kind() == lookup.KindIP, t.Columns(), t.Len(), t.Row)
@@ -114,9 +136,10 @@ type Commit func(ctx context.Context, f func(pgx.Tx) error) error
 - **Tên dictionary chỉ có số bản.** Khôi phục PostgreSQL từ bản lưu thì số bản đếm lại, dictionary cũ cùng tên trả dữ liệu cũ mà không ai biết. Băm trong tên chặn việc đó.
 - **`CREATE OR REPLACE DICTIONARY`.** Cần thêm quyền; `DROP` rồi `CREATE` là đủ, vì bản đang tạo chưa ai dùng.
 - **Gửi cả danh sách trong câu SQL.** Một triệu địa chỉ không lọt vào một câu. `TestLookup_OneMillion` kiểm câu SQL dưới 8 KiB.
+- **`DELETE FROM` thay `ALTER TABLE ... DELETE`.** Nhanh hơn (0,1 giây so với 0,45 giây cho hai triệu dòng) nhưng chỉ đánh dấu: đĩa vẫn giữ 47 MB, còn `ALTER` trả lại còn 24 MB. Mục đích của việc xoá là đĩa.
 - **Cho `jobs` quyền `UPDATE` hai bảng PostgreSQL.** `jobs` bị chiếm sẽ quay được về bản cũ hay sửa nội dung. Một hàm `SECURITY DEFINER` chỉ đi tới thì không (T-13).
 
-**Cái mất.** Bản nạp xong phải chờ `jobs` (vài giây), và `jobs` chết thì bản mới không bao giờ chạy. Dòng của bản đã bỏ còn nằm trong `lookup_rows` (TD-97, chờ [ADR-0054](../../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md)).
+**Cái mất.** Bản nạp xong phải chờ `jobs` (vài giây), và `jobs` chết thì bản mới không bao giờ chạy. `jobs` giờ xoá được dòng ([ADR-0054](../../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md)), nên một lỗi trong phép dọn làm mất được danh sách đang chạy.
 
 ## 5. Thử làm hỏng
 
@@ -158,6 +181,15 @@ go func() {
 ```
 
 Bài test dựa vào "cái này chắc lâu hơn cái kia" là bài sẽ đỏ vào lúc bận nhất. Đồng bộ bằng kênh thì không.
+
+Ba phép phá thêm khi làm ADR-0054 (chạy `TestLookup_Publish` và `TestLookups_`):
+
+| Sửa | Bài đỏ, thấy gì |
+|---|---|
+| Token lại tính từ tên bản và vị trí | `PublishReconciles`: khôi phục về bản đã xoá dòng thì `the dictionary holds 0 of 1 rows`; `CopyRows`: ghi lại sau khi xoá ra 0 dòng |
+| Đọc tập cần giữ trước, tên còn dòng sau | `PublishRace`: dòng của bản vừa ghi bị xoá |
+| Xoá dictionary hỏng mà vẫn xoá dòng | `PublishStuckDrop`: dòng của bản cũ mất |
+| Không hỏi khoá đầu của khối | `CopyRows`: 7 dòng thay vì 5 |
 
 Bạn thử: trong `Publisher.Step`, đổi `case c.current && …` thành `case false && …` rồi chạy `TestLookup_PublishReconciles`.
 

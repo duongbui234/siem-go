@@ -16,7 +16,8 @@ import (
 
 // Tệp này đưa các bản bảng tra tới kho sự kiện, để câu truy vấn tra được ngay trong kho (LLD 12 mục 3.10.3). jobs chạy
 // một lượt Publisher mỗi vài giây: bản "loading" được ghi vào kho, kiểm đủ dòng rồi mới lên "ready"; bản đang chạy mà kho
-// thiếu được tạo lại; bản không còn ai cần bị xoá. Gói không biết kho là ClickHouse: nó chỉ thấy Warehouse.
+// thiếu được tạo lại; bản không còn ai cần bị xoá, cả dictionary lẫn dòng (ADR-0054). Gói không biết kho là ClickHouse:
+// nó chỉ thấy Warehouse.
 
 // DictionaryPrefix mở đầu tên mọi bản trong kho, để việc dọn không chạm thứ khác.
 const DictionaryPrefix = "lk_"
@@ -45,6 +46,10 @@ type Warehouse interface {
 	Write(ctx context.Context, name string, t *Table) error
 	// Drop xoá bản name; không có thì thôi.
 	Drop(ctx context.Context, name string) error
+	// Copies trả tên mọi bản còn dòng trong kho, kể cả bản không còn dựng được.
+	Copies(ctx context.Context) ([]string, error)
+	// DeleteRows xoá dòng của các bản trong names, và chỉ trả nil khi kho đã xoá xong.
+	DeleteRows(ctx context.Context, names []string) error
 }
 
 // Commit chạy f trong một giao dịch PostgreSQL và ghi nhận nó khi f trả nil. jobs đưa vào đây giao dịch của quyền chạy,
@@ -67,8 +72,14 @@ func NewPublisher(db DB, shipped []Definition, warehouse Warehouse, log *slog.Lo
 // Step làm một lượt. Lỗi của một bảng không chặn bảng khác; chúng được gộp và trả về để lượt sau thử lại. Đọc
 // PostgreSQL hay hỏi kho hỏng thì không xoá gì: xoá theo một danh sách đọc dở là làm mất bản đang dùng. Chặn tới khi
 // xong hay ctx bị huỷ.
+//
+// Thứ tự đọc quan trọng: tên các bản còn dòng được đọc trước, tập bản cần giữ đọc sau (ADR-0054). Dòng của một bản chỉ
+// được ghi sau khi bản đó đã nằm trong PostgreSQL, nên tên nào có dòng ở câu trước mà không nằm trong tập đọc sau thì
+// thật sự đã bỏ. Đảo lại thì một bản do lượt khác ghi giữa hai câu bị coi là rác, và mất dòng mà dictionary của nó
+// cần ở lần ClickHouse khởi động lại.
 func (p *Publisher) Step(ctx context.Context, commit Commit) error {
 	store := NewStore(p.db, p.shipped)
+	held, heldErr := p.warehouse.Copies(ctx)
 	wanted, err := store.wanted(ctx)
 	if err != nil {
 		return err
@@ -78,6 +89,11 @@ func (p *Publisher) Step(ctx context.Context, commit Commit) error {
 		return fmt.Errorf("list the lookup copies in the event store: %w", err)
 	}
 	var errs []error
+	if heldErr != nil {
+		// Không biết bản nào còn dòng thì chỉ không dọn được; việc phát hành vẫn đi tiếp.
+		errs = append(errs, fmt.Errorf("list the rows of lookup copies: %w", heldErr))
+		held = nil
+	}
 	var keep []string
 	for _, c := range wanted {
 		name := c.dictionary()
@@ -99,14 +115,35 @@ func (p *Publisher) Step(ctx context.Context, commit Commit) error {
 			p.log.InfoContext(ctx, "lookup copy recreated", logging.KeyLookup, c.name, logging.KeyVersion, c.version)
 		}
 	}
+	// kept là tên các bản không được xoá dòng: bản cần giữ, và bản mà dictionary chưa xoá được (nó còn đọc dòng).
+	kept := slices.Clone(keep)
 	for _, name := range slices.Concat(usable, failed) {
 		if strings.HasPrefix(name, DictionaryPrefix) && !slices.Contains(keep, name) {
 			if err := p.warehouse.Drop(ctx, name); err != nil {
 				errs = append(errs, fmt.Errorf("drop an old lookup copy: %w", err))
+				kept = append(kept, name)
 			}
 		}
 	}
+	if err := p.deleteRows(ctx, held, kept); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// deleteRows xoá dòng của mọi bản trong held mà không nằm trong kept, một câu cho cả lượt.
+func (p *Publisher) deleteRows(ctx context.Context, held, kept []string) error {
+	stale := slices.DeleteFunc(slices.Clone(held), func(name string) bool {
+		return !strings.HasPrefix(name, DictionaryPrefix) || slices.Contains(kept, name)
+	})
+	if len(stale) == 0 {
+		return nil
+	}
+	if err := p.warehouse.DeleteRows(ctx, stale); err != nil {
+		return fmt.Errorf("delete the rows of old lookup copies: %w", err)
+	}
+	p.log.InfoContext(ctx, "lookup rows deleted", logging.KeyCount, len(stale))
+	return nil
 }
 
 // write đọc một bản rồi ghi nó vào kho. Bản không có dòng nào thì không có gì để ghi.

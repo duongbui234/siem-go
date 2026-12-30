@@ -52,7 +52,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up lần 1: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, got); diff != "" {
 		t.Errorf("Up lần 1 áp (-muốn +nhận):\n%s", diff)
 	}
 	tables := testkit.ClickHouseExec(t, "SELECT name FROM system.tables WHERE database = '"+db+"' ORDER BY name")
@@ -68,7 +68,7 @@ func TestUpRerunDownUp(t *testing.T) {
 		t.Errorf("Up lần 2 áp %v, muốn không áp gì", got)
 	}
 
-	for _, want := range []int{10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0} {
+	for _, want := range []int{11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0} {
 		v, err := m.Down(ctx)
 		if err != nil {
 			t.Fatalf("Down (muốn gỡ %d): %v", want, err)
@@ -85,7 +85,7 @@ func TestUpRerunDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up sau Down: %v", err)
 	}
-	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, got); diff != "" {
+	if diff := cmp.Diff([]int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, got); diff != "" {
 		t.Errorf("Up sau Down áp (-muốn +nhận):\n%s", diff)
 	}
 }
@@ -103,7 +103,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 		t.Fatalf("Up: %v", err)
 	}
 	// Lùi về lược đồ của bản cài trước 0005.
-	for _, want := range []int{10, 9, 8, 7, 6, 5} {
+	for _, want := range []int{11, 10, 9, 8, 7, 6, 5} {
 		if v, err := m.Down(ctx); err != nil || v != want {
 			t.Fatalf("Down = %d, %v; muốn gỡ %d", v, err, want)
 		}
@@ -131,7 +131,7 @@ func TestUp_EventSizeOnInstallWithData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up trên bảng có dữ liệu: %v", err)
 	}
-	if diff := cmp.Diff([]int{5, 6, 7, 8, 9, 10}, got); diff != "" {
+	if diff := cmp.Diff([]int{5, 6, 7, 8, 9, 10, 11}, got); diff != "" {
 		t.Errorf("Up áp (-muốn +nhận):\n%s", diff)
 	}
 	old := testkit.ClickHouseExec(t, "SELECT truncated, original_size FROM "+db+".events")
@@ -261,6 +261,43 @@ func TestSearchAccount_ReadOnlyWithLimits(t *testing.T) {
 	} {
 		if err := run(sql); err == nil {
 			t.Errorf("siem_search chạy được %q, muốn bị từ chối", sql)
+		}
+	}
+}
+
+// TestLookupWriter_DeletesOnlyLookupRows: siem_lookup_writer xoá được dòng của lookup_rows (ADR-0054, TD-97), và không
+// xoá hay sửa được gì khác. jobs cầm tài khoản này, nên một jobs bị chiếm không được xoá sự kiện. Trên lookup_rows,
+// quyền ALTER DELETE của ClickHouse gồm cả DROP PARTITION; nó không mạnh hơn DELETE WHERE 1 trên cùng bảng.
+func TestLookupWriter_DeletesOnlyLookupRows(t *testing.T) {
+	t.Parallel()
+	db := testkit.ClickHouseDatabase(t)
+	if _, err := newMigrator(t, db).Up(t.Context()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	client, err := chquery.OpenInserter(chquery.Config{
+		Addr: testkit.ClickHouseAddr(), Database: db, Username: "siem_lookup_writer", Password: labPassword,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	allowed := "ALTER TABLE " + db + ".lookup_rows DELETE WHERE dictionary = 'lk_x' SETTINGS mutations_sync = 1"
+	if err := client.Exec(t.Context(), allowed); err != nil {
+		t.Errorf("%s: %v", allowed, err)
+	}
+	for _, sql := range []string{
+		"ALTER TABLE " + db + ".events DELETE WHERE 1",
+		"DELETE FROM " + db + ".events WHERE 1",
+		"ALTER TABLE " + db + ".install DELETE WHERE 1",
+		"ALTER TABLE " + db + ".schema_migrations DELETE WHERE 1",
+		"ALTER TABLE " + db + ".lookup_rows UPDATE vals = [] WHERE 1",
+		"TRUNCATE TABLE " + db + ".lookup_rows",
+		"TRUNCATE TABLE " + db + ".events",
+		"DROP TABLE " + db + ".lookup_rows",
+		"ALTER TABLE " + db + ".events DROP PARTITION tuple()",
+	} {
+		if err := client.Exec(t.Context(), sql); err == nil {
+			t.Errorf("siem_lookup_writer chạy được %q, muốn bị từ chối", sql)
 		}
 	}
 }

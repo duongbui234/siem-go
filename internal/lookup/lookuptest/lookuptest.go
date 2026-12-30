@@ -28,6 +28,12 @@ func (warehouse) Write(context.Context, string, *lookup.Table) error { return ni
 // Drop coi như đã xoá.
 func (warehouse) Drop(context.Context, string) error { return nil }
 
+// Copies trả không bản nào còn dòng, nên lượt không gọi DeleteRows.
+func (warehouse) Copies(context.Context) ([]string, error) { return nil, nil }
+
+// DeleteRows coi như đã xoá.
+func (warehouse) DeleteRows(context.Context, []string) error { return nil }
+
 // Promote chạy một lượt Publisher thật trên db với kho giả, nên mọi bản "loading" lên "ready" qua đúng hàm
 // siem.lookup_ready mà jobs dùng. db là kết nối của siem_app hay của chủ database. Bài hỏng khi lượt chạy lỗi.
 func Promote(t testing.TB, db lookup.DB) {

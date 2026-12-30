@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,7 +16,8 @@ import (
 
 // Tệp này giữ bản sao của bảng tra trong ClickHouse (LLD 12 mục 3.10.3): dòng của mọi bản nằm ở bảng lookup_rows, và mỗi
 // bản có một dictionary đọc đúng phần của nó. Dùng bằng tài khoản siem_lookup_writer; dictionary đọc bảng nguồn bằng tài
-// khoản siem_lookup_source (ADR-0052). Gói không quyết bản nào cần có: việc đó của internal/lookup.
+// khoản siem_lookup_source (ADR-0052). Gói không quyết bản nào cần có hay được xoá: việc đó của internal/lookup, kể cả
+// việc xoá dòng của bản đã bỏ (ADR-0054).
 
 const (
 	// lookupChunk là số dòng của một lần INSERT vào lookup_rows.
@@ -44,6 +46,7 @@ type Lookups struct {
 	writer   *chquery.Inserter
 	database string
 	source   LookupSource
+	chunk    int // số dòng một khối INSERT: lookupChunk, riêng bài thử đặt nhỏ để thử một lần ghi dở
 }
 
 // OpenLookups mở kết nối của tài khoản ghi mà chưa nối, để jobs khởi động được khi ClickHouse đang chết.
@@ -60,7 +63,7 @@ func OpenLookups(cfg chquery.Config, source LookupSource) (*Lookups, error) {
 	if err != nil {
 		return nil, errors.Join(err, reader.Close())
 	}
-	return &Lookups{reader: reader, writer: writer, database: cfg.Database, source: source}, nil
+	return &Lookups{reader: reader, writer: writer, database: cfg.Database, source: source, chunk: lookupChunk}, nil
 }
 
 // Close đóng các kết nối.
@@ -119,7 +122,7 @@ func (l *Lookups) Create(ctx context.Context, name string, addresses bool, colum
 	return l.verify(ctx, name, addresses, columns[0], count)
 }
 
-// Drop xoá dictionary name; không có thì thôi. Dòng của nó còn lại trong lookup_rows (TD-97).
+// Drop xoá dictionary name; không có thì thôi. Dòng của nó còn lại trong lookup_rows tới khi DeleteRows xoá.
 func (l *Lookups) Drop(ctx context.Context, name string) error {
 	if !dictionaryName.MatchString(name) {
 		return errors.New("lookup copy: invalid name")
@@ -130,8 +133,62 @@ func (l *Lookups) Drop(ctx context.Context, name string) error {
 	return nil
 }
 
-// copyRows ghi các dòng của bản vào lookup_rows, bỏ qua khi đã có đủ khoá. Mỗi khối mang token riêng, nên lần chạy lại
-// sau một lần ghi dở không nhân đôi khối đã ghi.
+// Copies trả tên mọi bản còn dòng trong lookup_rows, kể cả bản không còn dictionary, xếp theo tên. Publisher so danh
+// sách này với tập bản cần giữ để biết dòng nào không còn ai đọc (ADR-0054). Câu quét cột dictionary của cả bảng: đo
+// trên 26.8 với 10 triệu dòng là 7 ms, mỗi 5 giây một lần là rẻ.
+func (l *Lookups) Copies(ctx context.Context) ([]string, error) {
+	rows, err := l.reader.Query(ctx,
+		"SELECT DISTINCT dictionary FROM lookup_rows WHERE startsWith(dictionary, 'lk_') ORDER BY dictionary", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		// Tên không đúng dạng không do siem-go viết, và không ghép được vào câu xoá: để yên.
+		if dictionaryName.MatchString(name) {
+			out = append(out, name)
+		}
+	}
+	return out, rows.Err()
+}
+
+// DeleteRows xoá khỏi lookup_rows mọi dòng của các bản trong names, và chỉ trả nil khi ClickHouse đã xoá xong. Người
+// gọi chịu trách nhiệm rằng không bản nào trong đó còn được đọc: xoá nhầm thì dictionary vẫn trả lời tới lần nạp lại,
+// rồi ra rỗng mà không ai biết.
+//
+// Dùng ALTER TABLE ... DELETE (mutation) chứ không DELETE FROM: DELETE FROM chỉ đánh dấu dòng và đĩa giữ nguyên tới khi
+// ClickHouse gộp phần, mà phần của bảng tra có khi không bao giờ được gộp. mutations_sync = 1 đợi bản sao này xoá xong,
+// để lượt sau không thấy lại tên đó mà xếp thêm mutation. Mutation hỏng (đĩa đầy) thì ClickHouse giữ nó lại và tự thử;
+// câu gọi báo lỗi, và lượt sau xếp thêm một mutation cho tới khi hết lỗi.
+func (l *Lookups) DeleteRows(ctx context.Context, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		if !dictionaryName.MatchString(name) {
+			return errors.New("lookup copy: invalid name")
+		}
+		quoted[i] = "'" + name + "'" // chỉ [a-z0-9_], vừa kiểm ở trên
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookupBuildTimeout)
+	defer cancel()
+	return l.writer.Exec(ctx, "ALTER TABLE "+l.database+".lookup_rows DELETE WHERE dictionary IN ("+
+		strings.Join(quoted, ", ")+") SETTINGS mutations_sync = 1")
+}
+
+// copyRows ghi các dòng của bản vào lookup_rows, bỏ qua khi đã có đủ khoá. Lần chạy lại sau một lần ghi dở chỉ ghi các
+// khối còn thiếu: mỗi INSERT là một khối nên khối có đủ dòng hoặc không có dòng nào, và khoá đầu của khối đủ để hỏi.
+//
+// Token khử trùng là ngẫu nhiên, không tính từ tên và vị trí như trước ADR-0054: ClickHouse giữ token đã thấy một giờ,
+// và xoá dòng không xoá token (đo trên 26.8). Bản đã xoá dòng rồi cần lại, như sau khi khôi phục PostgreSQL về bản cũ,
+// sẽ bị bỏ lặng lẽ nếu ghi lại bằng token cũ. Hai jobs cùng ghi một bản (quyền chạy vừa đổi tay) thì có thể thừa dòng
+// trùng khoá; dictionary giữ một dòng cho mỗi khoá, và cả hai bản giống nhau.
 func (l *Lookups) copyRows(ctx context.Context, name string, count int, row func(int) []string) error {
 	var p chquery.Params
 	p.String("d", name)
@@ -142,14 +199,27 @@ func (l *Lookups) copyRows(ctx context.Context, name string, count int, row func
 	if held == uint64(count) { //nolint:gosec // G115: count dương vừa kiểm
 		return nil
 	}
-	for from := 0; from < count; from += lookupChunk {
-		n := min(lookupChunk, count-from)
+	for from := 0; from < count; from += l.chunk {
+		n := min(l.chunk, count-from)
+		if held > 0 {
+			var k chquery.Params
+			k.String("d", name)
+			k.String("k", row(from)[0])
+			present, err := l.number(ctx,
+				"SELECT count() FROM lookup_rows WHERE dictionary = {d:String} AND key = {k:String}", &k)
+			if err != nil {
+				return err
+			}
+			if present > 0 {
+				continue
+			}
+		}
 		dictionaries, keys, values := make([]string, n), make([]string, n), make([][]string, n)
 		for i := range n {
 			cells := row(from + i)
 			dictionaries[i], keys[i], values[i] = name, cells[0], cells
 		}
-		err := l.writer.Insert(ctx, "lookup_rows", name+"-"+strconv.Itoa(from), []chquery.Column{
+		err := l.writer.Insert(ctx, "lookup_rows", name+"-"+rand.Text(), []chquery.Column{
 			{Name: "dictionary", Values: dictionaries}, {Name: "key", Values: keys}, {Name: "vals", Values: values},
 		})
 		if err != nil {

@@ -291,9 +291,19 @@ CREATE FUNCTION siem.lookup_ready(name, version) RETURNS boolean SECURITY DEFINE
 
 **Đối chiếu mỗi lượt:** bản đang chạy mà thiếu dictionary, hay dictionary ở trạng thái `FAILED` (nâng cấp, khôi phục, ClickHouse mất dữ liệu), được tạo lại. Dictionary `lk_` không còn bản nào cần nó bị xoá: bản cần là bản `loading`, bản đang chạy, và bản bị thay chưa quá một giờ (câu đang chạy không hỏng giữa chừng; dò lùi sẽ thêm điều kiện của nó vào đây).
 
+**Xoá dòng của bản đã bỏ** ([ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md)): cũng trong lượt đó, sau khi xoá dictionary, `jobs` xoá mọi dòng của những tên không còn bản nào cần. Ba chỗ giữ an toàn:
+
+- Danh sách tên còn dòng được đọc **trước** tập bản cần giữ. Dòng của một bản chỉ được ghi sau khi bản đã nằm trong PostgreSQL, nên tên có dòng ở câu trước mà vắng ở tập đọc sau thì đã bỏ thật. Đảo thứ tự thì một bản do lượt khác ghi giữa hai câu bị xoá (`TestLookup_PublishRace_INV06`).
+- Đọc PostgreSQL hỏng thì không xoá gì; tên mà dictionary xoá không được thì dòng của nó cũng ở lại.
+- Câu xoá là `ALTER TABLE ... DELETE ... SETTINGS mutations_sync = 1`, không phải `DELETE FROM`. Đo ngày 30/12/2026 trên 26.8.62.8, hai triệu dòng, xoá một nửa: `DELETE FROM` mất 0,1 giây và đĩa giữ nguyên 47 MB (chỉ đánh dấu dòng), `ALTER` mất 0,45 giây và còn 24 MB.
+
+**Token khử trùng của khối ghi là ngẫu nhiên.** Trước ADR-0054 nó tính từ tên bản và vị trí khối. Đo cùng ngày: ClickHouse giữ token đã thấy (`replicated_deduplication_window_seconds` là 3600) và xoá dòng **không** xoá token, nên bản đã xoá dòng rồi ghi lại bằng token cũ bị bỏ lặng lẽ (câu `INSERT` vẫn trả 200, bảng không thêm dòng nào). Việc chạy lại một lần ghi dở giờ hỏi khoá đầu của từng khối và chỉ ghi khối còn thiếu (`TestLookups_CopyRows_INV06`). Cái mất: hai `jobs` cùng ghi một bản thì có thể thừa dòng trùng khoá; dictionary giữ một dòng cho mỗi khoá.
+
+Liệt kê tên còn dòng là `SELECT DISTINCT dictionary` mỗi 5 giây: 10 triệu dòng mất 7 ms. Mutation hỏng (đĩa đầy, phần hỏng) thì mỗi lượt xếp thêm một mutation và báo lỗi; ClickHouse chặn ở 1.000 mutation chưa xong, và đường ghi sự kiện không bị ảnh hưởng vì đây là bảng khác.
+
 **Quyền chạy `siemctl migrate up`** xoá mọi dictionary `lk_`: mật khẩu nguồn nằm trong DDL, đổi mật khẩu mà giữ dictionary cũ thì lần nạp sau khi ClickHouse khởi động lại sẽ hỏng (đã thử: `SYSTEM RELOAD` báo 516 nhưng giữ dữ liệu cũ; sau `DETACH`/`ATTACH` thì câu tra lỗi). `jobs` tạo lại trong vài giây; trong lúc đó câu tìm tính bằng Go.
 
-**Tài khoản** ([ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md)): `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`), `siem_lookup_writer` cho `jobs`; `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `jobs` cần cả mật khẩu của tài khoản nguồn để viết DDL; lỗi của ClickHouse không mang thông điệp máy chủ (T-17) nên mật khẩu không ra log. Chưa có quyền `ALTER DELETE`, nên dòng của bản đã bỏ còn nằm lại trong `lookup_rows` (TD-97).
+**Tài khoản** ([ADR-0052](../adr/0052-hai-tai-khoan-clickhouse-cho-bang-tra.md)): `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`), `siem_lookup_writer` cho `jobs`; `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `jobs` cần cả mật khẩu của tài khoản nguồn để viết DDL; lỗi của ClickHouse không mang thông điệp máy chủ (T-17) nên mật khẩu không ra log. `siem_lookup_writer` thêm `ALTER DELETE ON siem.lookup_rows` và không xoá được bảng nào khác (ADR-0054, migration 0011, `TestLookupWriter_DeletesOnlyLookupRows`).
 
 **Dịch câu.** Câu danh sách và phép gom đều đẩy `lookup`, và `where` đứng sau nó, xuống kho:
 
@@ -491,6 +501,6 @@ ddevtk chốt ngày 30/12/2026:
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 
-Chờ ddevtk: [ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md), quyền xoá dòng của bản đã bỏ trong `lookup_rows` (TD-97), cần trước khi bật danh sách tải đầu tiên; [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md), phần còn lại của ticket 32 (mục 3.11.2).
+ddevtk chấp nhận thêm ngày 30/12/2026: [ADR-0054](../adr/0054-jobs-xoa-dong-bang-tra-da-bo.md) (mục 3.10.3, đã có mã) và [ADR-0056](../adr/0056-danh-sach-tai-jobs-ghi-bang-qua-ham-hep.md) (mục 3.11.2).
 
 Còn mở: phát hiện "mất phần chưa đọc" khi offset đã bị xoá (TD-85); CPU đo bằng thời gian treo tường của mẫu (TD-86); số tín hiệu đã bỏ (`rule_gaps.dropped`) chưa hiện ở API và trang web (thêm trường là đổi hợp đồng API, cần ADR); đổi một luật từ theo lịch sang tức thời không ghi khoảng hở cho quãng từ lần chạy cuối tới lúc `matcher` nạp bản mới (dưới một chu kỳ cộng vài giây).

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -254,6 +255,12 @@ func (w *lookupWorld) admin(t *testing.T, sql string) []string {
 func (w *lookupWorld) dictionaries(t *testing.T) []string {
 	t.Helper()
 	return w.admin(t, "SELECT name FROM system.dictionaries WHERE database = currentDatabase() ORDER BY name")
+}
+
+// rowCounts trả số dòng của từng bản còn dòng trong lookup_rows, dạng "tên=số", xếp theo tên.
+func (w *lookupWorld) rowCounts(t *testing.T) []string {
+	t.Helper()
+	return w.admin(t, "SELECT concat(dictionary, '=', toString(count())) FROM lookup_rows GROUP BY dictionary ORDER BY dictionary")
 }
 
 // state trả trạng thái của từng bản bảng name, dạng "số bản:trạng thái", bản đang chạy có dấu "*".
@@ -603,7 +610,8 @@ func TestLookup_PublishFails_INV06(t *testing.T) {
 }
 
 // TestLookup_PublishReconciles: lượt nào cũng đưa kho về đúng thứ cần có: bản đang chạy bị mất thì tạo lại, dictionary
-// bảng tra không còn bản nào đứng sau thì xoá.
+// bảng tra không còn bản nào đứng sau thì xoá, dòng của bản đã bỏ biến khỏi lookup_rows còn dòng của bản đang chạy còn đủ
+// (ADR-0054, TD-97).
 func TestLookup_PublishReconciles(t *testing.T) {
 	t.Parallel()
 	w := newLookupWorld(t)
@@ -616,10 +624,133 @@ func TestLookup_PublishReconciles(t *testing.T) {
 	w.exec(t, "DROP DICTIONARY "+current[0])
 	w.exec(t, "CREATE DICTIONARY lk_rac_v1_000000000000 (k String, v String) PRIMARY KEY k "+
 		"SOURCE(NULL()) LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)")
+	// Dòng không còn dictionary nào đứng sau, như của một bản đã bị xoá dictionary ở bản chạy trước ADR-0054.
+	w.exec(t, "INSERT INTO lookup_rows VALUES ('lk_mo_coi_v1_000000000000', 'a', ['a'])")
 
 	w.publish(t)
 	if got := w.dictionaries(t); !slices.Equal(got, current) {
 		t.Errorf("dictionary sau một lượt = %v, muốn %v", got, current)
+	}
+	if got, want := w.rowCounts(t), []string{current[0] + "=1"}; !slices.Equal(got, want) {
+		t.Errorf("dòng trong lookup_rows = %v, muốn %v", got, want)
+	}
+
+	// Bản 2 thay bản 1. Trong một giờ sau đó cả hai còn đủ dictionary và dòng; quá một giờ thì bản 1 mất cả hai.
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,moi\n10.0.0.2,moi\n")
+	w.publish(t)
+	w.publish(t)
+	both := w.rowCounts(t)
+	if len(both) != 2 {
+		t.Fatalf("dòng ngay sau khi đổi bảng = %v, muốn còn cả bản cũ", both)
+	}
+	if _, err := w.conn.Exec(t.Context(), "UPDATE siem.lookup_versions SET superseded_at = superseded_at - interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	w.publish(t)
+	if got := w.rowCounts(t); len(got) != 1 || !strings.HasPrefix(got[0], "lk_xau_v2_") || !strings.HasSuffix(got[0], "=2") {
+		t.Errorf("dòng sau hơn một giờ = %v, muốn đúng 2 dòng của bản 2", got)
+	}
+
+	// Khôi phục PostgreSQL về lúc bản 1 còn chạy: bản đã xoá dòng được ghi lại đủ, dù ClickHouse còn nhớ token của lần
+	// ghi đầu trong một giờ.
+	for _, sql := range []string{
+		"UPDATE siem.lookup_versions SET superseded_at = NULL WHERE name = 'xau' AND version = 1",
+		"UPDATE siem.lookup_versions SET superseded_at = now() - interval '2 hours' WHERE name = 'xau' AND version = 2",
+		"UPDATE siem.lookups SET version = 1 WHERE name = 'xau'",
+	} {
+		if _, err := w.conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.publish(t)
+	if got, want := w.dictionaries(t), current; !slices.Equal(got, want) {
+		t.Errorf("dictionary sau khi khôi phục = %v, muốn %v", got, want)
+	}
+	if got, want := w.rowCounts(t), []string{current[0] + "=1"}; !slices.Equal(got, want) {
+		t.Errorf("dòng sau khi khôi phục = %v, muốn %v", got, want)
+	}
+}
+
+// TestLookup_PublishKeepsRows_INV06: kho hỏi được mà xoá không được, hay bảng tra trong PostgreSQL đọc không được, thì
+// lượt báo lỗi và không dòng nào bị xoá.
+func TestLookup_PublishKeepsRows_INV06(t *testing.T) {
+	t.Parallel()
+	w := newLookupWorld(t)
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,cu\n")
+	w.publish(t)
+	w.exec(t, "INSERT INTO lookup_rows VALUES ('lk_mo_coi_v1_000000000000', 'a', ['a'])")
+	before := w.rowCounts(t)
+
+	if _, err := w.conn.Exec(t.Context(), "ALTER TABLE siem.lookup_versions RENAME TO lookup_versions_gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.step(t, w.warehouse); err == nil {
+		t.Error("PostgreSQL đọc hỏng mà lượt không báo lỗi")
+	}
+	if got := w.rowCounts(t); !slices.Equal(got, before) {
+		t.Errorf("dòng sau lượt đọc hỏng = %v, muốn còn nguyên %v", got, before)
+	}
+}
+
+// lateWriter chạy write ngay trong lúc Publisher hỏi bản nào còn dòng: một bản jobs khác (quyền chạy vừa đổi tay) đang
+// phát hành một bản mới đúng lúc này.
+type lateWriter struct {
+	lookupWarehouse
+	write func()
+}
+
+// Copies ghi bản mới rồi mới trả danh sách, nên danh sách có cả bản đó.
+func (l lateWriter) Copies(ctx context.Context) ([]string, error) {
+	l.write()
+	return l.lookupWarehouse.Copies(ctx)
+}
+
+// stuckDrop không xoá được dictionary nào.
+type stuckDrop struct{ lookupWarehouse }
+
+// Drop thực hiện lookup.Warehouse bằng một lỗi.
+func (stuckDrop) Drop(context.Context, string) error { return errors.New("không xoá được") }
+
+// TestLookup_PublishRace_INV06: bản mới được ghi giữa lúc lượt dọn đang chạy không bị coi là rác, vì danh sách bản còn
+// dòng được đọc trước tập bản cần giữ. Đảo hai câu đó thì dòng của bản mới bị xoá và dictionary của nó ra rỗng ở lần
+// ClickHouse khởi động lại.
+func TestLookup_PublishRace_INV06(t *testing.T) {
+	t.Parallel()
+	w := newLookupWorld(t)
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,cu\n")
+	w.publish(t)
+	late := lateWriter{lookupWarehouse: w.warehouse, write: func() {
+		w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,moi\n10.0.0.2,moi\n")
+		if err := w.step(t, w.warehouse); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := w.step(t, late); err != nil {
+		t.Fatal(err)
+	}
+	got := w.rowCounts(t)
+	if len(got) != 2 || !strings.HasSuffix(got[1], "=2") {
+		t.Errorf("dòng sau lượt chạy chồng = %v, muốn còn cả bản 1 và 2 dòng của bản 2", got)
+	}
+}
+
+// TestLookup_PublishStuckDrop_INV06: dictionary cũ chưa xoá được thì dòng mà nó đọc cũng ở lại.
+func TestLookup_PublishStuckDrop_INV06(t *testing.T) {
+	t.Parallel()
+	w := newLookupWorld(t)
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,cu\n")
+	w.publish(t)
+	w.load(t, "xau", lookup.KindIP, "ip,nguon\n10.0.0.1,moi\n")
+	w.publish(t)
+	if _, err := w.conn.Exec(t.Context(), "UPDATE siem.lookup_versions SET superseded_at = superseded_at - interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	before := w.rowCounts(t)
+	if err := w.step(t, stuckDrop{w.warehouse}); err == nil {
+		t.Error("xoá dictionary hỏng mà lượt không báo lỗi")
+	}
+	if got := w.rowCounts(t); !slices.Equal(got, before) {
+		t.Errorf("dòng = %v, muốn còn nguyên %v", got, before)
 	}
 }
 
