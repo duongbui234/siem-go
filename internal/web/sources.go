@@ -265,6 +265,16 @@ func unnamedText(info api.SourceInfo) string {
 	return fmt.Sprintf("%d trên %d lô", info.Unnamed, info.Batches)
 }
 
+// unnamedNote nói hậu quả của việc gửi không có mã lô, và rỗng khi mọi lô đều có mã. Ghi chú đi cùng ô của nó ngay lúc
+// dựng, không gán sau theo vị trí trong danh sách: chèn thêm một ô phía trước thì ghi chú đã từng nhảy sang ô khác.
+func unnamedNote(info api.SourceInfo) string {
+	if info.Unnamed == 0 {
+		return ""
+	}
+	return "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +
+		"và gửi lại, log vào kho hai lần."
+}
+
 // maskFact là dòng "Che bí mật" của trang một nguồn. Lời nào về việc che cũng phải nói nó che theo mẫu, để không ai tin
 // rằng kho không còn bí mật nào.
 func maskFact(on bool) sourceFact {
@@ -483,14 +493,10 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		{Label: "Canh im lặng", Value: watch},
 		{Label: "Sự kiện đọc không ra, 24 giờ", Value: errorsText, Bad: errorsBad},
 		{Label: "Sự kiện chưa có lớp OCSF, 24 giờ", Value: noClassText(info), Note: "Đọc được nhưng chưa được xếp vào lớp nào, nên không phải lỗi."},
-		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info)},
+		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info), Note: unnamedNote(info)},
 		{Label: "Tạo lúc", Value: localtime.Format(info.CreatedAt, zone)},
 		maskFact(info.MaskSecrets),
 		{Label: "Định dạng log", Value: formatText(info), Bad: info.FormatBad, Note: "So một giờ vừa qua với bảy ngày trước, 5 phút một lần."},
-	}
-	if info.Unnamed > 0 {
-		data.Facts[4].Note = "Lô HTTP không có header Idempotency-Key: nếu siem-go đã nhận mà bên gửi không thấy câu trả lời " +
-			"và gửi lại, log vào kho hai lần."
 	}
 	if info.Dropped > 0 || info.Sampled > 0 {
 		data.Facts = append(data.Facts, sourceFact{

@@ -509,6 +509,32 @@ func TestWeb_Source_Skipped(t *testing.T) {
 	}
 }
 
+// TestWeb_Source_FactNotes: mỗi ghi chú của trang một nguồn đứng dưới đúng ô của nó. Ghi chú về Idempotency-Key chỉ có
+// khi nguồn gửi lô không mã, và không đè lên câu giải thích của ô "chưa có lớp OCSF".
+func TestWeb_Source_FactNotes(t *testing.T) {
+	t.Parallel()
+	named := sourceRecord("co-ma", 0, time.Minute)
+	named.Batches = 10
+	unnamed := sourceRecord("thieu-ma", 0, time.Minute)
+	unnamed.Batches, unnamed.Unnamed = 10, 3
+	f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{named, unnamed}}, nil)
+	for id, want := range map[string]bool{"co-ma": false, "thieu-ma": true} {
+		_, tree, _ := page(t, f.h, "/sources/"+id)
+		facts := map[string]string{}
+		values := elements(tree, "dd")
+		for i, label := range elements(tree, "dt") {
+			facts[strings.TrimSpace(text(label))] = text(values[i])
+		}
+		if got := strings.Contains(facts["Gửi không có mã lô, 7 ngày"], "Idempotency-Key"); got != want {
+			t.Errorf("%s: ghi chú ở ô mã lô = %v, muốn %v (%q)", id, got, want, facts["Gửi không có mã lô, 7 ngày"])
+		}
+		class := facts["Sự kiện chưa có lớp OCSF, 24 giờ"]
+		if !strings.Contains(class, "không phải lỗi") || strings.Contains(class, "Idempotency-Key") {
+			t.Errorf("%s: ô chưa có lớp = %q", id, class)
+		}
+	}
+}
+
 // TestWeb_Source_Update: nút lưu chỉ ghi trường người dùng đổi, nên thay đổi người khác vừa làm ở trường khác còn nguyên;
 // chữ sai thì ở lại ô và kho không bị chạm.
 func TestWeb_Source_Update(t *testing.T) {
