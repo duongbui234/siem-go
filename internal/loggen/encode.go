@@ -71,6 +71,9 @@ const (
 // Host = "srv", App = "sshd", PID = 42, Kind = "sshd", Message = "ok".
 // Chú thích có “đuôi” chỉ phần cuối của dst. Phần đầu vẫn nằm trong buffer.
 func (RFC5424) Encode(dst []byte, r Record) []byte {
+	if r.Kind.windowsXML() { // sự kiện Windows đi nguyên, xem Kind.windowsXML
+		return append(dst, r.Message...)
+	}
 	// `...` trải một string thành từng byte, như spread `...` trong TS.
 	dst = append(dst, '<')                                // "<"
 	dst = strconv.AppendInt(dst, int64(r.Priority()), 10) // "<86"
@@ -142,6 +145,9 @@ type RFC3164 struct{}
 // Encode ghi bản ghi theo RFC 3164.
 // Cùng bản ghi ví dụ của RFC5424.Encode, với dst rỗng.
 func (RFC3164) Encode(dst []byte, r Record) []byte {
+	if r.Kind.windowsXML() { // như RFC5424.Encode
+		return append(dst, r.Message...)
+	}
 	dst = append(dst, '<')                                // "<"
 	dst = strconv.AppendInt(dst, int64(r.Priority()), 10) // "<86"
 	dst = append(dst, '>')                                // "<86>"
@@ -162,7 +168,7 @@ func (RFC3164) Encode(dst []byte, r Record) []byte {
 }
 
 // Raw chỉ ghi phần Message, giống nội dung file /var/log/nginx/access.log hay
-// file JSON mà một agent đọc rồi đẩy lên. Mất hết metadata (host, thời
+// sự kiện XML mà một agent đọc rồi đẩy lên. Mất hết metadata (host, thời
 // gian nhận) ⇒ ở pipeline thật, metadata đó phải do agent gắn thêm.
 type Raw struct{}
 

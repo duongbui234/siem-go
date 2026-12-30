@@ -42,20 +42,19 @@ type noAudit struct{}
 // Record không làm gì.
 func (noAudit) Record(context.Context, audit.Entry) error { return nil }
 
-// feed là một loại nguồn của loggen và cách một người cài khai nó: mỗi loại log một nguồn, với parser hợp nó. Sysmon của
-// loggen là JSON trong syslog, còn parser Sysmon đi kèm đọc XML, nên nó đi qua parser header như một nguồn chưa có parser
-// riêng; tường lửa (CEF) cũng vậy.
+// feed là một loại nguồn của loggen và cách một người cài khai nó: mỗi loại log một nguồn, với parser hợp nó. Tường lửa
+// (CEF) đi qua parser header như một nguồn chưa có parser riêng: chưa parser đi kèm nào đọc CEF.
 type feed struct {
 	source loggen.Source
 	name   string
 	parser string
 }
 
-// feeds là bốn loại log loggen sinh.
+// feeds là bốn loại log loggen sinh nhiễu nền.
 var feeds = []feed{
 	{loggen.SSHD{}, "bastion", "sshd"},
 	{loggen.Nginx{}, "web", "nginx"},
-	{loggen.Sysmon{}, "may-tram", "syslog5424"},
+	{loggen.Sysmon{}, "may-tram", "windows"},
 	{loggen.Firewall{}, "tuong-lua", "syslog5424"},
 }
 
@@ -96,9 +95,22 @@ func loggenRows(t *testing.T, now time.Time) (rows []row.Row, bastion, web strin
 	for range 5 {
 		lines[loggen.KindSSHD] = append(lines[loggen.KindSSHD], strange)
 	}
-	var n uint64
+	// Kịch bản còn sinh hai loại không có nhiễu nền. Sự kiện Security đi cùng nguồn với Sysmon, như một máy Windows thật
+	// gửi cả hai kênh qua một kết nối; dòng sudo là một nguồn linux-auth riêng.
+	lines[loggen.KindSysmon] = append(lines[loggen.KindSysmon], lines[loggen.KindWindows]...)
+	sends := []struct {
+		kind         loggen.Kind
+		name, parser string
+	}{{loggen.KindLinuxAuth, "may-chu", "linux-auth"}}
 	for _, f := range feeds {
-		tried, err := normalize.TrialShipped(t.Context(), f.parser, f.name, time.UTC, now, lines[f.source.Kind()])
+		sends = append(sends, struct {
+			kind         loggen.Kind
+			name, parser string
+		}{f.source.Kind(), f.name, f.parser})
+	}
+	var n uint64
+	for _, f := range sends {
+		tried, err := normalize.TrialShipped(t.Context(), f.parser, f.name, time.UTC, now, lines[f.kind])
 		if err != nil {
 			t.Fatalf("parser %s: %v", f.parser, err)
 		}

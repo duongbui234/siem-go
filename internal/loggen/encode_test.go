@@ -125,6 +125,21 @@ func TestEncoders_KhongCapPhat(t *testing.T) {
 	}
 }
 
+// TestEncoders_WindowsXMLNguyen: sự kiện Windows đi nguyên ở mọi định dạng, không header syslog: parser đòi cả dòng là
+// một <Event>.
+func TestEncoders_WindowsXMLNguyen(t *testing.T) {
+	r := securityRecord(t0, "WS-001", 4720, winField{"TargetUserName", "an"})
+	for _, name := range []string{"rfc5424", "rfc3164", "raw"} {
+		enc, err := NewEncoder(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(enc.Encode([]byte("x"), r)); got != "x"+r.Message {
+			t.Errorf("%s = %q, muốn đúng Message", name, got)
+		}
+	}
+}
+
 func TestNewEncoder(t *testing.T) {
 	for _, name := range []string{"rfc5424", "rfc3164", "raw"} {
 		if _, err := NewEncoder(name); err != nil {

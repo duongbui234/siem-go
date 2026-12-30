@@ -58,7 +58,7 @@ var sources = []struct{ name, parser, loggen string }{
 	{"bench-sshd", "sshd", "sshd"},
 	{"bench-nginx", "syslog5424", "nginx"},
 	{"bench-firewall", "syslog5424", "firewall"},
-	{"bench-sysmon", "syslog5424", "sysmon"},
+	{"bench-sysmon", "windows", "sysmon"},
 }
 
 // benchQuery là một dòng của queries.tsv.

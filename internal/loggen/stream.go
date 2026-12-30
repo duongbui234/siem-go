@@ -59,12 +59,14 @@ type TruthLine struct {
 	Scenario string    `json:"scenario"`
 	// SrcIP là IP của kẻ tấn công; vắng mặt khi kịch bản không có IP nguồn.
 	SrcIP string `json:"src_ip,omitempty"`
+	// User là tài khoản mà bản ghi nói tới; vắng mặt khi bản ghi không cần nó.
+	User string `json:"user,omitempty"`
 }
 
 // truthLine đổi một bản ghi tấn công thành dòng đáp án. Dùng chung cho cả đường ghi luồng
 // (Stream) và đường HTTP (HTTPSender), để hai đường không lệch nhau về trường.
 func truthLine(r Record) TruthLine {
-	return TruthLine{Time: r.Time, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario, SrcIP: r.SrcIP}
+	return TruthLine{Time: r.Time, Host: r.Host, Kind: r.Kind, Scenario: r.Scenario, SrcIP: r.SrcIP, User: r.User}
 }
 
 // Stream đọc `in` cho tới khi kênh đóng, mã hoá từng bản ghi bằng enc, đóng khung

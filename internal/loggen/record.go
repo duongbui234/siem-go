@@ -28,7 +28,34 @@ const (
 	KindNginx    Kind = "nginx"
 	KindSysmon   Kind = "sysmon"
 	KindFirewall Kind = "firewall"
+	// KindWindows là kênh Security của Windows và KindLinuxAuth là dòng sudo trong auth.log. Chỉ các kịch bản tấn công
+	// sinh hai loại này; DefaultSources không có bộ sinh nhiễu nền nào cho chúng.
+	KindWindows   Kind = "windows"
+	KindLinuxAuth Kind = "linux-auth"
 )
+
+// Parser trả tên parser đi kèm siem-go đọc được dạng log của k, để người khai nguồn (hay bài thử) chọn đúng; rỗng khi
+// chưa parser đi kèm nào đọc nó (tường lửa dạng CEF, ticket 39). Chỉ là tên: loggen không import phần chuẩn hoá. Cả hai
+// loại sự kiện Windows dùng parser "windows", vì một máy gửi Security và Sysmon qua một kết nối.
+func (k Kind) Parser() string {
+	switch k {
+	case KindSSHD:
+		return "sshd"
+	case KindNginx:
+		return "nginx"
+	case KindSysmon, KindWindows:
+		return "windows"
+	case KindLinuxAuth:
+		return "linux-auth"
+	case KindFirewall:
+		return ""
+	}
+	return ""
+}
+
+// windowsXML báo bản ghi loại k là một phần tử XML trọn vẹn của Windows. Nó đi nguyên như thế, không có header syslog:
+// bộ đọc windows_event đòi cả dòng là một <Event>, và agent thật (Fluent Bit) cũng gửi đúng như vậy.
+func (k Kind) windowsXML() bool { return k == KindSysmon || k == KindWindows }
 
 // Facility và Severity là hai thành phần của PRI trong syslog (RFC 5424 §6.2.1).
 // PRI = Facility*8 + Severity, được ghi ở đầu mỗi dòng syslog dạng <PRI>.
@@ -92,8 +119,12 @@ type Record struct {
 	// Như Scenario, trường này không được mã hoá thêm vào log gửi đi: IP chỉ nằm trong Message.
 	SrcIP string
 
+	// User là tài khoản mà bản ghi tấn công nói tới (người chạy lệnh, hay tài khoản vừa được tạo), cho tệp đáp án; rỗng ở
+	// bản ghi thường và ở bản ghi không cần nó. Cũng không được mã hoá thêm vào log.
+	User string
+
 	// Message là nội dung log đúng như ứng dụng viết ra: dòng sshd, dòng access
-	// log của nginx, JSON của Sysmon, chuỗi CEF của firewall.
+	// log của nginx, XML của Windows và Sysmon, chuỗi CEF của firewall.
 	// Bất biến: không chứa '\n' (xem TestSources_KhongCoXuongDong).
 	Message string
 }

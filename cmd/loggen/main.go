@@ -16,6 +16,10 @@
 // Một lần chạy là một nguồn: cửa nhận lấy nguồn từ token hay vân tay chứng chỉ client (ADR-0023,
 // T-01), không từ nội dung. Cần nhiều nguồn thì chạy nhiều loggen, mỗi cái một token hay chứng chỉ.
 //
+// Một nguồn có một parser, mà các loại log khác dạng nhau: Sysmon và sự kiện Security của Windows là XML
+// trần, không header syslog, nên đi với parser windows. Gộp chúng vào một nguồn parser syslog thì các dòng
+// XML vẫn được giữ nguyên nhưng là dòng đọc không được. Muốn mọi dòng đọc được thì tách bằng -sources.
+//
 // Thư mục cmd/<tên> chứa `package main` có hàm main(): mỗi thư mục là MỘT
 // chương trình chạy được (binary). Logic thật nằm trong internal/, để test được
 // và dùng lại được. Giống tách main.ts (bootstrap) khỏi các module trong Nest.

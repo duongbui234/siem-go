@@ -462,7 +462,7 @@ Cả bốn tự làm mới 60 giây. Tệp trang thêm hai khoá tuỳ chọn `a
 
 `TestBuiltinDashboards` (integration): sinh 23 giờ nhiễu nền của bốn nguồn `loggen` cộng ba đợt mỗi kịch bản, cho qua parser đi kèm, nạp vào ClickHouse bằng đúng `row.Decode` của `event-sink`, rồi mở bốn trang qua `dashboard.Service` và `search.Reader`. Đòi mỗi ô `done`, không cờ, và **có số** (ô số khác 0, ô đường có ít nhất một điểm khác 0, ô khác có dòng), trừ các ô nêu tên kèm lý do trong `mayBeEmpty`: ba bản đồ, vì bài không nạp tệp GeoIP. Ô `map` còn phải đọc trường GeoIP để trang ghi công DB-IP.
 
-Trong bài, mỗi loại log là một nguồn với parser hợp nó. Sysmon (JSON trong syslog) và tường lửa (CEF) của `loggen` đi qua `syslog5424`: chưa parser đi kèm nào đọc hai dạng đó.
+Trong bài, mỗi loại log là một nguồn với parser hợp nó: Sysmon và sự kiện `Security` của `loggen` là XML nên đi qua `windows`, dòng `sudo` của kịch bản đi qua `linux-auth`; tường lửa (CEF) đi qua `syslog5424` vì chưa parser đi kèm nào đọc CEF.
 
 ### 4.5 Phương án đã loại
 

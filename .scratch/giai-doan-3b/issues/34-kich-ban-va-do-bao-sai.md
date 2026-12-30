@@ -1,6 +1,6 @@
 # 34: Chín kịch bản tấn công và báo cáo bắt đúng, bỏ sót, kêu nhầm
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** test
 **Khu vực:** loggen, content
 **Thiết kế:** mục 3B.9; NFR-13, F-07 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -12,5 +12,12 @@
 
 **Kiểm nhanh:** `make rules-check` in ba số cho từng luật
 
-- [ ] `TestScenarios_OneAlertRightIP_NFR13`: mỗi đợt đúng một cảnh báo, đúng thực thể
-- [ ] Báo cáo ghi rõ đây là số trên log giả
+- [x] `TestScenarios_OneAlertRightIP_NFR13`: mỗi đợt đúng một cảnh báo, đúng thực thể
+- [x] Báo cáo ghi rõ đây là số trên log giả
+
+## Comments
+
+- 30/12/2026: chín đợt, 14 cảnh báo trong đáp án, không cảnh báo nào ngoài đáp án. `port-scan` không có dòng đáp án: chưa parser đi kèm nào đọc CEF (ticket 39). "Đúng một cảnh báo" nghĩa là đúng một cho mỗi cặp (luật, thực thể) của đợt; vài đợt đòi hai, ba luật cùng kêu.
+- 14/30 luật có kịch bản đo "bắt đúng"; 16 luật còn lại in "chưa đo". Năm luật chưa đo được cả cột kêu nhầm vì không có sự kiện cùng loại ngoài đợt của nó.
+- Số chỉ trên log giả. Chưa đo trên log thật, chưa chạy bài thoát "24 giờ log thường rồi chèn chín đợt" (dòng 14 của bảng thoát giai đoạn 3B).
+- Nhiễu nền Sysmon của `loggen` đổi từ JSON trong syslog sang XML, nên `loggen -sources` mặc định gửi vào một nguồn parser syslog thì dòng Sysmon thành dòng đọc không được. `make bench-search` đổi nguồn `bench-sysmon` sang parser `windows` và chưa chạy lại.

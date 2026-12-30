@@ -2,13 +2,16 @@ package loggen
 
 import (
 	"encoding/base64"
-	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/duongbui234/siem-go/internal/normalize/parsers/winevent"
 )
 
 var t0 = time.Date(2026, 11, 25, 9, 0, 0, 0, ict)
@@ -69,20 +72,42 @@ func TestNginx_DinhDangCombined(t *testing.T) {
 	}
 }
 
-func TestSysmon_JSONHopLe(t *testing.T) {
+// TestSysmon_XMLHopLe: nhiễu nền Sysmon đọc được bằng đúng bộ đọc XML Windows mà parser đi kèm dùng, mang một trong bốn
+// loại sự kiện, và tên máy trong XML khớp Host của bản ghi.
+func TestSysmon_XMLHopLe(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
-	for range 1000 {
+	seen := map[string]bool{}
+	for range 2000 {
 		r := Sysmon{}.Next(t0, rng)
-		var ev sysmonEvent
-		if err := json.Unmarshal([]byte(r.Message), &ev); err != nil {
-			t.Fatalf("JSON hỏng: %v\n%s", err, r.Message)
+		ev, err := winevent.Parse([]byte(r.Message))
+		if err != nil {
+			t.Fatalf("XML hỏng: %v\n%s", err, r.Message)
 		}
-		if ev.EventID != 1 && ev.EventID != 3 {
-			t.Fatalf("EventID = %d, muốn 1 hoặc 3", ev.EventID)
+		if ev.Computer != r.Host || !strings.HasPrefix(ev.Key, "Microsoft-Windows-Sysmon/Operational/") || !ev.Time.Equal(r.Time) {
+			t.Fatalf("sự kiện = %q %q %v, muốn máy %q lúc %v", ev.Computer, ev.Key, ev.Time, r.Host, r.Time)
 		}
-		if ev.Hostname != r.Host {
-			t.Fatalf("Hostname trong JSON (%s) khác Host (%s)", ev.Hostname, r.Host)
-		}
+		seen[ev.Key[strings.LastIndexByte(ev.Key, '/')+1:]] = true
+	}
+	if want := map[string]bool{"1": true, "3": true, "10": true, "22": true}; !maps.Equal(seen, want) {
+		t.Errorf("mã sự kiện đã sinh = %v, muốn %v", seen, want)
+	}
+}
+
+// TestWinEvent_Escapes: giá trị mang ký tự của XML (dấu nháy, "<", "&", xuống dòng) đọc lại đúng nguyên văn, và không
+// làm sự kiện thành hai dòng.
+func TestWinEvent_Escapes(t *testing.T) {
+	const value = "\"a\" <b> & 'c'\nd"
+	r := sysmonRecord(t0, "WS-001", 1, winField{"CommandLine", value})
+	if strings.ContainsAny(r.Message, "\r\n") {
+		t.Fatalf("XML có xuống dòng: %q", r.Message)
+	}
+	ev, err := winevent.Parse([]byte(r.Message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(ev.Fields, func(f winevent.Field) bool { return f.Name == "CommandLine" })
+	if i < 0 || ev.Fields[i].Value != value {
+		t.Errorf("đọc lại %+v, muốn CommandLine = %q", ev.Fields, value)
 	}
 }
 
@@ -136,6 +161,12 @@ func TestScenarios(t *testing.T) {
 			}
 			if _, ok := ScenarioByName(sc.Name); !ok {
 				t.Errorf("ScenarioByName(%q) không tìm thấy", sc.Name)
+			}
+			// Đáp án không được mang giá trị rỗng: thực thể rỗng nghĩa là bản ghi thiếu trường mà đáp án cần.
+			for _, d := range sc.Answer(recs) {
+				if d.Rule == "" || len(d.Entity) == 0 || slices.Contains(d.Entity, "") {
+					t.Errorf("dòng đáp án thiếu: %+v", d)
+				}
 			}
 		})
 	}

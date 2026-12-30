@@ -16,7 +16,7 @@ Thiết kế đã duyệt, kế hoạch chi tiết đang được xem lại từ
 
 | Có ngay | Việc |
 |---|---|
-| `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm bốn kịch bản tấn công và tệp đáp án; gửi qua syslog TLS hay HTTP, gửi lại đúng lô khi cửa bận |
+| `loggen` | Sinh log sshd, nginx, Sysmon, firewall, kèm chín kịch bản tấn công và tệp đáp án; gửi qua syslog TLS hay HTTP, gửi lại đúng lô khi cửa bận |
 | Đường ống Kafka | Syslog TLS (mTLS) → Kafka → chuẩn hoá → ClickHouse; ghi lại sau khi chết không nhân đôi khối ghi; dòng quá 256 KiB bị cắt, sự kiện trong kho mang cờ và cỡ gốc |
 | Cửa HTTP | `POST /ingest` với token, lô theo dòng hay mảng JSON, thân thường hay nén gzip (tối đa 4 MiB sau giải nén): trả 200 khi mọi bản ghi đã bền trong Kafka. Thử cho Kafka đứng 60 giây: không có 200 nào, yêu cầu nhận 503, gửi lại thì đủ sự kiện. Cùng cổng nhận theo Splunk HEC (`/services/collector`, `/event`, `/raw`, `/health`): thử qua HTTPS với Kafka thật, cắt đường tới Kafka giữa lô thì mọi sự kiện đã được 200 vẫn đủ; `host`, `sourcetype` của bên gửi chỉ để đọc, không đổi được nguồn. **HEC chưa thử với Vector, Fluent Bit hay công cụ Splunk thật.** Cũng cổng đó nhận OTLP/HTTP log (`POST /v1/logs`, protobuf hay JSON), cùng bài cắt đường tới Kafka; **chưa thử với OpenTelemetry Collector thật.** Khai chứng chỉ thì chạy TLS; không khai thì chỉ nghe trên chính máy đó |
 | Mẫu cho bốn collector | Tệp cấu hình cho rsyslog, Vector, Fluent Bit và OpenTelemetry Collector ở [`deploy/collectors/`](deploy/collectors/README.md), hiện cả ở trang nguồn. Đã thử với bản thật trên một máy: đường tới Kafka bị cắt 5 phút rồi nối lại, không mất dòng nào; dòng trùng thì có |

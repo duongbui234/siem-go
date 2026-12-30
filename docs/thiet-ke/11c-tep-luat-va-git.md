@@ -172,12 +172,14 @@ Vì sao không trượt mọi dòng có `parse_error`: dòng parser không nhậ
 
 **Ai chạy dòng thô.** `rule validate`, `test`, `diff`, `sync` và lúc lưu luật qua REST hay trang (`api.RuleDesk`). `detect.Parse` chỉ kiểm dạng, nên `migrate up` và `jobs` không phụ thuộc parser: một bản parser mới làm mẫu cũ trượt không được làm tắt một luật đang canh.
 
-**Phá parser trong CI.** `make rules-check` in bảng số mẫu rồi chạy hai bài trong `internal/rulesample`:
+**Phá parser trong CI.** `make rules-check` in bảng số mẫu, chạy hai bài trong `internal/rulesample`, rồi in ba số của từng luật (cuối mục):
 
 - `TestRules_RawSamples_F21`: mỗi luật đi kèm có ít nhất hai mẫu `match` và hai `no_match`, đều là dòng thô, trong đó một `no_match` cùng parser và cùng `class_uid` (khác 0) hay cùng mã sự kiện Windows `unmapped.EventID` với một mẫu `match` (mẫu gần giống; dòng không có cả hai thì cùng là "base").
 - `TestRules_BrokenParserMustFail`: với mỗi trường luật cần (`Rule.ParserFields`: câu đọc gì kể cả điều kiện trong `count(eval(…))`, thực thể, `requires`; trừ trường do đường ống ghi), bỏ trường đó khỏi dòng của mọi mẫu rồi đòi ít nhất một mẫu đỏ. Trường mà bỏ đi vẫn xanh là trường không mẫu nào kiểm.
 
 Phép phá làm ở dòng của kho chứ không sửa mã parser: kết quả như nhau (parser không đọc ra trường đó) mà không phải giữ một bản parser hỏng.
+
+**Ba số (mục 3B.9).** `TestScenarios_Report` chạy mọi luật đi kèm trên chín kịch bản của `loggen` (mỗi kịch bản 20 hạt giống) và trên nhiễu nền, in cho từng luật bắt đúng, bỏ sót, kêu nhầm và cỡ mẫu; luật không kịch bản nào chạm ghi “chưa đo”. Đáp án nằm cạnh kịch bản (`loggen.Scenario.Answer`): cặp (luật, thực thể bỏ `source_id`). Bỏ sót hay cảnh báo ngoài đáp án làm bài đỏ. Bài đếm trong bộ nhớ; việc gộp nhiều cửa sổ thành một cảnh báo được thử bằng `TestScenarios_OneAlertRightIP_NFR13` cùng gói, trên ClickHouse và PostgreSQL. Số trên log giả, không nói gì về tỉ lệ báo sai thật.
 
 Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví dụ của kế hoạch 3B.7: danh sách đã chạy từ ticket 17 và nằm trong tệp của người dùng; thêm một cách viết mục thì không tệp nào phải sửa.
 

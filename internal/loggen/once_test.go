@@ -49,11 +49,17 @@ func TestOnce_Deterministic(t *testing.T) {
 	}
 }
 
-// Ba kịch bản đi từ ngoài vào phải khai IP kẻ tấn công, và IP đó đúng là IP trong dòng log; đây là
+// Kịch bản đi từ ngoài vào phải khai IP kẻ tấn công, và IP đó đúng là IP trong dòng log; đây là
 // đáp án cho luật (NFR-13).
 func TestScenarios_SrcIP_NFR13(t *testing.T) {
 	t.Parallel()
-	want := map[string]bool{"ssh-bruteforce": true, "port-scan": true, "web-attack": true, "encoded-powershell": false}
+	want := map[string]bool{
+		"ssh-bruteforce": true, "port-scan": true, "web-attack": true, "bad-ip": true,
+		"encoded-powershell": false, "admin-then-clear-logs": false, "lsass-dump": false, "dns-exfil": false, "sudo-escalation": false,
+	}
+	if len(want) != len(DefaultScenarios()) {
+		t.Fatalf("bảng muốn có %d kịch bản, DefaultScenarios có %d", len(want), len(DefaultScenarios()))
+	}
 	for _, sc := range DefaultScenarios() {
 		t.Run(sc.Name, func(t *testing.T) {
 			t.Parallel()
