@@ -108,7 +108,7 @@ Tên trường được thu về chữ, số, `_`, `.`; tên bắt đầu bằng
 - `as: time` thử lần lượt một danh sách đóng: RFC 3339, giờ access log, `2006-01-02T15:04:05.999999999-0700` (Suricata), `Jan 02 2006 15:04:05` (CEF), `02-Jan-2006 15:04:05.000` (BIND), và số nguyên hay số thực epoch giây, mili, micro, nano. Không có múi giờ thì dùng múi giờ của nguồn.
 - Khoá `keeps` của một ca: tên những trường nguồn mà ca đó để ở `unmapped`. Nó **khai**, không lọc: trường lạ vẫn vào `unmapped`. CI (`TestContent_DeclaredFields`) đòi mỗi tên đã khai có trong ít nhất một mẫu, và mỗi khoá `unmapped` mà mẫu sinh ra đã được khai. `Program.Schema()` trả, cho từng ca, lớp và danh sách trường.
 
-**`split_array`.** Khai ở đầu tệp, chỉ khi `json` đọc thẳng từ dòng: `read: [json]` hay `[syslog, json]`. `json` đọc giá trị của một bộ đọc khác thì giá trị đã được giải mã, không còn là đoạn byte của dòng, nên không giữ được `raw_data` của con như ADR-0057 đòi. Ví dụ:
+**`split_array`.** Khai ở đầu tệp, chỉ khi `json` đọc thẳng từ dòng: `read: [json]` hay `[syslog, json]`. `json` đọc giá trị của một bộ đọc khác thì giá trị đã được giải mã, không còn là đoạn byte của dòng, nên không giữ được `raw_data` của con như ADR-0057 đòi (TD-117). Ví dụ:
 
 ```yaml
 read: [json]

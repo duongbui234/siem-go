@@ -8,6 +8,8 @@
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 44):** thêm TD-109, TD-110; TD-78 thêm số đo.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 39):** thêm TD-117.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 40):** thêm TD-105, TD-106.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 42):** TD-79 thêm parser `powershell`, `windows-system`.
@@ -270,3 +272,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-114 | Parser `auditd` chưa chạy với auditd thật: mẫu tự viết theo tài liệu định dạng, nên trường của phần diễn giải `ENRICHED` hay dòng qua `audisp` có thể lệch | Container không chạy được auditd (cần quyền kiểm toán của nhân Linux), máy thử chưa cài | Khi bật auditd trên một máy thật: xem số hỏng của nguồn, so `unmapped` với ca, chạy vài luật Sigma `linux/auditd` | Vừa | Mở |
 | TD-115 | Một lần đăng nhập SSH qua PAM sinh cả `USER_AUTH` lẫn `USER_LOGIN`, nên luật đếm đăng nhập hỏng (như `do-mat-khau`, ngưỡng 10) đếm một lần thử thành hai; nguồn gửi cả `sshd` lẫn auditd của cùng máy thì ba | siem-go không ghép bản ghi (ADR-0036 mục 7), và bỏ một trong hai loại thì mất đăng nhập tại máy hay đăng nhập bằng khoá | Khi đo trên auditd thật (TD-114): quyết giữ loại nào cho `sshd`, hay cho luật đếm theo `unmapped.ses` | Vừa | Mở |
 | TD-116 | Nội dung đi kèm chưa dùng dữ liệu DNS mới: luật `dns-du-lieu-qua-ten-mien` chỉ đọc Sysmon (`unmapped.QueryName`), còn luật Sigma `category: dns` dùng `record_type`, `answer` vẫn không dịch được dù BIND, dnsmasq đã ghi `unmapped.query_type`, `unmapped.answer` | Đổi luật và bảng nguồn log là đổi phát hiện, ngoài ticket parser | Việc nội dung kế tiếp: đổi luật sang `query.hostname`, thêm hai trường vào mục `dns` | Vừa | Mở |
+| TD-117 | `split_array` chỉ nhận chuỗi bộ đọc `[json]` và `[syslog, json]`, hẹp hơn [ADR-0057](adr/0057-hop-dong-parser-dot-c.md) ("khi bộ đọc cuối là `json`"): mảng JSON nằm trong một trường mà bộ đọc khác đọc ra (`kv`, `csv`, `cef`, một khoá JSON chứa chuỗi JSON) thì không tách được, tệp parser khai vậy bị từ chối | Sự kiện con giữ đúng byte của phần tử trong dòng làm `raw_data`; giá trị đã qua một bộ đọc khác là chuỗi đã giải mã, không còn là đoạn byte của dòng (`splitKey`, LLD 13 mục 3.1) | Khi một nguồn thật gửi mảng lồng như vậy: quyết con giữ byte đã giải mã làm `raw_data` hay ghi lại JSON; cả hai đều đổi ADR-0057 | Thấp | Mở |
