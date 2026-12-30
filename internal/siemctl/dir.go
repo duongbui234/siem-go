@@ -33,7 +33,9 @@ func runInDir(ctx context.Context, dir string, args, env []string, in Stdin, out
 		second, tail = rest[0], rest[1:]
 	}
 	switch {
-	case first == "upgrade" || first == "compose" || first == "install" && second != "timezone":
+	case first == "upgrade" || first == "compose" || first == "install" && second != "timezone",
+		// doctor khám từ máy chủ; riêng -inside là nửa chạy trong container.
+		first == "doctor" && !slices.Contains(rest, "-inside"):
 		return Run(ctx, slices.Concat([]string{first, "-dir", dir}, rest), env, in, out, errOut)
 	case first == "backup" && second == "keygen":
 		return Run(ctx, args, env, in, out, errOut)
@@ -79,7 +81,7 @@ func containerCall(args []string, read func(string) ([]byte, error)) (inContaine
 		return inContainer{args: withConfig(2)}, nil
 	case two == "smoke setup", two == "smoke status":
 		return inContainer{args: args}, nil
-	case args[0] == "smoke", args[0] == "query":
+	case args[0] == "smoke", args[0] == "query", args[0] == "doctor":
 		return inContainer{args: withConfig(1)}, nil
 	case two == "content update":
 		return inContainer{args: withConfig(3)}, nil

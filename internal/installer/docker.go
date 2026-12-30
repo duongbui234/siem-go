@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,8 +37,23 @@ type Docker interface {
 	RunningServices(ctx context.Context, project string) ([]string, error)
 	// ComposeFiles trả các tệp Compose mà container đang chạy của service được dựng từ đó, đọc từ nhãn của nó.
 	ComposeFiles(ctx context.Context, project, service string) ([]string, error)
+	// Containers trả mọi container của dự án, kể cả cái đã dừng, trừ container `compose run` chạy một lần.
+	Containers(ctx context.Context, project string) ([]Container, error)
 	// Compose chạy `docker compose` với đúng đối số và môi trường của call, chặn tới khi nó thoát.
 	Compose(ctx context.Context, call Call) error
+}
+
+// Container là trạng thái một container mà `siemctl doctor` xem.
+type Container struct {
+	Service string
+	// State là trạng thái của Docker: running, restarting, exited, …
+	State string
+	// Health là kết quả healthcheck: healthy, unhealthy, starting; rỗng khi service không khai healthcheck.
+	Health string
+	// Restarts là số lần Docker tự khởi động lại từ lúc container được tạo.
+	Restarts  int
+	StartedAt time.Time
+	Image     string // mã image
 }
 
 // Call là một lần chạy `docker compose`. Env là toàn bộ môi trường của tiến trình, và là đường duy nhất bí mật đi
@@ -213,6 +229,51 @@ func (c CLI) RunningServices(ctx context.Context, project string) ([]string, err
 		return nil, err
 	}
 	return strings.Fields(out), nil
+}
+
+// containerFormat in đúng những trường cần, mỗi container một dòng. Không in cả `{{json .}}`: bản đó mang biến môi
+// trường của container.
+const containerFormat = `{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|` +
+	`{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.State.StartedAt}}|{{.Image}}`
+
+// Containers liệt kê container theo nhãn của Compose rồi hỏi từng cái. Một lần `inspect` cho cả danh sách.
+func (c CLI) Containers(ctx context.Context, project string) ([]Container, error) {
+	out, err := c.output(ctx, "ps", "--all", "--quiet", "--no-trunc",
+		"--filter", "label=com.docker.compose.project="+project,
+		"--filter", "label=com.docker.compose.oneoff=False")
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(out)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out, err = c.output(ctx, append([]string{"inspect", "--type", "container", "--format", containerFormat, "--"}, ids...)...)
+	if err != nil {
+		return nil, err
+	}
+	return parseContainers(out)
+}
+
+// parseContainers đọc đầu ra theo containerFormat. Dòng sai dạng là lỗi: đoán thì có thể báo xanh cho container hỏng.
+func parseContainers(out string) ([]Container, error) {
+	var list []Container
+	for line := range strings.Lines(out) {
+		fields := strings.Split(strings.TrimSpace(line), "|")
+		if len(fields) != 6 {
+			return nil, fmt.Errorf("docker inspect: unexpected line %q", line)
+		}
+		restarts, err := strconv.Atoi(fields[3])
+		if err != nil {
+			return nil, fmt.Errorf("docker inspect: restart count %q: %w", fields[3], err)
+		}
+		started, err := time.Parse(time.RFC3339Nano, fields[4])
+		if err != nil {
+			return nil, fmt.Errorf("docker inspect: start time %q: %w", fields[4], err)
+		}
+		list = append(list, Container{Service: fields[0], State: fields[1], Health: fields[2], Restarts: restarts, StartedAt: started, Image: fields[5]})
+	}
+	return list, nil
 }
 
 // composeStopDelay là lúc chờ Compose tự dừng sau khi được báo, trước khi bị giết.

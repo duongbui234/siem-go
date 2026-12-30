@@ -76,6 +76,8 @@ var commandKinds = map[string]string{
 	// Đổi tệp của bản cài và gọi Docker. Thứ duy nhất đổi trong kho là migration, chạy bằng `siemctl migrate up` trong
 	// image mới và lệnh đó tự ghi kiểm toán; pg_dump chỉ đọc (LLD 13 mục 3.8).
 	"upgrade": localOnly,
+	// Chỉ đọc: hỏi Docker, /readyz, các kho và PostgreSQL.
+	"doctor": reads,
 	// Tải tệp GeoIP vào state_dir của máy này, không nối PostgreSQL, nên không có dòng kiểm toán (LLD 11d mục 6.2).
 	"content update geoip": localOnly,
 	"query":                reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,

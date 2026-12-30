@@ -44,6 +44,7 @@ func TestContainerCall(t *testing.T) {
 		{name: "bảng tra", args: []string{"lookup", "load", "ips", "ips.csv", "-kind", "ip"}, want: []string{"lookup", "load", "ips", "-", "-kind", "ip"}, input: "1.2.3.4\n"},
 		{name: "bảng tra không có tệp", args: []string{"lookup", "load", "ips", "khong.csv"}, fails: true},
 		{name: "một từ", args: []string{"issues"}, want: []string{"issues"}},
+		{name: "nửa khám trong mạng", args: []string{"doctor", "-inside"}, want: []string{"doctor", "-config", cfg, "-inside"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -71,6 +72,8 @@ func TestExitCode_Rollback(t *testing.T) {
 		{fmt.Errorf("%w: smoke", installer.ErrRolledBack), 1},
 		{fmt.Errorf("%w: up", installer.ErrRollbackFailed), 2},
 		{errors.New("khác"), 1},
+		{installer.ErrDoctorYellow, 1},
+		{fmt.Errorf("%w: chưa cài", installer.ErrDoctorRed), 2},
 	} {
 		if got := ExitCode(tt.err); got != tt.want {
 			t.Errorf("ExitCode(%v) = %d, muốn %d", tt.err, got, tt.want)

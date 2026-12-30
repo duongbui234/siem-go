@@ -379,16 +379,21 @@ Hai nửa: nửa trên máy chủ, và `siemctl doctor -inside -json` chạy m�
 | Phép | Vàng | Đỏ |
 |---|---|---|
 | Đĩa (in đầu tiên) | trống dưới 20% | dưới 10% |
-| Docker, từng container | khởi động lại nhiều lần | không chạy, không khoẻ |
-| Kafka: tới được, đủ topic, nhóm đọc không đứng | độ trễ lớn | không tới được, thiếu topic |
-| ClickHouse | đĩa kho đầy dần | không tới được, bản sao chỉ đọc |
-| PostgreSQL | | không tới được, lược đồ lệch phiên bản |
-| `/readyz` của siem-go | | không 200 |
+| Docker, từng container | đang khởi động; tự khởi động lại từ 3 lần, lần cuối trong 24 giờ | thiếu, không chạy, không khoẻ |
+| Kafka: tới được, đủ topic, nhóm đọc không đứng | nhóm đứng (còn bản ghi chờ mà 5 giây sau chưa nhích), hay chờ quá 10.000 bản ghi | không tới được, thiếu topic |
+| ClickHouse | việc `disk-check` đang thấy đĩa sẽ đầy trong vài ngày | không tới được, bản sao chỉ đọc |
+| PostgreSQL | lược đồ **mới hơn** bản đang chạy (đúng như sau khi quay lui) | không tới được, lược đồ thiếu |
+| `/readyz` của siem-go | có target đang tự ngừng nhận việc | không 200 |
 | Chứng chỉ (cửa nhận, web, CA) | còn dưới 30 ngày | hết hạn |
-| Phiên bản: binary, `installed`, image đang chạy | lệch | |
+| Phiên bản: binary, `installed`, image đang chạy | lệch; một lần nâng cấp hay tiếp quản còn dở | |
+| Tệp `*.pre-adopt` của tiếp quản (T-87) | còn trên đĩa | |
 | Sao lưu, khôi phục thử | quá 26 giờ, quá 8 ngày, **chưa khai nơi chép ra ngoài máy** | lần cuối hỏng |
 
-Lỗi in ra là loại lỗi và gợi ý, không in chuỗi lỗi gốc của thư viện kho (có thể mang mật khẩu trong DSN, T-17). Không dùng Prometheus.
+Phần trăm trống của đĩa tính như `df` (không kể khối dành cho root), đo ở ổ của Docker và ổ của thư mục cài. ClickHouse không đo ổ lần nữa.
+
+Phép ở máy chủ: đĩa, container, `/readyz`, phiên bản, tệp cũ. Phép trong container: Kafka, ClickHouse, PostgreSQL, chứng chỉ, sao lưu. Container khám không chạy được, hay không trả dòng nào, thì ra một dòng **đỏ** nêu những gì chưa được khám; cả nửa này có hạn 60 giây (gồm việc dựng container). `-inside -json` luôn thoát 0.
+
+Lỗi in ra là loại lỗi và gợi ý, không in chuỗi lỗi gốc của thư viện kho (có thể mang mật khẩu trong DSN, T-17). Lệnh trong gợi ý nêu đúng thư mục cài đang khám. Không dùng Prometheus.
 
 ### 3.10 Demo và việc cần làm (ticket 50)
 

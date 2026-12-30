@@ -178,7 +178,7 @@ func (in *Installer) checkDisk(ctx context.Context, c *checks) {
 		c.fail("đĩa: không hỏi được Docker để volume ở đâu (%v)", err)
 		return
 	}
-	free, err := in.machine.FreeDisk(dir)
+	free, _, err := in.machine.Disk(dir)
 	switch {
 	case err != nil:
 		c.fail("đĩa: không đo được %s (%v)", dir, err)

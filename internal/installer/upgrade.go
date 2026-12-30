@@ -303,7 +303,7 @@ func (in *Installer) checkUpgradeDisk(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("measure the database: psql answered %q", strings.TrimSpace(out))
 	}
-	free, err := in.machine.FreeDisk(in.dir)
+	free, _, err := in.machine.Disk(in.dir)
 	if err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ func (in *Installer) checkUpgradeDisk(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if free, err = in.machine.FreeDisk(dataDir); err != nil {
+	if free, _, err = in.machine.Disk(dataDir); err != nil {
 		return err
 	}
 	if free < dockerSpare {

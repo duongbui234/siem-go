@@ -51,11 +51,11 @@ func TestHost(t *testing.T) {
 	if total, err := h.Memory(); err != nil || total < 1<<20 {
 		t.Errorf("Memory = %d, %v", total, err)
 	}
-	if free, err := h.FreeDisk(t.TempDir()); err != nil || free == 0 {
-		t.Errorf("FreeDisk = %d, %v", free, err)
+	if free, total, err := h.Disk(t.TempDir()); err != nil || free == 0 || total < free {
+		t.Errorf("Disk = %d, %d, %v", free, total, err)
 	}
-	if _, err := h.FreeDisk(filepath.Join(t.TempDir(), "khong-co")); err == nil {
-		t.Error("FreeDisk trên thư mục không có = nil, muốn lỗi")
+	if _, _, err := h.Disk(filepath.Join(t.TempDir(), "khong-co")); err == nil {
+		t.Error("Disk trên thư mục không có = nil, muốn lỗi")
 	}
 	if maxError, _, err := h.Clock(); err != nil || maxError < 0 {
 		t.Errorf("Clock = %v, %v", maxError, err)

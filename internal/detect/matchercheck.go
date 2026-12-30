@@ -26,6 +26,10 @@ type Progress interface {
 	Ends(ctx context.Context, topic string) (map[int32]int64, error)
 }
 
+// AlertGroup là tên gốc của nhóm đọc topic alert của jobs. Ở gói này để app (đọc), việc canh matcher và
+// `siemctl doctor` cùng dùng một tên.
+const AlertGroup = "alerts"
+
 // Stream là một topic cùng nhóm đọc nó, tên thật đã ghép tiền tố của bản cài.
 type Stream struct {
 	Group, Topic string

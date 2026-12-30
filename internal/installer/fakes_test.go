@@ -22,6 +22,7 @@ type fakeMachine struct {
 	cpus     int
 	memory   uint64
 	free     uint64
+	total    uint64 // cỡ ổ; 0 thì gấp đôi free
 	maxError time.Duration
 	synced   bool
 	busy     map[string]bool // địa chỉ đang bị chương trình khác giữ
@@ -32,7 +33,9 @@ type fakeMachine struct {
 	// ready và metrics là câu trả lời của cổng quản trị: mã của /readyz, thân của /metrics.
 	ready   int
 	metrics string
-	asked   []string // mọi URL đã hỏi
+	// readyBody là thân của /readyz; rỗng là thân mặc định.
+	readyBody string
+	asked     []string // mọi URL đã hỏi
 	// follows, khi khác nil, làm /metrics khai phiên bản của image mà container siem-go giả đang chạy.
 	follows *fakeDocker
 }
@@ -59,7 +62,7 @@ func (m *fakeMachine) HTTPGet(_ context.Context, url string) (int, []byte, error
 		}
 		return 200, []byte(m.metrics), nil
 	}
-	return m.ready, []byte(`{"status":"thu","clickhouse":"down"}`), nil
+	return m.ready, []byte(cmp.Or(m.readyBody, `{"status":"thu","clickhouse":"down"}`)), nil
 }
 
 // CPUs trả số luồng đã đặt.
@@ -68,8 +71,10 @@ func (m *fakeMachine) CPUs() int { return m.cpus }
 // Memory trả RAM đã đặt.
 func (m *fakeMachine) Memory() (uint64, error) { return m.memory, nil }
 
-// FreeDisk trả chỗ trống đã đặt, cho mọi thư mục.
-func (m *fakeMachine) FreeDisk(string) (uint64, error) { return m.free, nil }
+// Disk trả chỗ trống và cỡ ổ đã đặt, cho mọi thư mục; chưa đặt cỡ thì ổ gấp đôi chỗ trống.
+func (m *fakeMachine) Disk(string) (uint64, uint64, error) {
+	return m.free, cmp.Or(m.total, 2*m.free), nil
+}
 
 // Clock trả trạng thái đồng hồ đã đặt.
 func (m *fakeMachine) Clock() (time.Duration, bool, error) { return m.maxError, m.synced, nil }
@@ -107,6 +112,9 @@ type fakeDocker struct {
 	stale    string
 	image    string // mã image của container siem-go đang chạy
 	postgres string // mã image của container postgres đang chạy; rỗng là siem-go-postgres:local
+	// containers là câu trả lời của Containers; containersErr làm nó hỏng.
+	containers    []Container
+	containersErr error
 	// composeFiles là tệp mà nhãn của container siem-go nêu (bản cài script).
 	composeFiles []string
 	// unverified: psql trả lời rằng 48 giờ qua không có khôi phục thử nào đạt.
@@ -327,7 +335,8 @@ func (d *fakeDocker) DataDir(context.Context) (string, error) { return "/var/lib
 
 // ImageVersion tra bảng images.
 func (d *fakeDocker) ImageVersion(_ context.Context, image string) (string, bool, error) {
-	v, ok := d.images[image]
+	// Mã image của Docker giả là "sha256:" cộng tên, nên hỏi theo mã ra cùng nhãn.
+	v, ok := d.images[strings.TrimPrefix(image, "sha256:")]
 	return v, ok, nil
 }
 
@@ -354,4 +363,9 @@ func run(t *testing.T, opts Options, m *fakeMachine, d *fakeDocker) (string, err
 	var out bytes.Buffer
 	err := New(opts, testEnv(), m, d, &out).Run(t.Context())
 	return out.String(), err
+}
+
+// Containers trả danh sách đã đặt.
+func (d *fakeDocker) Containers(context.Context, string) ([]Container, error) {
+	return d.containers, cmp.Or(d.containersErr, d.down)
 }

@@ -24,8 +24,8 @@ type Machine interface {
 	CPUs() int
 	// Memory trả tổng RAM của máy, byte.
 	Memory() (uint64, error)
-	// FreeDisk trả số byte còn trống cho người thường trên ổ chứa dir.
-	FreeDisk(dir string) (uint64, error)
+	// Disk trả số byte còn trống cho người thường và cỡ dùng được (đã dùng cộng còn trống, như df) của ổ chứa dir.
+	Disk(dir string) (free, total uint64, err error)
 	// Clock trả sai số lớn nhất nhân Linux tự ước cho đồng hồ, và đồng hồ có đang được đồng bộ không.
 	Clock() (maxError time.Duration, synced bool, err error)
 	// CanListen báo mở được cổng TCP ở địa chỉ host:port không; lỗi nói vì sao không.
@@ -75,20 +75,22 @@ func memTotal(meminfo []byte) (uint64, error) {
 	return 0, errors.New("no MemTotal line in kB in /proc/meminfo")
 }
 
-// FreeDisk hỏi statfs. Bavail chứ không phải Bfree: phần giữ riêng cho root không phải chỗ Docker dùng được.
+// Disk hỏi statfs. Bavail chứ không phải Bfree: phần giữ riêng cho root không phải chỗ Docker dùng được.
 // Thư mục của Docker nằm trong thư mục người thường không vào được thì hỏi thư mục cha gần nhất hỏi được, cùng ổ
 // trong mọi cách cài thường gặp; thư mục không tồn tại là lỗi, vì khi đó Docker ở máy khác.
-func (Host) FreeDisk(dir string) (uint64, error) {
+func (Host) Disk(dir string) (uint64, uint64, error) {
 	for {
 		var st syscall.Statfs_t
 		err := syscall.Statfs(dir, &st)
 		switch {
 		case err == nil:
-			return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // G115: cỡ khối của một ổ đĩa luôn dương
+			block := uint64(st.Bsize) //nolint:gosec // G115: cỡ khối của một ổ đĩa luôn dương
+			// Bỏ phần giữ cho root khỏi cỡ ổ, để tỉ lệ trống khớp với `df` mà người vận hành sẽ gõ để kiểm.
+			return st.Bavail * block, (st.Blocks - st.Bfree + st.Bavail) * block, nil
 		case errors.Is(err, fs.ErrPermission) && filepath.Dir(dir) != dir:
 			dir = filepath.Dir(dir)
 		default:
-			return 0, fmt.Errorf("statfs %s: %w", dir, err)
+			return 0, 0, fmt.Errorf("statfs %s: %w", dir, err)
 		}
 	}
 }

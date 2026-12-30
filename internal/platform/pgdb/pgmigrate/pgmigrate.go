@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
@@ -67,6 +70,55 @@ func Down(ctx context.Context, adminDSN logging.Secret, fsys fs.FS, log *slog.Lo
 		return err
 	})
 }
+
+// Latest trả phiên bản mới nhất mà fsys mang của từng schema: số đứng đầu tên tệp migration lớn nhất.
+func Latest(fsys fs.FS) (map[string]int64, error) {
+	schemas, err := Schemas(fsys)
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[string]int64, len(schemas))
+	for _, s := range schemas {
+		files, err := fs.Glob(fsys, s+"/*.sql")
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			number, _, _ := strings.Cut(path.Base(f), "_")
+			v, err := strconv.ParseInt(number, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("migration %s: the name must start with its version: %w", f, err)
+			}
+			latest[s] = max(latest[s], v)
+		}
+	}
+	return latest, nil
+}
+
+// Applied đọc phiên bản đã áp của từng schema trong fsys trên conn, không đổi gì. Schema chưa có bảng phiên bản là 0.
+func Applied(ctx context.Context, conn *pgx.Conn, fsys fs.FS) (map[string]int64, error) {
+	schemas, err := Schemas(fsys)
+	if err != nil {
+		return nil, err
+	}
+	applied := make(map[string]int64, len(schemas))
+	for _, s := range schemas {
+		table := pgx.Identifier{s, "goose_db_version"}.Sanitize()
+		var v int64
+		err := conn.QueryRow(ctx, "SELECT COALESCE(max(version_id), 0) FROM "+table+" WHERE is_applied").Scan(&v)
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == undefinedTable {
+			err = nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("version of schema %s: %w", s, err)
+		}
+		applied[s] = v
+	}
+	return applied, nil
+}
+
+// undefinedTable là mã lỗi của PostgreSQL khi bảng không có.
+const undefinedTable = "42P01"
 
 // Schemas trả tên thư mục schema trong fsys, theo thứ tự tên.
 func Schemas(fsys fs.FS) ([]string, error) {

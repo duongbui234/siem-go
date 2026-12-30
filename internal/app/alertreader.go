@@ -30,7 +30,7 @@ import (
 // của event-sink, cách đổi sự kiện thành dòng của matcher và detect.
 
 // alertGroup là tên gốc của nhóm đọc topic alert. Nhiều bản jobs cùng nhóm chia nhau partition.
-const alertGroup = "alerts"
+const alertGroup = detect.AlertGroup
 
 const (
 	// alertBatch là số bản ghi nhiều nhất của một lô (LLD 12 mục 6): rebalance bị giữ trong lúc xử lý lô.
