@@ -7,10 +7,15 @@
 !config
 !content
 !deploy/collectors
-# Tệp mà siemctl install nhúng (deploy/embed.go). Chỉ đúng bốn tệp này: thư mục deploy còn giữ chứng chỉ và khoá của
-# lab.
+# Tệp mà siemctl nhúng (deploy/embed.go). Chỉ đúng những tệp này: thư mục deploy còn giữ chứng chỉ và khoá của lab.
+# Thêm tệp vào go:embed thì thêm ở đây, không thì build image hỏng (scripts/single-config-check.sh canh).
 !deploy/embed.go
 !deploy/single/compose.yaml
+!deploy/single/vector.yaml
+!deploy/single/verify.compose.yaml
+!deploy/single/heartbeat-pause.sh
+!deploy/single/*.service
+!deploy/single/*.timer
 !deploy/kafka/log4j2.yaml
 !deploy/clickhouse/config.d/siem.xml
 !gen

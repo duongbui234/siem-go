@@ -273,7 +273,7 @@ grep -q '^RemainAfterExit=yes$' "$work/ngay/siem-go.service" && ok "unit còn ac
 units=0
 for u in deploy/single/*.service deploy/single/*.timer; do
   made=$work/ngay/$(basename "$u")
-  if [ -e "$made" ] && ! grep -qE '@DIR@|@USER@' "$made"; then units=$((units + 1)); else bad "$(basename "$u")" "setup.sh không sinh ra, hay còn chỗ chưa điền"; fi
+  if [ -e "$made" ] && ! grep -qE '@DIR@|@USER@|@COMPOSE@|@PAUSE@' "$made"; then units=$((units + 1)); else bad "$(basename "$u")" "setup.sh không sinh ra, hay còn chỗ chưa điền"; fi
 done
 [ "$units" -ge 7 ] && ok "$units unit systemd đã điền thư mục cài" || bad "unit systemd" "chỉ có $units"
 
@@ -308,6 +308,29 @@ else bad "heartbeat-pause.sh" "giữ nguyên dấu nháy của secrets.env"; fi
 ! pause "$nhip" && [ ! -e "$work/curl.args" ] && ok "thiếu khoá API thì hỏng, và nói ra" || bad "heartbeat-pause.sh" "thiếu khoá mà vẫn thoát 0"
 ! pause SIEM_NOTIFY_HEARTBEAT_URL=https://vi-du.test/ping SINGLE_HEARTBEAT_API_KEY=k && [ ! -e "$work/curl.args" ] \
   && ok "chuông của dịch vụ khác thì không gửi khoá đi đâu" || bad "heartbeat-pause.sh" "gửi khoá tới một địa chỉ lạ"
+# Bản cài của siemctl cất mỗi bí mật một tệp trong secrets/, không có secrets.env.
+rm -rf "$work/chuong" "$work/curl.args" "$work/curl.stdin"
+mkdir -p "$work/chuong/secrets"
+printf 'https://hc-ping.com/%s' "$ma" >"$work/chuong/secrets/SIEM_NOTIFY_HEARTBEAT_URL"
+printf 'khoa-chuong-thu\n' >"$work/chuong/secrets/SINGLE_HEARTBEAT_API_KEY"
+if PATH=$work/gia:$PATH deploy/single/heartbeat-pause.sh "$work/chuong" >/dev/null 2>&1 \
+  && grep -qF "checks/$ma/pause\"" "$work/curl.stdin" && grep -qF 'X-Api-Key: khoa-chuong-thu"' "$work/curl.stdin"; then
+  ok "bản cài của siemctl: chuông đọc từ secrets/"
+else bad "heartbeat-pause.sh" "không đọc được secrets/"; fi
+
+# --- Tệp nhúng vào image ---
+# .dockerignore là danh sách cho phép: một tệp go:embed thiếu ở đó thì `make image` hỏng mà `go build` trên máy vẫn xanh.
+missing=
+for pattern in $(sed -n 's|^//go:embed ||p' deploy/embed.go); do
+  for f in deploy/$pattern; do
+    allowed=
+    while read -r rule; do
+      case $rule in '!'*) if [[ $f == ${rule#!} ]]; then allowed=1; fi ;; esac
+    done <.dockerignore
+    [ -n "$allowed" ] || missing="$missing $f"
+  done
+done
+[ -z "$missing" ] && ok "mọi tệp deploy/embed.go nhúng đều vào được image" || bad ".dockerignore" "thiếu:$missing"
 
 # --- Khôi phục thử ---
 # Chỗ tạm chạy cạnh bản thật: không được trùng cổng, không được đẩy WAL, và phải dùng đúng image của bản thật.

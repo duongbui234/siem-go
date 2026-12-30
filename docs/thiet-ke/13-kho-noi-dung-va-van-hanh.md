@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 30/12/2026 (ticket 48):** mục 3.8, 4.3 và 9 khớp với mã.
+
 **Thay đổi 30/12/2026:** bản đầu.
 
 ## Tiêu chí đủ thiết kế
@@ -14,7 +16,7 @@
 |---|---|---|
 | 1 | Mục tiêu, `INV`, `NFR` | Mục 1 |
 | 2 | Phương án đã loại | Mục 10 |
-| 3 | Hợp đồng đã chạy thử | Mục 4.3: DDL trên PostgreSQL 18.7, SQL trên ClickHouse 26.8.62.8, dạng câu của bộ dịch qua `query.Compile`, [phép thử 5](../nghien-cuu/2026-12-30-thi-nghiem-5-dich-sigma.md). Chưa thử: chuỗi nâng cấp, unit systemd, định dạng log của FortiGate, pfSense (ticket của chúng thử) |
+| 3 | Hợp đồng đã chạy thử | Mục 4.3: DDL trên PostgreSQL 18.7, SQL trên ClickHouse 26.8.62.8, dạng câu của bộ dịch qua `query.Compile`, [phép thử 5](../nghien-cuu/2026-12-30-thi-nghiem-5-dich-sigma.md), chuỗi nâng cấp và tiếp quản. Chưa thử: unit systemd chạy thật, định dạng log của FortiGate, pfSense (ticket của chúng thử) |
 | 4 | Trình tự có nhánh lỗi | Mục 3.8, 6 |
 | 5 | Danh tính và mối đe doạ | Mục 4.2; T-84 tới T-88 |
 | 6 | Trần có số | Mục 5 |
@@ -336,7 +338,7 @@ Ba tệp `content/profiles/{may,nguoi,ip}.yaml`, đúng định dạng trang, th
 
 ```text
 siemctl upgrade -dir /etc/siem-go -image siem-go:v0.9.1 [-stores]
- 1 kiểm      khoá tệp; bản cài đang xanh; đĩa trống; image đúng bản
+ 1 kiểm      khoá tệp; bản cài đang xanh; đĩa trống; image đúng bản; tên image cũ còn chỉ đúng image đang chạy
              image Kafka, ClickHouse hay PostgreSQL đổi mà thiếu -stores → dừng, chưa đụng gì
  2 sao lưu   pg_dump -Fc qua `compose exec` → upgrades/<giờ>/postgres.dump (0600); pg_restore --list
              chép compose.env, siem.yaml, stack/ vào cùng thư mục
@@ -354,16 +356,21 @@ siemctl upgrade -dir /etc/siem-go -image siem-go:v0.9.1 [-stores]
 - **Quay lui không che được mọi thứ:** bản cũ không hiểu cột mới, ví dụ luật đã gỡ bằng `-prune` chạy lại trên bản chưa biết `removed_at`.
 - **Chỉ thêm** được giữ bằng `TestMigrations_UpOnlyAdds`: phần `Up` của migration mới không được có `DROP TABLE`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN … TYPE`; những migration đã có nằm trong danh sách miễn.
 - **Gián đoạn:** vài giây giữa hai bản; bộ thu HTTP gửi lại, **syslog UDP trong lúc đó mất**, và `upgrade` nói vậy trước khi làm.
+- **Ba container kho:** `up` của Compose không đụng chúng khi định nghĩa không đổi; chỉ siem-go và các service của profile bị tạo lại (`--force-recreate`).
+- **Hai lệnh cùng lúc:** khoá `flock` trên `<thư mục>/.lock`; lệnh thứ hai bị từ chối ngay, không chờ.
 
 **Tiếp quản** bản cài bằng script: `install` thấy `secrets.env` và `compose.env` không có dấu của `siemctl` thì in việc sẽ làm và **dừng**; chạy tiếp cần `-adopt`.
 
 1. Đòi khôi phục thử đạt trong 48 giờ; bản cài không khai sao lưu thì đòi thêm `-without-backup`.
-2. Đọc `secrets.env`, `tokens.env` thành `secrets/<TÊN>` (0600). Khoá lạ cũng giữ, không bỏ cái nào.
-3. Viết `compose.env` mới, **giữ** dự án `siem-go-single` (nên giữ volume), cổng, dải mạng, CA, mã bản cài, profile `hang-ngay`. Vector giữ lại: `vector.yaml` phải nhúng vào binary. **`loggen` dừng** (mục 12).
-4. Dừng unit cũ, dựng bằng stack mới, `smoke`.
-5. Đạt: ghi unit systemd từ binary (dịch vụ, sao lưu, khôi phục thử, tạm dừng chuông canh; trả TD-76), đổi tên tệp cũ thành `*.pre-adopt`. Hỏng: trả `compose.env`, bật lại unit cũ. `current/`, `releases/` không bị đụng ở cả hai đường.
+2. Đọc `secrets.env`, `tokens.env` thành `secrets/<TÊN>` (0600). Khoá lạ cũng giữ, không bỏ cái nào. Một DSN hay mật khẩu bị sửa tay (khác thứ `siemctl` suy ra được) thì **dừng và nói tên biến**: `siemctl` không cất bản thứ hai, chạy tiếp là âm thầm bỏ giá trị đã sửa.
+3. Viết `compose.env` mới, **giữ** dự án `siem-go-single` (nên giữ volume), cổng, dải mạng, CA, mã bản cài, profile `hang-ngay`, và mọi khoá người vận hành tự thêm. Cổng lấy từ `siem.yaml`; ba cổng syslog, web, quản trị khác mặc định thì ghi thêm `SINGLE_SYSLOG_PORT`, `SINGLE_WEB_PORT`, `SINGLE_ADMIN_PORT`. Vector giữ lại: `vector.yaml` nhúng vào binary. **`loggen` dừng** (mục 12).
+4. Image Kafka, ClickHouse, PostgreSQL của bản mới khác bản đang chạy thì **từ chối**: một lần tiếp quản không bao giờ đổi image kho.
+5. Dừng và thay container (không cần `sudo`), dựng bằng stack mới, `smoke`.
+6. Đạt: ghi unit systemd từ binary (dịch vụ, sao lưu, khôi phục thử, tạm dừng chuông canh) vào đúng đường dẫn cũ, nên liên kết systemd đang có trỏ sang nội dung mới sau `daemon-reload` hay lần bật máy; đổi tên tệp cũ thành `*.pre-adopt`. Hỏng: trả `compose.env`, `up` bằng tệp Compose cũ (đọc từ nhãn của container), kiểm `/readyz` và mã image, xoá `secrets/`, `stack/` vừa tạo. Không gửi sự kiện thử bằng bản cũ. `current/`, `releases/` không bị đụng ở cả hai đường.
 
-Phần `deploy/single/siemctl.sh` làm (nạp `secrets.env`, `recovery.env`, `pgbackrest.conf` cho lệnh sao lưu chạy trên máy chủ) chuyển vào `siemctl -dir`. `setup.sh`, `up.sh`, `single-upgrade.sh` chỉ xoá sau khi tiếp quản đạt trên một **bản khôi phục** ([van-hanh](../van-hanh/) ghi cách dựng).
+Phần `deploy/single/siemctl.sh` làm (nạp `secrets.env`, `recovery.env`, `pgbackrest.conf` cho lệnh sao lưu chạy trên máy chủ) chuyển vào `siemctl -dir`. `loggen` chuyển sang profile `demo`; `deploy/single/compose.sh` bật cả hai profile khi `compose.env` có `hang-ngay`, nên bản cài script chạy như cũ cho tới khi được tiếp quản.
+
+`setup.sh`, `up.sh`, `single-upgrade.sh` chỉ xoá sau khi tiếp quản đạt trên một **bản khôi phục** của bản đang giữ log thật: `scripts/single-restore-copy.sh` dựng nó, [tiep-quan.md](../van-hanh/tiep-quan.md) ghi các bước. Tới lúc đó còn hai đường cài (TD-108).
 
 ### 3.9 `siemctl doctor` (ticket 49)
 
@@ -461,6 +468,11 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, `
 | Câu đọc lát, và cùng câu trên 24 giờ | `clickhouse local` 26.8.62.8, 4 luồng, i7-12700H, dữ liệu sinh: 24 khoá `unmapped` mỗi sự kiện | 35.000 sự kiện: 0,14 giây. 10 triệu (4,8 GiB `unmapped`): 22 giây |
 | Dạng câu của bộ dịch (`NOT f=*`, `IN`, `=~` có `\"`, `unmapped.a.b_2`) | `query.Compile` | Biên dịch được; `query.hostname` hôm nay chưa gọi tên được |
 | Dịch và bắn luật | Phép thử 5 | 133/133 trên mẫu của bản ghim |
+| Nâng cấp; image cố ý hỏng; Ctrl-C và `kill -9` giữa lúc thử (ticket 48) | Docker 29.10, bản cài vứt đi | Đạt; tự về bản cũ; chạy lại quay lui rồi làm tiếp |
+| Tiếp quản bản cài script `d598136` trên bản chép volume, rồi nâng cấp nó | `single-restore-copy.sh`, Docker | Đạt; image hỏng thì bản cũ chạy lại |
+| `storage.sh`, `backup run`, xuất bản lưu, `restore verify` trên bản đã tiếp quản | SeaweedFS tạm làm kho S3 | Đạt |
+| Nạp tay bản dump trước nâng cấp | `pg_restore --clean --if-exists --single-transaction` | Đạt, sau đó `smoke` đạt |
+| Unit systemd sinh ra | `systemd-analyze verify`, **không** cài bằng `sudo` | Không lỗi |
 
 ## 5. Trần
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Khai chỗ lưu ngoài máy cho một bản cài kiểu một máy: bản lưu sự kiện, bản sao lưu PostgreSQL, và khoá để đọc lại chúng (LLD 05
-# mục 3.10, 3.14, 3.15). Chạy một lần, sau up.sh:
+# mục 3.10, 3.14, 3.15). Chạy một lần, sau up.sh hay sau siemctl install:
 #
 #   deploy/single/storage.sh <thư mục cài>
 #
@@ -14,7 +14,7 @@
 #
 # Ghi ra, chỉ khi đã hỏi đủ và chưa tệp nào có sẵn:
 #   siem.yaml         thêm mục archive.*, và hai khoá mà bản cài sinh trước ngày 25/12/2026 chưa có; không có bí mật
-#   secrets.env       thêm SIEM_ARCHIVE_SECRET_KEY
+#   secrets.env       thêm SIEM_ARCHIVE_SECRET_KEY; bản cài của siemctl thì ghi secrets/SIEM_ARCHIVE_SECRET_KEY (LLD 13)
 #   pgbackrest.conf   0600: bucket, khoá và khoá mã hoá của bản sao lưu
 #   recovery.env      0600: khoá chỉ đọc và khoá đọc sự kiện. Không container nào nhận tệp này
 #
@@ -117,13 +117,24 @@ archive:
   # every: 2h
 YAML
 } >"$dir/siem.yaml.new"
-{ cat "$dir/secrets.env"; echo "SIEM_ARCHIVE_SECRET_KEY=$events_secret"; } >"$dir/secrets.env.new"
+# Bản cài của siemctl cất mỗi bí mật một tệp; bản cài bằng script cất chung trong secrets.env.
+if [ -d "$dir/secrets" ]; then
+  secret=secrets/SIEM_ARCHIVE_SECRET_KEY
+  printf '%s' "$events_secret" >"$dir/$secret.new"
+else
+  secret=secrets.env
+  { cat "$dir/secrets.env"; echo "SIEM_ARCHIVE_SECRET_KEY=$events_secret"; } >"$dir/secrets.env.new"
+fi
 chmod 0644 "$dir/siem.yaml.new"
 # recovery.env đổi tên trước tiên: bị ngắt ở giữa thì khoá đọc đã có chỗ, và lần chạy sau dừng lại thay vì sinh khoá khác.
-for f in recovery.env pgbackrest.conf secrets.env siem.yaml; do mv "$dir/$f.new" "$dir/$f"; done
+for f in recovery.env pgbackrest.conf "$secret" siem.yaml; do mv "$dir/$f.new" "$dir/$f"; done
 
-up="$here/up.sh $dir"
-if [ -e "$dir/siem-go.service" ]; then up="make single-upgrade SINGLE_DIR=$dir"; fi
+if [ -d "$dir/secrets" ]; then
+  up="$dir/siemctl compose up -d --wait && $dir/siemctl compose up -d --force-recreate --no-deps siem-go"
+else
+  up="$here/up.sh $dir"
+  if [ -e "$dir/siem-go.service" ]; then up="make single-upgrade SINGLE_DIR=$dir"; fi
+fi
 cat <<NEXT
 
 Đã khai chỗ lưu. Việc tiếp theo, theo đúng thứ tự:

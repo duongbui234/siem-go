@@ -53,7 +53,62 @@ const (
 	keyOffset         = "SINGLE_PORT_OFFSET"
 	keyNames          = "SINGLE_NAMES"
 	keyIPs            = "SINGLE_IPS"
+	// Ba cổng dưới chỉ ghi khi khác mặc định cộng độ lệch: bản cài tiếp quản từ script mở 8445, 6515, 8087, không theo
+	// một độ lệch chung nào. Không có chúng thì mọi phép đọc dùng cổng mặc định.
+	keySyslogPort = "SINGLE_SYSLOG_PORT"
+	keyWebPort    = "SINGLE_WEB_PORT"
+	keyAdminPort  = "SINGLE_ADMIN_PORT"
+	// keyProfiles là profile Compose đang bật, ví dụ hang-ngay (Vector) hay demo (loggen).
+	keyProfiles = "COMPOSE_PROFILES"
 )
+
+// Profile Compose mà bản cài có thể bật.
+const (
+	profileDaily = "hang-ngay" // Vector đọc journald của máy
+	profileDemo  = "demo"      // loggen gửi log giả, chỉ ở bản thử
+)
+
+// managedKeys là những khoá của compose.env mà siemctl tự đặt. Mọi khoá khác người vận hành thêm (SINGLE_WAL_SECONDS,
+// SINGLE_JOURNAL_EXCLUDE, …) được giữ nguyên qua mọi lần ghi lại.
+var managedKeys = []string{
+	keyProject, keyImage, keyPostgresImage, keySubnet, keyOffset, keyIngestPort, keyPostgresPort, keyClickHouseHTTP,
+	keyClickHouse, keyNames, keyIPs, keySyslogPort, keyWebPort, keyAdminPort,
+}
+
+// portSet là bảy cổng của một bản cài trên máy.
+type portSet struct {
+	ingest, syslog, web, admin, postgres, clickhouseHTTP, clickhouse int
+}
+
+// defaultPorts trả bảy cổng mặc định đã cộng độ lệch.
+func defaultPorts(offset int) portSet {
+	return portSet{
+		ingest: portIngest + offset, syslog: portSyslog + offset, web: portWeb + offset, admin: portAdmin + offset,
+		postgres: portPostgres + offset, clickhouseHTTP: portClickHouseHTTP + offset, clickhouse: portClickHouse + offset,
+	}
+}
+
+// recorded ghép mỗi cổng với khoá của nó trong compose.env, để ghi và đọc cùng một bảng.
+func (p *portSet) recorded() []struct {
+	key    string
+	number *int
+} {
+	return []struct {
+		key    string
+		number *int
+	}{
+		{keyIngestPort, &p.ingest},
+		{keyPostgresPort, &p.postgres},
+		{keyClickHouseHTTP, &p.clickhouseHTTP},
+		{keyClickHouse, &p.clickhouse},
+		{keySyslogPort, &p.syslog},
+		{keyWebPort, &p.web},
+		{keyAdminPort, &p.admin},
+	}
+}
+
+// pair là một dòng TÊN=giá trị của compose.env.
+type pair struct{ key, value string }
 
 // Tên ba service kho và service siem-go trong deploy/single/compose.yaml.
 const (
@@ -61,7 +116,13 @@ const (
 	serviceClickHouse = "clickhouse"
 	servicePostgres   = "postgres"
 	serviceSIEM       = "siem-go"
+	// Hai service của profile: vector (hang-ngay) và loggen (demo).
+	serviceVector = "vector"
+	serviceLoggen = "loggen"
 )
+
+// storeServices là ba kho, những thứ nâng cấp không đụng tới khi thiếu -stores.
+var storeServices = []string{serviceKafka, serviceClickHouse, servicePostgres}
 
 var (
 	// projectName là luật tên dự án của Compose; tên đi vào tên volume, container và đối số lệnh docker.
@@ -79,6 +140,8 @@ type settings struct {
 	image         string
 	postgresImage string
 	offset        int      // cộng vào mọi cổng
+	listen        portSet  // cổng thật, mặc định là base + offset
+	extra         []pair   // khoá của người vận hành trong compose.env, theo tên
 	names         []string // tên máy khác dùng để gọi tới (-name)
 	ips           []string // địa chỉ máy khác dùng để gọi tới (-ip)
 	geoipDownload bool     // siem.yaml mới sinh bật enrich.geoip.download; không ghi vào compose.env
@@ -102,6 +165,7 @@ func resolve(o Options, rec map[string]string, completed bool) (settings, error)
 	if o.PortOffset != nil {
 		s.offset = *o.PortOffset
 	}
+	s.listen = defaultPorts(s.offset)
 	if rec == nil {
 		return s, s.validate()
 	}
@@ -123,6 +187,20 @@ func resolve(o Options, rec map[string]string, completed bool) (settings, error)
 		errs = append(errs, fmt.Errorf("-port-offset %d: this installation was set up with %d", *o.PortOffset, offset))
 	}
 	s.offset = offset
+	s.listen = defaultPorts(offset)
+	for _, p := range s.listen.recorded() {
+		v, ok := rec[p.key]
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("compose.env: %s=%q is not a number", p.key, v))
+			continue
+		}
+		*p.number = n
+	}
+	s.extra = extraPairs(rec)
 	// sameSet so hai danh sách không kể thứ tự và chữ hoa.
 	sameSet := func(a, b []string) bool {
 		norm := func(v []string) []string {
@@ -156,6 +234,44 @@ func resolve(o Options, rec map[string]string, completed bool) (settings, error)
 	return s, errors.Join(errs...)
 }
 
+// extraPairs trả những dòng của bản ghi mà siemctl không quản, theo tên, để ghi lại y nguyên.
+func extraPairs(rec map[string]string) []pair {
+	var out []pair
+	for k, v := range rec {
+		if !slices.Contains(managedKeys, k) {
+			out = append(out, pair{k, v})
+		}
+	}
+	slices.SortFunc(out, func(a, b pair) int { return cmp.Compare(a.key, b.key) })
+	return out
+}
+
+// value trả giá trị của một khoá thêm, rỗng khi không có.
+func (s settings) value(key string) string {
+	for _, p := range s.extra {
+		if p.key == key {
+			return p.value
+		}
+	}
+	return ""
+}
+
+// profiles trả các profile Compose đang bật của bản cài.
+func (s settings) profiles() []string { return splitList(s.value(keyProfiles)) }
+
+// appServices trả các service chạy liên tục ngoài ba kho: siem-go, rồi Vector và loggen nếu profile của chúng bật.
+// Đây là những container nâng cấp thay, còn ba kho thì để yên.
+func (s settings) appServices() []string {
+	services := []string{serviceSIEM}
+	if slices.Contains(s.profiles(), profileDaily) {
+		services = append(services, serviceVector)
+	}
+	if slices.Contains(s.profiles(), profileDemo) {
+		services = append(services, serviceLoggen)
+	}
+	return services
+}
+
 // splitList tách "a,b" thành hai phần tử; chuỗi rỗng là danh sách rỗng chứ không phải một phần tử rỗng.
 func splitList(s string) []string {
 	if s == "" {
@@ -176,6 +292,12 @@ func (s settings) validate() error {
 	}
 	if s.offset < 0 || s.offset > 65535-portClickHouse {
 		errs = append(errs, fmt.Errorf("-port-offset %d: want 0 to %d", s.offset, 65535-portClickHouse))
+	} else {
+		for _, p := range s.listen.recorded() {
+			if *p.number < 1 || *p.number > 65535 {
+				errs = append(errs, fmt.Errorf("%s=%d: not a port number", p.key, *p.number))
+			}
+		}
 	}
 	for _, image := range []string{s.image, s.postgresImage} {
 		if !imageRef.MatchString(image) {
@@ -214,41 +336,41 @@ type port struct {
 	public  bool // nghe mọi địa chỉ khi bản cài mở cho máy khác; false: luôn chỉ loopback
 }
 
-// ports trả mọi cổng của bản cài, đã cộng độ lệch. Kafka không có mặt vì nó không mở cổng nào ra máy.
+// ports trả mọi cổng của bản cài. Kafka không có mặt vì nó không mở cổng nào ra máy.
 func (s settings) ports() []port {
-	all := []port{
-		{"ingest", serviceSIEM, portIngest, true},
-		{"syslog TLS", serviceSIEM, portSyslog, true},
-		{"web", serviceSIEM, portWeb, true},
-		{"quản trị", serviceSIEM, portAdmin, false},
-		{"PostgreSQL", servicePostgres, portPostgres, false},
-		{"ClickHouse HTTP", serviceClickHouse, portClickHouseHTTP, false},
-		{"ClickHouse", serviceClickHouse, portClickHouse, false},
+	return []port{
+		{"ingest", serviceSIEM, s.listen.ingest, true},
+		{"syslog TLS", serviceSIEM, s.listen.syslog, true},
+		{"web", serviceSIEM, s.listen.web, true},
+		{"quản trị", serviceSIEM, s.listen.admin, false},
+		{"PostgreSQL", servicePostgres, s.listen.postgres, false},
+		{"ClickHouse HTTP", serviceClickHouse, s.listen.clickhouseHTTP, false},
+		{"ClickHouse", serviceClickHouse, s.listen.clickhouse, false},
 	}
-	for i := range all {
-		all[i].number += s.offset
-	}
-	return all
 }
 
 // record là nội dung compose.env: bản ghi của lần cài. Không có bí mật.
 func (s settings) record() []byte {
 	var b strings.Builder
 	b.WriteString(composeEnvMark + ". Bản ghi của lần cài: chạy lại thì đọc từ đây. Không có bí mật.\n")
-	for _, kv := range [][2]string{
-		{keyProject, s.project},
-		{keyImage, s.image},
-		{keyPostgresImage, s.postgresImage},
-		{keySubnet, s.subnet},
-		{keyOffset, strconv.Itoa(s.offset)},
-		{keyIngestPort, strconv.Itoa(portIngest + s.offset)},
-		{keyPostgresPort, strconv.Itoa(portPostgres + s.offset)},
-		{keyClickHouseHTTP, strconv.Itoa(portClickHouseHTTP + s.offset)},
-		{keyClickHouse, strconv.Itoa(portClickHouse + s.offset)},
-		{keyNames, strings.Join(s.names, ",")},
-		{keyIPs, strings.Join(s.ips, ",")},
-	} {
-		b.WriteString(kv[0] + "=" + kv[1] + "\n")
+	add := func(k, v string) { b.WriteString(k + "=" + v + "\n") }
+	add(keyProject, s.project)
+	add(keyImage, s.image)
+	add(keyPostgresImage, s.postgresImage)
+	add(keySubnet, s.subnet)
+	add(keyOffset, strconv.Itoa(s.offset))
+	ports, standard := s.listen, defaultPorts(s.offset)
+	def := standard.recorded()
+	for i, p := range ports.recorded() {
+		// Ba cổng không có trong compose.yaml thì chỉ ghi khi khác mặc định: xem keySyslogPort.
+		if optional := p.key == keySyslogPort || p.key == keyWebPort || p.key == keyAdminPort; !optional || *p.number != *def[i].number {
+			add(p.key, strconv.Itoa(*p.number))
+		}
+	}
+	add(keyNames, strings.Join(s.names, ","))
+	add(keyIPs, strings.Join(s.ips, ","))
+	for _, p := range s.extra {
+		add(p.key, p.value)
 	}
 	return []byte(b.String())
 }

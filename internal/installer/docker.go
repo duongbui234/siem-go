@@ -34,6 +34,8 @@ type Docker interface {
 	Volumes(ctx context.Context) ([]string, error)
 	// RunningServices trả tên các service của dự án Compose project đang có container chạy.
 	RunningServices(ctx context.Context, project string) ([]string, error)
+	// ComposeFiles trả các tệp Compose mà container đang chạy của service được dựng từ đó, đọc từ nhãn của nó.
+	ComposeFiles(ctx context.Context, project, service string) ([]string, error)
 	// Compose chạy `docker compose` với đúng đối số và môi trường của call, chặn tới khi nó thoát.
 	Compose(ctx context.Context, call Call) error
 }
@@ -178,6 +180,20 @@ func (c CLI) RunningImage(ctx context.Context, project, service string) (string,
 		return "", nil
 	}
 	return c.output(ctx, "inspect", "--type", "container", "--format", "{{.Image}}", "--", ids[0])
+}
+
+// ComposeFiles đọc nhãn config_files mà Compose gắn lên container: đó là tệp thật đã dựng ra nó, kể cả khi symlink
+// current đã trỏ sang bản khác.
+func (c CLI) ComposeFiles(ctx context.Context, project, service string) ([]string, error) {
+	out, err := c.output(ctx, "ps", "--filter", "label=com.docker.compose.project="+project,
+		"--filter", "label=com.docker.compose.service="+service,
+		"--filter", "label=com.docker.compose.oneoff=False",
+		"--format", `{{.Label "com.docker.compose.project.config_files"}}`)
+	if err != nil {
+		return nil, err
+	}
+	first, _, _ := strings.Cut(out, "\n")
+	return splitList(strings.TrimSpace(first)), nil
 }
 
 // Volumes liệt kê theo tên chứ không lọc nhãn của Compose: volume chép về từ bản sao không mang nhãn.

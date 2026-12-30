@@ -31,6 +31,14 @@ type Options struct {
 	// dụng lúc siem.yaml được sinh, vì tệp đó không bao giờ bị ghi đè.
 	NoGeoIPDownload bool
 	Version         string // phiên bản của siemctl đang chạy; image phải cùng bản
+	// Stores (-stores): cho phép upgrade đổi image của Kafka, ClickHouse, PostgreSQL.
+	Stores bool
+	// Adopt (-adopt): cho phép install tiếp quản bản cài bằng script; WithoutBackup (-without-backup): tiếp quản cả khi
+	// bản đó không khai sao lưu nào.
+	Adopt         bool
+	WithoutBackup bool
+	// Binary là đường dẫn của siemctl đang chạy, để chép vào bin/ của bản cài. Rỗng thì không chép (test).
+	Binary string
 }
 
 // Validate kiểm các cờ đã gõ, trước khi nhìn tới máy hay thư mục cài.
@@ -55,6 +63,8 @@ type Installer struct {
 	completed bool     // bản cài đã xong một lần trước lượt này (có tệp installed); có sau prepare
 	// wroteConfig là lượt này đã sinh siem.yaml, nên bảng tổng kết nhắc lại chuyện GeoIP.
 	wroteConfig bool
+	// unlock nhả khoá thư mục cài; khác nil sau khi lock thành công.
+	unlock func()
 
 	// checkpoint chỉ test đặt: được gọi trước mỗi việc có tác dụng ra ngoài (ghi tệp, lệnh compose), và lỗi nó trả
 	// thay cho việc đó. Nhờ vậy bài thử "bị giết ở bước này rồi chạy lại" không phải giết tiến trình thật.
@@ -69,17 +79,39 @@ func New(opts Options, env []string, machine Machine, docker Docker, out io.Writ
 }
 
 // Run chạy các bước của `siemctl install` theo thứ tự (LLD 11b mục 3.4). Chặn tới khi xong hay ctx huỷ. Chạy lại
-// được sau mọi lỗi: mỗi bước chỉ làm phần còn thiếu. Trả nil chỉ khi một sự kiện thử đã đi hết đường.
+// được sau mọi lỗi: mỗi bước chỉ làm phần còn thiếu. Trả nil chỉ khi một sự kiện thử đã đi hết đường. Thư mục của bản
+// cài bằng script thì đi đường tiếp quản (LLD 13 mục 3.8), và không đổi gì khi thiếu -adopt.
 func (in *Installer) Run(ctx context.Context) (err error) {
 	defer func() {
+		if in.unlock != nil {
+			in.unlock()
+		}
 		// Bị ngắt thì bước đang chạy trả lỗi của riêng nó ("exit status 130" của Docker, "sự kiện thử không đi được"),
 		// nghe như hỏng thật. Nói trước rằng lệnh bị ngắt, giữ nguyên lỗi gốc phía sau.
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("interrupted (%w), run siemctl install again to finish: %w", ctx.Err(), err)
 		}
 	}()
-	if err := in.prepare(); err != nil {
+	dir, err := installDir(in.opts.Dir)
+	if err != nil {
 		return err
+	}
+	script, err := scriptInstall(dir)
+	if err != nil {
+		return err
+	}
+	if script {
+		return in.adopt(ctx, dir)
+	}
+	done, err := in.unfinished(dir)
+	if err != nil || done {
+		return err
+	}
+	if err := in.prepare(dir); err != nil {
+		return err
+	}
+	if in.opts.Adopt && !in.completed {
+		return fmt.Errorf("-adopt: %s holds no installation made by deploy/single/setup.sh, nothing was changed", dir)
 	}
 	if err := in.preflight(ctx); err != nil {
 		return err
@@ -111,6 +143,9 @@ func (in *Installer) Run(ctx context.Context) (err error) {
 	if err := in.smoke(ctx); err != nil {
 		return err
 	}
+	if err := in.writeHostFiles(); err != nil {
+		return err
+	}
 	if err := in.markInstalled(); err != nil {
 		return err
 	}
@@ -118,27 +153,53 @@ func (in *Installer) Run(ctx context.Context) (err error) {
 	return nil
 }
 
-// prepare đọc thư mục cài và chốt lựa chọn, trước mọi phép đo. Không ghi gì. Thư mục của bản cài bằng script bị từ
-// chối ngay ở đây: đo tiếp thì người chạy chỉ thấy "cổng bận" vì chính bản đó đang giữ cổng.
-func (in *Installer) prepare() error {
-	dir, err := filepath.Abs(in.opts.Dir)
+// unfinished nhìn lần nâng cấp hay tiếp quản còn dở trước khi cài: tiếp quản đã thử đạt thì ghi nốt (done = true), nâng
+// cấp đang đổi container thì chỉ `siemctl upgrade` được đụng. Dở ở bước chưa đổi gì thì cài như thường.
+func (in *Installer) unfinished(dir string) (done bool, err error) {
+	p, err := readProgress(dir)
+	if err != nil || !p.Step.pending() {
+		return false, err
+	}
+	switch {
+	case p.Operation == opAdopt && p.Step == stepFinish:
+		release, err := lockDir(dir)
+		if err != nil {
+			return false, err
+		}
+		in.dir, in.unlock = dir, release
+		rec, err := readRecord(dir)
+		if err != nil {
+			return false, err
+		}
+		if in.set, err = resolve(Options{}, rec, false); err != nil {
+			return false, err
+		}
+		in.say("Lần tiếp quản trước đã thử đạt mà chưa ghi xong: ghi nốt.")
+		return true, in.finishAdopt(p)
+	case p.Operation == opUpgrade && (p.Step.changed() || p.Step == stepFinish):
+		return false, fmt.Errorf("an upgrade of %s is unfinished; run: siemctl upgrade -dir %s", dir, dir)
+	}
+	return false, nil
+}
+
+// installDir trả đường tuyệt đối của thư mục cài, từ chối đường dẫn không dùng được trước mọi việc khác.
+func installDir(typed string) (string, error) {
+	dir, err := filepath.Abs(typed)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// compose.yaml ghép đường dẫn này vào cú pháp volume "nguồn:đích".
 	if strings.ContainsAny(dir, ":\n") {
-		return fmt.Errorf("-dir %q: must not contain ':' or a line break", dir)
+		return "", fmt.Errorf("-dir %q: must not contain ':' or a line break", dir)
 	}
 	if root := gitRoot(dir); root != "" {
-		return fmt.Errorf("%s is inside the git tree %s: secrets must never be committed, nothing was changed", dir, root)
+		return "", fmt.Errorf("%s is inside the git tree %s: secrets must never be committed, nothing was changed", dir, root)
 	}
-	script, err := scriptInstall(dir)
-	if err != nil {
-		return err
-	}
-	if script {
-		return fmt.Errorf("%s was set up by deploy/single/setup.sh; taking it over is not built yet (ticket 48), nothing was changed", dir)
-	}
+	return dir, nil
+}
+
+// prepare đọc thư mục cài và chốt lựa chọn, trước mọi phép đo. Không ghi gì.
+func (in *Installer) prepare(dir string) error {
 	rec, err := readRecord(dir)
 	if err != nil {
 		return err
@@ -148,7 +209,8 @@ func (in *Installer) prepare() error {
 		return err
 	}
 	if done != "" && done != in.opts.Version {
-		return fmt.Errorf("%s was installed with %s, this siemctl is %s: that is an upgrade, not an install, nothing was changed", dir, done, in.opts.Version)
+		return fmt.Errorf("%s was installed with %s, this siemctl is %s: that is an upgrade, run: siemctl upgrade -dir %s; nothing was changed",
+			dir, done, in.opts.Version, dir)
 	}
 	set, err := resolve(in.opts, rec, done != "")
 	if err != nil {

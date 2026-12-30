@@ -5,14 +5,15 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/duongbui234/siem-go/internal/installer"
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 )
 
-// `siemctl install` và `siemctl compose`: cài một bản kiểu một máy rồi chạy lệnh quản trị trên nó. Thân nằm ở gói
-// installer; tệp này chỉ đọc cờ và nối máy thật vào.
+// `siemctl install`, `siemctl upgrade` và `siemctl compose`: cài một bản kiểu một máy, đưa nó lên bản mới, rồi chạy
+// lệnh quản trị trên nó. Thân nằm ở gói installer; tệp này chỉ đọc cờ và nối máy thật vào.
 
 // runInstall chạy `siemctl install …`: từ đầu tiên là "timezone" thì khai múi giờ, không có từ con thì cài; args là
 // phần đứng sau "install". Tiến độ ra out, lời báo của timezone ra errOut.
@@ -25,6 +26,9 @@ func runInstall(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	}
 	opts, err := parseInstaller(args, buildinfo.Version())
 	if err != nil {
+		return err
+	}
+	if opts.Binary, err = os.Executable(); err != nil {
 		return err
 	}
 	// Môi trường của người gọi đi vào lệnh docker nguyên vẹn (DOCKER_HOST, context, HOME); bộ cài tự từ chối daemon ở
@@ -51,6 +55,8 @@ func parseInstaller(args []string, version string) (installer.Options, error) {
 	flags.Var(&names, "name", "host name other machines use for this one (repeatable)")
 	flags.Var(&ips, "ip", "IP address other machines use for this one (repeatable)")
 	flags.BoolVar(&o.NoGeoIPDownload, "no-geoip-download", false, "do not download the DB-IP GeoIP databases every month")
+	flags.BoolVar(&o.Adopt, "adopt", false, "take over an installation made by deploy/single/setup.sh")
+	flags.BoolVar(&o.WithoutBackup, "without-backup", false, "take over even though that installation has no off-host backup")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return installer.Options{}, err
 	}
@@ -63,6 +69,32 @@ func parseInstaller(args []string, version string) (installer.Options, error) {
 	o.Names, o.IPs = names, ips
 	if err := o.Validate(); err != nil {
 		return installer.Options{}, &UsageError{Err: err}
+	}
+	return o, nil
+}
+
+// runUpgrade chạy `siemctl upgrade …`: đưa bản cài lên phiên bản của chính siemctl này (LLD 13 mục 3.8).
+func runUpgrade(ctx context.Context, args, env []string, out io.Writer) error {
+	opts, err := parseUpgrade(args, buildinfo.Version())
+	if err != nil {
+		return err
+	}
+	if opts.Binary, err = os.Executable(); err != nil {
+		return err
+	}
+	return installer.New(opts, env, installer.Host{}, installer.CLI{Env: env}, out).Upgrade(ctx)
+}
+
+// parseUpgrade đọc cờ của `siemctl upgrade`. Lỗi là *UsageError.
+func parseUpgrade(args []string, version string) (installer.Options, error) {
+	o := installer.Options{Version: version}
+	flags := newFlags("siemctl upgrade")
+	flags.StringVar(&o.Dir, "dir", defaultInstallDir, "directory of the installation")
+	flags.StringVar(&o.Image, "image", "", "siem-go image of the new version (default siem-go:<version of siemctl>)")
+	flags.StringVar(&o.PostgresImage, "postgres-image", "", "PostgreSQL image (default: the one installed)")
+	flags.BoolVar(&o.Stores, "stores", false, "allow this release to change the Kafka, ClickHouse or PostgreSQL image")
+	if err := parseFlags(flags, args, 0); err != nil {
+		return installer.Options{}, err
 	}
 	return o, nil
 }

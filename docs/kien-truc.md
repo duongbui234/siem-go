@@ -184,9 +184,9 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `contract`  | Mã lỗi công khai của API, `Scope` và hằng của topic `alert`| có          |
 | `loggen`    | Sinh log giả và kịch bản tấn công; gửi qua syslog TLS hay `POST /ingest`                                    | có          |
 | `siemctl`   | Thân của CLI quản trị                                                                                          | có          |
-| `installer` | Thân của `siemctl install`: kiểm máy, dò dữ liệu cũ, rồi dựng bản cài kiểu một máy bằng Docker Compose. Docker và phép đo máy đi qua interface; không nối vào kho, việc cần kho thì chạy `siemctl` trong image | có          |
+| `installer` | Thân của `siemctl install`, `upgrade` và tiếp quản: kiểm máy, dò dữ liệu cũ, dựng bản cài kiểu một máy bằng Docker Compose, đổi bản có quay lui. Docker và phép đo máy đi qua interface; không nối vào kho, việc cần kho thì chạy `siemctl` trong image | có          |
 
-Ngoài `internal/` còn ba gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ), `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn) và `deploy` (`compose.yaml` cùng hai tệp nó gắn, `installer` chép ra thư mục cài).
+Ngoài `internal/` còn ba gói chỉ chứa tệp nhúng và không import gói nào của siem-go: `migrations` (lược đồ), `deploy/collectors` (bốn tệp cấu hình mẫu của collector, `web` hiện chúng ở trang nguồn) và `deploy` (`compose.yaml`, các tệp nó gắn và mẫu unit systemd, `installer` chép ra thư mục cài).
 
 ### 3.3 Chiều phụ thuộc
 

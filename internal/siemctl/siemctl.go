@@ -43,6 +43,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/installer"
 	"github.com/duongbui234/siem-go/internal/notify"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -58,8 +59,10 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
-       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]... [-no-geoip-download]
+       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]... [-no-geoip-download] [-adopt [-without-backup]]
+       siemctl upgrade [-dir path] [-image ref] [-postgres-image ref] [-stores]
        siemctl compose [-dir path] <docker compose arguments>...
+       (put -dir path before any command above to run it on the installation in path)
        siemctl install timezone <name> [-if-unset]
        siemctl source create <name> -parser <parser> [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=false]
        siemctl source update <name> [-parser <parser>] [-tz <timezone>] [-class <class>] [-silent-after <duration>] [-mask=true|false]
@@ -157,13 +160,14 @@ func (e *UsageError) Error() string { return e.Err.Error() }
 // Unwrap cho errors.Is và errors.As nhìn vào lỗi bên trong.
 func (e *UsageError) Unwrap() error { return e.Err }
 
-// ExitCode trả mã thoát: 0 khi nil, 2 khi dùng sai, 3 khi khôi phục thử không chạy được nên chưa kết luận gì, 1 với lỗi khác.
+// ExitCode trả mã thoát: 0 khi nil, 2 khi dùng sai hay khi quay lui của upgrade cũng hỏng (người phải vào xử lý), 3 khi
+// khôi phục thử không chạy được nên chưa kết luận gì, 1 với lỗi khác.
 func ExitCode(err error) int {
 	var u *UsageError
 	switch {
 	case err == nil:
 		return 0
-	case errors.As(err, &u):
+	case errors.As(err, &u), errors.Is(err, installer.ErrRollbackFailed):
 		return 2
 	case errors.Is(err, recovery.ErrNotRun):
 		return notRunCode
@@ -184,6 +188,13 @@ func Run(ctx context.Context, args, env []string, in Stdin, out, errOut io.Write
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "-dir", "--dir":
+			if len(args) < 2 {
+				return &UsageError{Err: errors.New(usage)}
+			}
+			return runInDir(ctx, args[1], args[2:], env, in, out, errOut)
+		case "upgrade":
+			return runUpgrade(ctx, args[1:], env, out)
 		case "migrate":
 			return runMigrate(ctx, args[1:], env, out, errOut)
 		case "source":

@@ -191,8 +191,8 @@ services:
       clickhouse: {condition: service_healthy}
       postgres: {condition: service_healthy}
 
-  # Hai container của bản cài hằng ngày. Có mặt khi compose.env khai COMPOSE_PROFILES=hang-ngay (setup.sh
-  # --hang-ngay). Cả hai phụ thuộc siem-go nên cũng dừng trước nó, và phần chưa gửi vẫn nằm trong journald.
+  # Vector của bản cài hằng ngày, có mặt khi compose.env khai COMPOSE_PROFILES=hang-ngay (setup.sh --hang-ngay).
+  # Nó phụ thuộc siem-go nên dừng trước nó, và phần chưa gửi vẫn nằm trong journald.
   vector:
     <<: *service
     image: timberio/vector:0.64.0-debian@sha256:7082f74b3b403057f75fdde4233a61e91c665b3c94106cd1792b86c2a5042a63
@@ -225,12 +225,14 @@ services:
       siem-go: {condition: service_started}
 
   # Sự kiện sshd giả vào nguồn gia-lap, mặc định mỗi giây một cái, để có thứ chảy đều cả khi máy yên. Kịch bản tấn
-  # công khoảng 6 giờ một lần, không theo nhịp đó, nên luật và cảnh báo cũng được chạy mỗi ngày.
+  # công khoảng 6 giờ một lần, không theo nhịp đó, nên luật và cảnh báo cũng được chạy mỗi ngày. Chỉ ở profile demo
+  # (T-88): bản cài thật không bao giờ bật profile đó. Bản cài script hằng ngày bật cả hai profile (compose.sh), nên
+  # vẫn có nó như trước.
   loggen:
     <<: *service
     image: ${SINGLE_LOGGEN_IMAGE:-siem-go-loggen:local}
     pull_policy: never
-    profiles: [hang-ngay]
+    profiles: [demo]
     network_mode: host
     command:
       - -url=https://127.0.0.1:${SINGLE_INGEST_PORT:-8445}/ingest

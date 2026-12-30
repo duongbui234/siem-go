@@ -64,4 +64,7 @@ env=(--env-file "$dir/compose.env")
 if [ -r "$here/image.env" ]; then env+=(--env-file "$here/image.env"); fi
 env+=(--env-file "$dir/secrets.env")
 if [ -r "$dir/tokens.env" ]; then env+=(--env-file "$dir/tokens.env"); fi
+# Bản hằng ngày của đường cài này vẫn có log giả (loggen ở profile demo từ LLD 13): bật cả hai, vì cờ --profile thay
+# hẳn COMPOSE_PROFILES của compose.env. Bản cài do siemctl quản chỉ bật hang-ngay, nên tiếp quản là loggen dừng.
+if grep -qs '^COMPOSE_PROFILES=hang-ngay$' "$dir/compose.env"; then env+=(--profile hang-ngay --profile demo); fi
 exec docker compose -f "$here/compose.yaml" "${env[@]}" "$@"

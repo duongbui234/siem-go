@@ -244,5 +244,5 @@ fi
 # Mọi đường dẫn đi qua current, là bản triển khai đang dùng, nên lên bản mới không phải sửa các tệp này.
 for unit in siem-go.service siem-go-backup.service siem-go-backup.timer siem-go-restore-verify.service siem-go-restore-verify.timer \
   siem-go-heartbeat-pause.service siem-go-heartbeat-sleep.service; do
-  sed "s|@DIR@|$dir|g; s|@USER@|$(id -un)|g" "$repo/deploy/single/$unit" | write_new "$unit" 0644
+  sed "s|@COMPOSE@|$dir/current/single/compose.sh $dir|g; s|@PAUSE@|$dir/current/single/heartbeat-pause.sh $dir|g; s|@DIR@|$dir|g; s|@USER@|$(id -un)|g" "$repo/deploy/single/$unit" | write_new "$unit" 0644
 done

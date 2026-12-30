@@ -16,7 +16,7 @@ RemainAfterExit=yes
 # Chạy bằng chủ của thư mục cài, không bằng root: nó chỉ cần đọc secrets.env và gọi một địa chỉ.
 User=@USER@
 ExecStart=/bin/true
-ExecStop=@DIR@/current/single/heartbeat-pause.sh @DIR@
+ExecStop=@PAUSE@
 TimeoutStopSec=30
 
 [Install]

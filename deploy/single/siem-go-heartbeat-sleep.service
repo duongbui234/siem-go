@@ -10,7 +10,7 @@ Before=sleep.target
 [Service]
 Type=oneshot
 User=@USER@
-ExecStart=@DIR@/current/single/heartbeat-pause.sh @DIR@
+ExecStart=@PAUSE@
 TimeoutStartSec=20
 
 [Install]

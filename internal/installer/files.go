@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,10 +55,6 @@ var installDirs = []struct {
 	{"certs", 0o755},
 	{"certs/public", 0o755},
 	{"stack", 0o755},
-	{"stack/single", 0o755},
-	{"stack/kafka", 0o755},
-	{"stack/clickhouse", 0o755},
-	{"stack/clickhouse/config.d", 0o755},
 }
 
 // gitRoot trả thư mục gốc của cây git chứa dir, hay rỗng. dir phải là đường tuyệt đối; nó chưa cần tồn tại.
@@ -196,13 +194,13 @@ func readSecret(dir, name string) (string, error) {
 // đi vào đây đã được kiểm (số cổng, tên dự án, dải mạng, UUID), nên không phải thoát ký tự.
 func siemYAML(id uuid.UUID, s settings) []byte {
 	// listen trả địa chỉ nghe của một cổng nhận: mọi địa chỉ khi bản cài mở cho máy khác, không thì chỉ loopback.
-	listen := func(base int) string {
+	listen := func(port int) string {
 		if s.exposed() {
-			return `":` + strconv.Itoa(base+s.offset) + `"`
+			return `":` + strconv.Itoa(port) + `"`
 		}
-		return "127.0.0.1:" + strconv.Itoa(base+s.offset)
+		return "127.0.0.1:" + strconv.Itoa(port)
 	}
-	local := func(base int) string { return "127.0.0.1:" + strconv.Itoa(base+s.offset) }
+	local := func(port int) string { return "127.0.0.1:" + strconv.Itoa(port) }
 	var b strings.Builder
 	fmt.Fprintf(&b, `# Cấu hình bản cài kiểu một máy, do siemctl install sinh. siem-go và siemctl cùng đọc tệp này. Không có bí mật
 # ở đây: chúng nằm ở secrets/. siemctl không bao giờ ghi đè tệp này; sửa xong thì tạo lại container:
@@ -219,13 +217,13 @@ instance: single
 state_dir: /var/lib/siem-go
 admin:
   addr: %s
-`, id, local(portAdmin))
+`, id, local(s.listen.admin))
 	fmt.Fprintf(&b, `kafka:
   brokers: ["%s.10:9092"] # chỉ có trong mạng Compose
 clickhouse:
   addr: ["%s"]
   http_url: http://%s
-`, s.subnet, local(portClickHouse), local(portClickHouseHTTP))
+`, s.subnet, local(s.listen.clickhouse), local(s.listen.clickhouseHTTP))
 	fmt.Fprintf(&b, `ingest:
   http_addr: %s
   syslog_tls_addr: %s
@@ -238,7 +236,7 @@ api:
   tls_key: /run/secrets/ingest.key
 recovery:
   postgres_container: %s-postgres-1
-`, listen(portIngest), listen(portSyslog), listen(portWeb), s.project)
+`, listen(s.listen.ingest), listen(s.listen.syslog), listen(s.listen.web), s.project)
 	fmt.Fprintf(&b, `# Vị trí và nhà mạng của IP: true thì mỗi tháng tải cả tệp DB-IP Lite (CC BY 4.0) từ download.db-ip.com, không
 # địa chỉ nào trong log rời máy. false thì không tải; siemctl content update geoip vẫn tải khi gõ.
 enrich:
@@ -273,20 +271,63 @@ func (in *Installer) writeSiemYAML() error {
 	return nil
 }
 
-// writeStack chép tệp Compose và hai tệp cấu hình của sản phẩm ra stack/. Chúng thuộc về sản phẩm, nên chép đè khi
-// khác; sửa tay sẽ mất.
-func (in *Installer) writeStack() error {
-	return fs.WalkDir(deploy.Stack, ".", func(path string, e fs.DirEntry, err error) error {
+// writeStack chép tệp Compose và các tệp cấu hình của sản phẩm ra một thư mục của bản cài: stack, hay stack.new khi
+// nâng cấp chuẩn bị bản mới cạnh bản đang chạy. Chúng thuộc về sản phẩm, nên chép đè khi khác; sửa tay sẽ mất.
+func (in *Installer) writeStack(stack string) error {
+	files, err := productStack()
+	if err != nil {
+		return err
+	}
+	return in.writeTree(stack, files)
+}
+
+// productStack đọc mọi tệp nhúng của stack, theo đường dẫn tương đối trong đó.
+func productStack() (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := fs.WalkDir(deploy.Stack, ".", func(path string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
 		data, err := deploy.Stack.ReadFile(path)
-		if err != nil {
+		files[path] = data
+		return err
+	})
+	return files, err
+}
+
+// writeTree ghi một cây tệp (đường dẫn dạng "a/b.yaml") dưới thư mục con root của thư mục cài. Quyền 0644, thư mục 0755:
+// container kafka, clickhouse và vector chạy bằng uid của chúng và đọc các tệp này qua bind mount.
+func (in *Installer) writeTree(root string, files map[string][]byte) error {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		rel := root + "/" + path
+		if err := in.makeDir(filepath.Dir(rel), 0o755); err != nil {
 			return err
 		}
-		// 0644: container kafka và clickhouse chạy bằng uid của chúng và đọc hai tệp này qua bind mount.
-		return in.write("stack/"+path, data, 0o644)
-	})
+		if err := in.write(rel, files[path], 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// makeDir tạo thư mục rel (và cha của nó) dưới thư mục cài rồi đặt quyền perm cho đúng nó: umask của người chạy không
+// được làm container mất quyền đọc.
+func (in *Installer) makeDir(rel string, perm fs.FileMode) error {
+	path := filepath.Join(in.dir, rel)
+	info, err := os.Stat(path)
+	if err == nil && info.Mode().Perm() == perm {
+		return nil
+	}
+	if err := in.at("make " + rel); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(path, perm); err != nil {
+		return in.sudoHint(err)
+	}
+	if err := os.Chmod(path, perm); err != nil {
+		return in.sudoHint(err)
+	}
+	return nil
 }
 
 // writeConfig là bước 3 và 4. Bản ghi compose.env viết TRƯỚC mọi thứ sinh theo nó: bị giết giữa chừng thì lần sau
@@ -296,6 +337,11 @@ func (in *Installer) writeConfig() error {
 	if err := in.makeDirs(); err != nil {
 		return err
 	}
+	release, err := lockDir(in.dir)
+	if err != nil {
+		return err
+	}
+	in.unlock = release
 	if err := in.write("compose.env", in.set.record(), 0o644); err != nil {
 		return err
 	}
@@ -308,7 +354,7 @@ func (in *Installer) writeConfig() error {
 	if err := in.writeSiemYAML(); err != nil {
 		return err
 	}
-	return in.writeStack()
+	return in.writeStack("stack")
 }
 
 // sayGeoIP nói bản cài sẽ lấy dữ liệu vị trí và nhà mạng ở đâu, hay không lấy (LLD 11d mục 3.5). Người cài phải biết

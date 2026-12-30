@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,8 @@ type fakeMachine struct {
 	ready   int
 	metrics string
 	asked   []string // mọi URL đã hỏi
+	// follows, khi khác nil, làm /metrics khai phiên bản của image mà container siem-go giả đang chạy.
+	follows *fakeDocker
 }
 
 // goodMachine là máy đủ mọi điều kiện.
@@ -50,6 +53,10 @@ func (m *fakeMachine) HTTPGet(_ context.Context, url string) (int, []byte, error
 		return 0, nil, errors.New("connection refused")
 	}
 	if strings.HasSuffix(url, "/metrics") {
+		if m.follows != nil {
+			version := m.follows.images[strings.TrimPrefix(m.follows.image, "sha256:")]
+			return 200, []byte("siem_build_info{target=\"all\",version=\"" + version + "\"} 1\n"), nil
+		}
 		return 200, []byte(m.metrics), nil
 	}
 	return m.ready, []byte(`{"status":"thu","clickhouse":"down"}`), nil
@@ -97,8 +104,15 @@ type fakeDocker struct {
 	passwords int // số mật khẩu đầu đã cấp
 	tokens    int // số token sự kiện thử đã cấp
 	// stale là container siem-go cũ: "up" không thay được nó.
-	stale string
-	image string // mã image của container siem-go đang chạy
+	stale    string
+	image    string // mã image của container siem-go đang chạy
+	postgres string // mã image của container postgres đang chạy; rỗng là siem-go-postgres:local
+	// composeFiles là tệp mà nhãn của container siem-go nêu (bản cài script).
+	composeFiles []string
+	// unverified: psql trả lời rằng 48 giờ qua không có khôi phục thử nào đạt.
+	unverified bool
+	// dumps đếm số bản dump đã đọc lại được.
+	dumps int
 
 	// noise: lệnh có từ này thì in thứ này ra stdout thay cho bí mật.
 	noise map[string]string
@@ -108,8 +122,15 @@ type fakeDocker struct {
 	fail func(command []string) error
 }
 
-// command trả phần của Args sau các cờ chung mà composeArgs đặt trước: -p, -f, --env-file.
-func command(c Call) []string { return c.Args[6:] }
+// command trả phần của Args sau các cờ chung mà composeStack đặt trước: -p, -f, --env-file, --profile, mỗi cờ một giá
+// trị.
+func command(c Call) []string {
+	i := 0
+	for i+1 < len(c.Args) && slices.Contains([]string{"-p", "-f", "--env-file", "--profile", "--progress"}, c.Args[i]) {
+		i += 2
+	}
+	return c.Args[i:]
+}
 
 // commands trả mọi lệnh compose đã chạy, mỗi lệnh một chuỗi.
 func (d *fakeDocker) commands() []string {
@@ -121,10 +142,18 @@ func (d *fakeDocker) commands() []string {
 }
 
 // Compose ghi lại lời gọi. "up" làm service chạy và sinh volume của nó, như Docker thật, để lần chạy lại thấy dữ liệu
-// của lần trước.
-func (d *fakeDocker) Compose(_ context.Context, call Call) error {
+// của lần trước; "stop" và "rm" làm nó thôi chạy; "exec" trả lời thay pg_dump, pg_restore và psql. Context đã huỷ thì
+// lệnh hỏng ngay như exec.CommandContext thật: thiếu điều này thì bài không bắt được việc quay lui dùng context của
+// người gọi.
+func (d *fakeDocker) Compose(ctx context.Context, call Call) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	d.calls = append(d.calls, call)
 	args := command(call)
+	if len(args) > 2 && args[0] == "--progress" {
+		args = args[2:]
+	}
 	if d.fail != nil {
 		if err := d.fail(args); err != nil {
 			return err
@@ -137,6 +166,11 @@ func (d *fakeDocker) Compose(_ context.Context, call Call) error {
 		}
 	}
 	switch {
+	case args[0] == "exec":
+		return d.exec(call, args)
+	case args[0] == "stop" || args[0] == "rm":
+		d.running = slices.DeleteFunc(d.running, func(s string) bool { return slices.Contains(args, s) })
+		return nil
 	case slices.Contains(args, "first-admin"):
 		if !d.admin || slices.Contains(args, "-reissue") {
 			d.admin = true
@@ -150,32 +184,94 @@ func (d *fakeDocker) Compose(_ context.Context, call Call) error {
 	if args[0] != "up" {
 		return nil
 	}
-	project := call.Args[1]
-	for _, service := range []string{serviceKafka, serviceClickHouse, servicePostgres, serviceSIEM} {
-		if !slices.Contains(args, service) {
-			continue
-		}
-		if !slices.Contains(d.running, service) {
-			d.running = append(d.running, service)
-		}
-		if service == serviceSIEM {
-			d.image = cmp.Or(d.stale, "sha256:"+d.upImage(call))
-		}
-		if volume := project + "_" + service; service != serviceSIEM && !slices.Contains(d.volumes, volume) {
-			d.volumes = append(d.volumes, volume)
-		}
-	}
+	d.up(call, args)
 	return nil
 }
 
-// upImage đọc SINGLE_IMAGE mà lời gọi mang theo, như compose.yaml đọc.
-func (d *fakeDocker) upImage(call Call) string {
-	for _, kv := range call.Env {
-		if v, ok := strings.CutPrefix(kv, keyImage+"="); ok {
-			return v
+// up làm những service được nêu chạy; không nêu service nào là mọi service của bản cài, như Compose.
+func (d *fakeDocker) up(call Call, args []string) {
+	all := []string{serviceKafka, serviceClickHouse, servicePostgres, serviceSIEM, serviceVector, serviceLoggen}
+	var named []string
+	for _, service := range all {
+		if slices.Contains(args, service) {
+			named = append(named, service)
 		}
 	}
-	return ""
+	if len(named) == 0 {
+		named = all[:4]
+		if setting(call, "COMPOSE_PROFILES") == profileDaily {
+			named = append(named, serviceVector)
+		}
+		// Bật cả hai profile (cách chạy bản script): loggen cũng lên.
+		if slices.Contains(call.Args, profileDemo) {
+			named = append(named, serviceLoggen)
+		}
+	}
+	project := call.Args[1]
+	for _, service := range named {
+		if !slices.Contains(d.running, service) {
+			d.running = append(d.running, service)
+		}
+		switch service {
+		case serviceSIEM:
+			d.image = cmp.Or(d.stale, "sha256:"+setting(call, keyImage))
+		case servicePostgres:
+			d.postgres = "sha256:" + setting(call, keyPostgresImage)
+		}
+		if volume := project + "_" + service; slices.Contains(storeServices, service) && !slices.Contains(d.volumes, volume) {
+			d.volumes = append(d.volumes, volume)
+		}
+	}
+}
+
+// exec trả lời ba lệnh mà bộ cài chạy trong container postgres.
+func (d *fakeDocker) exec(call Call, args []string) error {
+	switch {
+	case slices.Contains(args, "pg_dump"):
+		_, err := io.WriteString(call.Stdout, "PGDMP ban dump thu")
+		return err
+	case slices.Contains(args, "pg_restore"):
+		data, err := io.ReadAll(call.Stdin)
+		if err != nil || !strings.HasPrefix(string(data), "PGDMP") {
+			return errors.New("pg_restore: input file does not appear to be a valid archive")
+		}
+		d.dumps++
+		return nil
+	case strings.Contains(args[len(args)-1], "pg_database_size"):
+		_, err := io.WriteString(call.Stdout, "12345678\n")
+		return err
+	case strings.Contains(args[len(args)-1], "restore-verify"):
+		answer := "t\n"
+		if d.unverified {
+			answer = "f\n"
+		}
+		_, err := io.WriteString(call.Stdout, answer)
+		return err
+	}
+	return fmt.Errorf("exec không biết: %v", args)
+}
+
+// setting đọc giá trị mà compose sẽ thấy: môi trường của tiến trình thắng, rồi tới các --env-file, tệp sau thắng.
+func setting(call Call, key string) string {
+	value := ""
+	for i := 0; i+1 < len(call.Args); i++ {
+		if call.Args[i] != "--env-file" {
+			continue
+		}
+		data, err := os.ReadFile(call.Args[i+1])
+		if err != nil {
+			continue
+		}
+		if v, ok := toMap(parseEnvFile(data))[key]; ok {
+			value = v
+		}
+	}
+	for _, kv := range call.Env {
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			value = v
+		}
+	}
+	return value
 }
 
 // ImageID đặt mã image theo tên, đủ để phân biệt hai image.
@@ -183,12 +279,25 @@ func (d *fakeDocker) ImageID(_ context.Context, image string) (string, error) {
 	return "sha256:" + image, nil
 }
 
-// RunningImage trả image của container siem-go, rỗng khi nó không chạy.
-func (d *fakeDocker) RunningImage(context.Context, string, string) (string, error) {
-	if !slices.Contains(d.running, serviceSIEM) {
+// RunningImage trả image của container đang chạy của service, rỗng khi nó không chạy.
+func (d *fakeDocker) RunningImage(_ context.Context, _, service string) (string, error) {
+	switch {
+	case !slices.Contains(d.running, service):
 		return "", nil
+	case service == serviceSIEM:
+		return d.image, nil
+	case service == servicePostgres:
+		return cmp.Or(d.postgres, "sha256:siem-go-postgres:local"), nil
 	}
-	return d.image, nil
+	return "sha256:" + service, nil
+}
+
+// ComposeFiles trả nhãn đã đặt khi siem-go đang chạy.
+func (d *fakeDocker) ComposeFiles(context.Context, string, string) ([]string, error) {
+	if !slices.Contains(d.running, serviceSIEM) {
+		return nil, nil
+	}
+	return slices.Clone(d.composeFiles), nil
 }
 
 // goodDocker là Docker đủ mới, có sẵn hai image đúng phiên bản và chưa có volume nào.

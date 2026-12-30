@@ -9,17 +9,24 @@
 # không dừng: lệnh chạy ngay trước khi máy ngủ, và một nhịp xen vào khoảng đó bật chuông lại (TD-41). KHÔNG gọi nó từ việc
 # tắt siem-go: `docker compose down` phải làm chuông kêu.
 #
-# Khoá API và địa chỉ nhịp đọc từ secrets.env, rồi đi vào curl qua stdin: dòng lệnh thì ai trên máy cũng đọc được.
+# Khoá API và địa chỉ nhịp đọc từ secrets.env (hay thư mục secrets/), rồi đi vào curl qua stdin: dòng lệnh thì ai trên máy cũng đọc được.
 # Chưa khai chuông thì không làm gì. Mã thoát khác 0 khi đã khai chuông mà không tạm dừng được: chuông sẽ kêu.
 set -euo pipefail
 
 dir=${1:?dùng: deploy/single/heartbeat-pause.sh <thư mục cài>}
 
-# value <tên>: giá trị của một dòng TÊN=giá trị trong secrets.env, trống khi không có dòng đó. Không nạp tệp bằng shell. Bỏ
-# một cặp nháy bao ngoài như Docker Compose làm khi đọc cùng tệp, để thứ siem-go chạy được thì script này cũng đọc đúng.
-value() { sed -n "s/^$1=//p" "$dir/secrets.env" | tail -n 1 | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/"; }
+# value <tên>: giá trị của một bí mật, trống khi chưa khai. Bản cài của siemctl cất mỗi bí mật một tệp secrets/<tên>; bản
+# cài bằng script cất một dòng TÊN=giá trị trong secrets.env. Không nạp tệp bằng shell. Với secrets.env thì bỏ một cặp nháy
+# bao ngoài như Docker Compose làm khi đọc cùng tệp, để thứ siem-go chạy được thì script này cũng đọc đúng.
+value() {
+  if [ -d "$dir/secrets" ]; then
+    if [ -r "$dir/secrets/$1" ]; then tr -d '\r\n' <"$dir/secrets/$1"; fi
+    return
+  fi
+  sed -n "s/^$1=//p" "$dir/secrets.env" | tail -n 1 | sed -E "s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/"
+}
 
-[ -r "$dir/secrets.env" ] || { echo "heartbeat-pause: không đọc được $dir/secrets.env" >&2; exit 1; }
+[ -d "$dir/secrets" ] || [ -r "$dir/secrets.env" ] || { echo "heartbeat-pause: không đọc được $dir/secrets.env" >&2; exit 1; }
 url=$(value SIEM_NOTIFY_HEARTBEAT_URL)
 [ -n "$url" ] || exit 0
 key=$(value SINGLE_HEARTBEAT_API_KEY)

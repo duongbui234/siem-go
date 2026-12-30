@@ -31,6 +31,12 @@ func tree(t *testing.T, dir string) []string {
 		if err != nil || e.IsDir() {
 			return err
 		}
+		// Symlink (current của bản cài script) ghi bằng đích của nó.
+		if e.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(path)
+			out = append(out, strings.TrimPrefix(path, dir)+"->"+target)
+			return err
+		}
 		body, err := os.ReadFile(path) //nolint:gosec // G304,G122: cây tạm của chính bài
 		out = append(out, strings.TrimPrefix(path, dir)+"="+string(body))
 		return err

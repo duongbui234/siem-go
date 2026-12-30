@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,25 +72,38 @@ func (in *Installer) firstAdmin(ctx context.Context) (logging.Secret, error) {
 }
 
 // makeSmokeToken tạo nguồn sự kiện thử và token của nó, một lần. Token cất trong secrets/ như mọi bí mật khác; mất tệp
-// thì lần chạy sau tạo token mới, cái cũ vẫn dùng được tới khi bị thu hồi.
+// thì lần chạy sau tạo token mới, cái cũ vẫn dùng được tới khi bị thu hồi. Tệp có mà rỗng là người vận hành đã tắt sự
+// kiện thử định kỳ (bản cài script cho phép), nên giữ nguyên.
 //
 // Nguồn smoke làm bảng nguồn không còn rỗng, mà rỗng là dấu hiệu nối nhầm database (T-33). Ở đây che được: bước 6 vừa
 // buộc mã bản cài của cấu hình, PostgreSQL và ClickHouse phải khớp nhau.
 func (in *Installer) makeSmokeToken(ctx context.Context) error {
 	rel := "secrets/" + smokeTokenName
-	ok, err := in.has(rel)
-	if err != nil || ok {
+	_, err := os.Stat(filepath.Join(in.dir, rel))
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
+	token, err := in.newSmokeToken(ctx)
+	if err != nil {
+		return err
+	}
+	return in.write(rel, []byte(token), 0o600)
+}
+
+// newSmokeToken xin một token mới cho nguồn sự kiện thử (tạo nguồn nếu chưa có).
+func (in *Installer) newSmokeToken(ctx context.Context) (string, error) {
 	out, err := in.capture(ctx, "run", "--rm", "-T", "siemctl", "smoke", "setup")
 	if err != nil {
-		return fmt.Errorf("create the test event source: %w", err)
+		return "", fmt.Errorf("create the test event source: %w", err)
 	}
 	token := strings.TrimSpace(out)
 	if !oneWord.MatchString(token) {
-		return errors.New("create the test event source: `smoke setup` printed no token")
+		return "", errors.New("create the test event source: `smoke setup` printed no token")
 	}
-	return in.write(rel, []byte(token), 0o600)
+	return token, nil
 }
 
 // startSIEM là bước 8: siem-go chạy, sẵn sàng, và ĐÚNG là bản đang cài. Bản cài chưa xong thì tạo lại container dù
@@ -105,21 +121,21 @@ func (in *Installer) startSIEM(ctx context.Context) error {
 	if err := in.compose(ctx, in.out, append(args, serviceSIEM)...); err != nil {
 		return fmt.Errorf("start siem-go: %w", err)
 	}
-	if err := in.waitReady(ctx); err != nil {
+	if err := in.waitReady(ctx, readyTimeout); err != nil {
 		return err
 	}
-	return in.verifyRunning(ctx)
+	return in.verifyRunning(ctx, in.opts.Version)
 }
 
 // adminURL trả địa chỉ của path trên cổng quản trị, cổng chỉ nghe ở máy này.
 func (in *Installer) adminURL(path string) string {
-	return "http://127.0.0.1:" + strconv.Itoa(portAdmin+in.set.offset) + path
+	return "http://127.0.0.1:" + strconv.Itoa(in.set.listen.admin) + path
 }
 
-// waitReady hỏi /readyz tới khi nó trả 200, tối đa readyTimeout. Hỏi từ máy chủ vì image không có shell để tự kiểm.
+// waitReady hỏi /readyz tới khi nó trả 200, tối đa timeout. Hỏi từ máy chủ vì image không có shell để tự kiểm.
 // Hết hạn thì lỗi mang câu trả lời cuối, chỗ siem-go nói hệ nào chưa được.
-func (in *Installer) waitReady(ctx context.Context) error {
-	wait, cancel := context.WithTimeout(ctx, readyTimeout)
+func (in *Installer) waitReady(ctx context.Context, timeout time.Duration) error {
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	last := "no answer"
 	for {
@@ -137,16 +153,16 @@ func (in *Installer) waitReady(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("siem-go is not ready after %s (%s); look at: siemctl compose -dir %s logs siem-go", readyTimeout, last, in.dir)
+			return fmt.Errorf("siem-go is not ready after %s (%s); look at: siemctl compose -dir %s logs siem-go", timeout, last, in.dir)
 		case <-time.After(readyEvery):
 		}
 	}
 }
 
 // verifyRunning đọc lại cái đang chạy thay vì tin lệnh vừa chạy (LLD 11b mục 3.10): container siem-go dùng đúng image
-// đã chọn, và tiến trình trả lời ở cổng quản trị khai đúng phiên bản của siemctl. Sai một trong hai là container cũ
-// còn chạy, hay một tiến trình khác giữ cổng.
-func (in *Installer) verifyRunning(ctx context.Context) error {
+// đã chọn, và tiến trình trả lời ở cổng quản trị khai đúng phiên bản version. Sai một trong hai là container cũ còn
+// chạy, hay một tiến trình khác giữ cổng.
+func (in *Installer) verifyRunning(ctx context.Context, version string) error {
 	want, err := in.docker.ImageID(ctx, in.set.image)
 	if err != nil {
 		return fmt.Errorf("verify the running version: %w", err)
@@ -157,7 +173,7 @@ func (in *Installer) verifyRunning(ctx context.Context) error {
 	}
 	switch {
 	case got == "":
-		return fmt.Errorf("siem-go answered ready but its container is not running: something else holds port %d", portAdmin+in.set.offset)
+		return fmt.Errorf("siem-go answered ready but its container is not running: something else holds port %d", in.set.listen.admin)
 	case got != want:
 		return fmt.Errorf("the running siem-go container uses image %s, not %s of %s: an old container is still up", got, want, in.set.image)
 	}
@@ -168,26 +184,41 @@ func (in *Installer) verifyRunning(ctx context.Context) error {
 	if status != 200 {
 		return fmt.Errorf("verify the running version: /metrics answered HTTP %d", status)
 	}
-	line := `siem_build_info{target="all",version="` + in.opts.Version + `"} 1`
+	line := `siem_build_info{target="all",version="` + version + `"} 1`
 	found := "no siem_build_info line"
 	for l := range strings.Lines(string(body)) {
 		l = strings.TrimSpace(l)
 		if l == line {
-			in.say("  đang chạy đúng bản " + in.opts.Version)
+			in.say("  đang chạy đúng bản " + version)
 			return nil
 		}
 		if strings.HasPrefix(l, "siem_build_info{") {
 			found = l
 		}
 	}
-	return fmt.Errorf("port %d is not answered by version %s: %s", portAdmin+in.set.offset, in.opts.Version, found)
+	return fmt.Errorf("port %d is not answered by version %s: %s", in.set.listen.admin, version, found)
 }
 
-// smoke là bước 9: một dòng log đi từ cửa nhận tới khi tìm thấy được và làm luật thử kêu. Bỏ chặng báo tin vì bản mới
-// chưa có kênh nào.
+// smoke là bước 9: một dòng log đi từ cửa nhận tới khi tìm thấy được và làm luật thử kêu. Bỏ chặng báo tin: bản mới
+// chưa có kênh nào, còn nâng cấp và tiếp quản không được gửi tin giả cho người đang dùng. Token rỗng (người vận hành đã
+// tắt sự kiện thử định kỳ) thì xin một token chỉ cho lượt này, truyền qua môi trường và không ghi ra đĩa.
 func (in *Installer) smoke(ctx context.Context) error {
+	var extra []string
+	data, err := os.ReadFile(filepath.Join(in.dir, "secrets", smokeTokenName)) //nolint:gosec // G304: tệp của chính bản cài
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	case err == nil && len(bytes.TrimSpace(data)) == 0:
+		token, err := in.newSmokeToken(ctx)
+		if err != nil {
+			return err
+		}
+		extra = []string{smokeTokenName + "=" + token}
+	}
 	in.say("Sự kiện thử: gửi một dòng log rồi đi theo nó")
-	if err := in.compose(ctx, in.out, "run", "--rm", "-T", "siemctl", "smoke", "-config", "/etc/siem-go/siem.yaml", "-no-notify"); err != nil {
+	err = in.runCompose(ctx, ownStack(in.env, in.dir, in.set, "stack"), stackCall{stdout: in.out, extraEnv: extra},
+		"run", "--rm", "-T", "siemctl", "smoke", "-config", "/etc/siem-go/siem.yaml", "-no-notify")
+	if err != nil {
 		return fmt.Errorf("the test event did not make it through, so the installation is not complete: %w", err)
 	}
 	return nil
@@ -198,13 +229,18 @@ func (in *Installer) markInstalled() error {
 	if in.completed {
 		return nil
 	}
-	return in.write(installedFile, []byte(in.opts.Version+"\n"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+	return in.write(installedFile, installedMark(in.opts.Version), 0o644)
+}
+
+// installedMark là nội dung tệp installed: phiên bản, rồi giờ.
+func installedMark(version string) []byte {
+	return []byte(version + "\n" + time.Now().UTC().Format(time.RFC3339) + "\n")
 }
 
 // webAddresses trả các địa chỉ mở web: loopback khi bản cài không mở cho máy khác, không thì mọi tên và địa chỉ đã
 // khai.
 func (in *Installer) webAddresses() []string {
-	port := strconv.Itoa(portWeb + in.set.offset)
+	port := strconv.Itoa(in.set.listen.web)
 	hosts := append(append([]string{}, in.set.names...), in.set.ips...)
 	if len(hosts) == 0 {
 		hosts = []string{"127.0.0.1"}
@@ -217,7 +253,8 @@ func (in *Installer) webAddresses() []string {
 
 // summary là bước 10: nói đã được gì, chưa được gì, và việc tiếp theo.
 func (in *Installer) summary() {
-	siemctl := "siemctl compose -dir " + in.dir + " run --rm siemctl "
+	// Lệnh bọc của bản cài: nó tự chạy lệnh trong container và đúng bản siemctl của bản cài này.
+	siemctl := filepath.Join(in.dir, hostWrapper) + " "
 	in.say("")
 	in.say("Đã cài xong siem-go " + in.opts.Version + ". Một sự kiện thử đã đi từ cửa nhận tới cảnh báo.")
 	for _, address := range in.webAddresses() {
@@ -232,7 +269,11 @@ func (in *Installer) summary() {
 		in.sayGeoIP()
 	}
 	in.say("")
-	in.say("Bản cài này không chịu được mất máy, và CHƯA có sao lưu nào: hỏng đĩa là mất hết.")
+	in.say("Bản cài này không chịu được mất máy, và CHƯA có sao lưu nào: hỏng đĩa là mất hết. Khai chỗ lưu ngoài máy:")
+	in.say("  deploy/single/storage.sh " + in.dir + ", rồi bật sao lưu định kỳ:")
+	for _, line := range in.unitHint() {
+		in.say("  " + line)
+	}
 	in.say("Việc tiếp:")
 	in.say("  1. Nguồn log đầu tiên:  " + siemctl + "source create <tên> -parser sshd -tz " + zoneOrBlank(in.machine.TimeZone()))
 	in.say("                          " + siemctl + "token create <tên>")

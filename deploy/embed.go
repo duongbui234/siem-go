@@ -6,8 +6,15 @@ package deploy
 
 import "embed"
 
-// Stack là tệp Compose của kiểu một máy cùng hai tệp cấu hình mà nó gắn bằng đường dẫn tương đối ("../kafka",
-// "../clickhouse"). Đường dẫn trong FS giữ đúng hình cây của deploy/, nên chép nguyên cây ra là Compose chạy được.
+// Stack là tệp Compose của kiểu một máy, các tệp cấu hình mà nó gắn bằng đường dẫn tương đối ("../kafka",
+// "../clickhouse", "./vector.yaml") và tệp Compose của khôi phục thử. Đường dẫn trong FS giữ đúng hình cây của deploy/,
+// nên chép nguyên cây ra là Compose chạy được.
 //
-//go:embed single/compose.yaml kafka/log4j2.yaml clickhouse/config.d/siem.xml
+//go:embed single/compose.yaml single/vector.yaml single/verify.compose.yaml single/heartbeat-pause.sh kafka/log4j2.yaml clickhouse/config.d/siem.xml
 var Stack embed.FS
+
+// Units là mẫu unit systemd của một bản cài (dịch vụ, sao lưu, khôi phục thử, tạm dừng chuông canh). Người ghi ra đĩa
+// điền @DIR@, @USER@, @COMPOSE@, @PAUSE@.
+//
+//go:embed single/*.service single/*.timer
+var Units embed.FS
