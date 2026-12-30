@@ -79,6 +79,32 @@ jobs:
       - name: make rules-check
         run: make rules-check
 
+  # Luật Sigma đã dịch chạy trên bộ mẫu thật của SigmaHQ và phải khớp content/sigma/verified.yaml (LLD 13 mục 3.4):
+  # danh sách đó mở cổng rời nháp, nên nó sai thì CI đỏ. Bài tải bộ mẫu theo commit đã ghim, kiểm SHA-256, không cần lab.
+  sigma:
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache-dependency-path: go.sum
+
+      - name: make sigma-verify
+        run: make sigma-verify
+
   # Test integration (build tag `integration`) trên lab Compose dựng ngay trên runner, giống
   # máy dev. Tách khỏi `check` để lỗi hạ tầng không che lỗi lint.
   integration:

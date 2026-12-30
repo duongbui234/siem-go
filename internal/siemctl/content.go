@@ -13,15 +13,25 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/egress"
 )
 
-// `siemctl content update geoip`: tải tệp DB-IP ngay, một lượt (LLD 11d mục 6.2).
+// `siemctl content report` đo việc dịch kho Sigma đi kèm (LLD 13 mục 3.4); `siemctl content update geoip` tải tệp DB-IP
+// ngay, một lượt (LLD 11d mục 6.2).
 
-// runContent chạy `siemctl content update geoip [-config path] [-force]`; args là phần đứng sau "content". Không nối vào
-// kho nào: chỉ cần cấu hình và đường ra mạng. Chạy được cả khi enrich.geoip.download tắt, vì người gõ lệnh là người quyết.
-// Mỗi tệp một dòng ra out; một tệp hỏng là lệnh hỏng (mã thoát 1), tệp trên đĩa giữ nguyên.
+// runContent chạy `siemctl content report|update`; args là phần đứng sau "content".
 func runContent(ctx context.Context, args, env []string, out, errOut io.Writer) error {
-	if len(args) < 2 || args[0] != "update" || args[1] != "geoip" {
+	switch {
+	case len(args) == 1 && args[0] == "report":
+		return reportLibrary(out)
+	case len(args) >= 2 && args[0] == "update" && args[1] == "geoip":
+		return updateGeoIP(ctx, args, env, out, errOut)
+	default:
 		return &UsageError{Err: errors.New(usage)}
 	}
+}
+
+// updateGeoIP chạy `siemctl content update geoip [-config path] [-force]`; args là phần đứng sau "content". Không nối vào
+// kho nào: chỉ cần cấu hình và đường ra mạng. Chạy được cả khi enrich.geoip.download tắt, vì người gõ lệnh là người quyết.
+// Mỗi tệp một dòng ra out; một tệp hỏng là lệnh hỏng (mã thoát 1), tệp trên đĩa giữ nguyên.
+func updateGeoIP(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	flags := newFlags("siemctl content update geoip")
 	path := flags.String("config", "", "path to the YAML config file")
 	force := flags.Bool("force", false, "download this month's files again, even when they are already there")

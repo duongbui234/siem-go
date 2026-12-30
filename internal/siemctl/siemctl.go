@@ -109,6 +109,7 @@ const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
        siemctl backup keygen [-classic]
        siemctl restore verify [-config path] [-last]
        siemctl issues [-all]
+       siemctl content report
        siemctl content update geoip [-config path] [-force]
        siemctl notify add <name> -kind email -target <address> -server <host:port> [-user <login>] [-from <address>] [-min-severity <n>] [-urgent-only]
        siemctl notify add <name> -kind telegram -target <chat id> [-min-severity <n>] [-urgent-only]

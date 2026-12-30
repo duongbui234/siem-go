@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -36,8 +37,10 @@ const (
 	maxSamples   = 20
 	maxRequires  = 10
 	maxNoteRunes = 500
-	minCooldown  = time.Minute
-	maxCooldown  = 24 * time.Hour
+	// MaxReferenceRunes là trần của khoá reference, bằng cột siem.alerts.rule_reference (ADR-0058).
+	MaxReferenceRunes = 500
+	minCooldown       = time.Minute
+	maxCooldown       = 24 * time.Hour
 	// defaultCooldown là thời gian nguội khi tệp không khai cooldown (ADR-0034).
 	defaultCooldown = time.Hour
 	// defaultWait là thời gian chờ sau khi cửa sổ đóng, cho luật "ít hơn N" không khai wait; maxWait là trần của nó.
@@ -89,6 +92,9 @@ type Rule struct {
 	Author string        // khoá author; rỗng khi không khai. Người thật của mỗi phiên bản nằm trong bảng
 	// License là mã SPDX của khoá license; rỗng khi không khai. Luật đi kèm repo bắt buộc có (F-22).
 	License string
+	// Reference là khoá reference: liên kết https tới bản gốc của luật, rỗng khi không khai. Luật lấy từ kho Sigma mang nó
+	// và Author để cảnh báo ghi công được (ADR-0058, DRL 1.1).
+	Reference string
 	// Cooldown là thời gian nguội sau một cảnh báo của cùng thực thể; 0 là tắt, mặc định 60 phút.
 	Cooldown time.Duration
 	// Wait chỉ có nghĩa khi WaitsForClose: cửa sổ đóng xong còn chờ chừng này rồi mới tính, để log tới muộn kịp vào kho.
@@ -179,8 +185,8 @@ var scheduleKeys = []string{"every", "step", "wait"}
 
 // optionalKeys là các khoá được bỏ.
 var optionalKeys = []string{
-	"author", "cooldown", "ignore_when", "kind", "license", "requires", "step", "suspicious_when", "technique", testTablesKey,
-	"tests", "wait",
+	"author", "cooldown", "ignore_when", "kind", "license", "reference", "requires", "step", "suspicious_when", "technique",
+	testTablesKey, "tests", "wait",
 }
 
 // laterKeys là khoá mà ADR-0034 có nói nhưng chưa chạy. Báo riêng để người viết biết nó chưa có tác
@@ -610,10 +616,26 @@ func (r *Rule) set(key string, v *yaml.Node) error {
 			return fmt.Errorf("must be at most %d characters without control characters", maxNameRunes)
 		}
 		r.Author = s
+	case "reference":
+		if !validReference(s) {
+			return fmt.Errorf("must be an https URL of at most %d characters", MaxReferenceRunes)
+		}
+		r.Reference = s
 	case "query":
 		return r.setQuery(s)
 	}
 	return nil
+}
+
+// validReference báo s là một URL https có tên máy, không dài quá trần, không khoảng trắng hay ký tự điều khiển. Chỉ https:
+// liên kết này đi vào trang cảnh báo và tin báo, nơi người trực bấm vào, nên lược đồ như javascript: phải bị từ chối ngay
+// ở tệp luật.
+func validReference(s string) bool {
+	if utf8.RuneCountInString(s) > MaxReferenceRunes || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
 // setRequires đặt khoá requires: danh sách tên trường của sự kiện, không lặp.

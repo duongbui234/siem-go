@@ -1,0 +1,14 @@
+# Bản SigmaHQ mà siem-go mang theo (LLD 13 mục 3.4, ADR-0058). rules.zip dựng lại bằng `make sigma-pin`; mã những luật
+# đã kêu trên mẫu thật nằm ở verified.yaml. Luật trong rules.zip là của các tác giả SigmaHQ, theo Detection Rule License
+# 1.1: phát lại phải giữ tên tác giả, liên kết tới luật và giấy phép, và thông báo sinh từ luật phải mang tên tác giả.
+license: DRL-1.1
+license_url: https://github.com/SigmaHQ/Detection-Rule-License/blob/main/LICENSE.Detection.Rules.md
+repository: https://github.com/SigmaHQ/sigma
+release: r2026-07-01
+commit: 552f3fee420ef232a8e5790c4fae591847e32347
+archive_sha256: eea217c0b05ee1571cca2efaf25cb13512520e2f5e6cab87478b4bf5e001bd81
+zip_sha256: d0577c6ed3f5ea84a8d6d910ad51e6e70fb8e726d787ce814389a647c5faca54
+# Bộ mẫu thật (regression_data) không đóng kèm: giấy phép của mẫu chưa ghi rõ (phép thử 5). `make sigma-verify` tải nó
+# theo commit này, mới hơn thẻ của luật nên nhiều mẫu hơn.
+samples_commit: 3b29ab93e43211d97a901401408be1cbb7be4576
+samples_sha256: 022d94d7b75435cc32bc182fe862cfeb01e1a48519eee20d601d8583204c68d8

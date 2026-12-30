@@ -20,13 +20,16 @@ var allowedLicenses = map[string]bool{
 }
 
 // checkLicense kiểm một tệp của thư mục content, đường dẫn name tính từ gốc fsys. Tệp YAML phải khai khoá license trong
-// danh sách; dòng mẫu của parser dùng chung giấy phép với parser cùng tên; mã Go và tài liệu không phải nội dung. Loại tệp
-// khác là lỗi: thêm một loại thì phải nói trước giấy phép của nó khai ở đâu.
+// danh sách; dòng mẫu của parser dùng chung giấy phép với parser cùng tên; zip luật Sigma mang giấy phép của pin.yaml cạnh
+// nó; mã Go và tài liệu không phải nội dung. Loại tệp khác là lỗi: thêm một loại thì phải nói trước giấy phép của nó khai ở
+// đâu.
 func checkLicense(fsys fs.FS, name string) error {
 	dir, file := path.Split(name)
 	switch {
 	case path.Ext(file) == ".go" || path.Ext(file) == ".md":
 		return nil
+	case name == "sigma/rules.zip":
+		return checkLicense(fsys, "sigma/pin.yaml")
 	case dir == "parsers/samples/" && path.Ext(file) == ".ndjson":
 		parser := "parsers/" + strings.TrimSuffix(file, ".ndjson") + ".yaml"
 		if _, err := fs.Stat(fsys, parser); err != nil {
@@ -92,12 +95,16 @@ func TestCheckLicense(t *testing.T) {
 		"lookups/ip.csv":           {Data: []byte("10.0.0.1\n")},
 		"dashboards/README.md":     {Data: []byte("# trang\n")},
 		"content.go":               {Data: []byte("package content\n")},
+		"sigma/rules.zip":          {Data: []byte("PK")},
+		"sigma/pin.yaml":           {Data: []byte("license: DRL-1.1\n")},
+		"khac/rules.zip":           {Data: []byte("PK")},
 	}
 	for name, want := range map[string]string{
 		"rules/dung.yaml": "", "parsers/x.yaml": "", "parsers/samples/x.ndjson": "", "dashboards/README.md": "", "content.go": "",
 		"rules/thieu.yaml": `license "" is not one`, "rules/agpl.yaml": `license "AGPL-3.0"`, "rules/long-trong.yaml": `license ""`,
 		"rules/hong.yaml": "yaml:", "parsers/samples/y.ndjson": "parsers/y.yaml, which is missing",
-		"lookups/ip.csv": "say where a file of this kind",
+		"lookups/ip.csv": "say where a file of this kind", "khac/rules.zip": "say where a file of this kind",
+		"sigma/rules.zip": "", "sigma/pin.yaml": "",
 	} {
 		err := checkLicense(fsys, name)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

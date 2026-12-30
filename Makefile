@@ -117,6 +117,24 @@ rules-check: ## Mẫu của luật đi kèm qua parser thật, phá parser (F-21
 	$(GO) test -count=1 -run '^TestRules_' ./internal/rulesample/
 	$(GO) test -count=1 -v -run '^TestScenarios_Report$$' ./internal/rulesample/
 
+# Kho luật Sigma đi kèm (LLD 13 mục 3.4). content-report đo việc dịch cả kho đã ghim; sigma-verify tải bộ mẫu thật của
+# SigmaHQ (cần mạng, không chép vào repo) và đòi content/sigma/verified.yaml đúng; sigma-pin dựng lại rules.zip.
+.PHONY: content-report
+content-report: ## Dịch cả kho Sigma đã ghim: dịch được N trên M và từng lý do
+	$(GO) run ./cmd/siemctl content report
+
+.PHONY: sigma-verify
+sigma-verify: ## Luật đã dịch chạy trên mẫu thật của SigmaHQ, so với content/sigma/verified.yaml (tải 13 MB)
+	scripts/sigma-verify.sh
+
+.PHONY: sigma-verify-update
+sigma-verify-update: ## Như sigma-verify nhưng viết lại content/sigma/verified.yaml
+	scripts/sigma-verify.sh -update
+
+.PHONY: sigma-pin
+sigma-pin: ## Dựng lại content/sigma/rules.zip từ bản SigmaHQ ghim trong pin.yaml (cần mạng)
+	scripts/sigma-pin.sh
+
 .PHONY: toolchain-check
 toolchain-check: ## Phiên bản Go đi cùng nhau và còn được hỗ trợ
 	scripts/toolchain-check.sh

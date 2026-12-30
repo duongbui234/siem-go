@@ -48,6 +48,12 @@ type Rule struct {
 	Techniques []string
 	YAML       []byte   // tệp luật siem-go: realtime, mode draft
 	Notes      []string // chỗ luật dịch khớp khác bản gốc hay thiếu dữ liệu, bằng tiếng Việt
+	// Reference là liên kết tới tệp luật gốc mà DRL 1.1 đòi giữ; kho điền nó (Load), Translate để rỗng.
+	Reference string
+	LogSource string // logsource của luật gốc, như "product=windows category=process_creation"
+	// Passthrough báo tên trường của luật không được máy kiểm: mục của bảng nhận mọi tên, nên một tên sai cho luật không
+	// bao giờ kêu.
+	Passthrough bool
 }
 
 // Reason là mã của một lý do không dịch. Danh sách đóng, để báo cáo cộng được.
@@ -75,6 +81,10 @@ const (
 	ReasonNeverMatches         Reason = "never_matches"          // không sự kiện nào thoả được
 	ReasonMatchesEverything    Reason = "matches_everything"     // phần detection luôn đúng: luật sẽ kêu cả loại log
 	ReasonQueryRejected        Reason = "query_rejected"         // query từ chối câu vừa sinh: lỗi của bộ dịch
+	// Ba lý do của riêng kho (Load), cho tệp mà Translate không nhận là một luật.
+	ReasonTooLarge    Reason = "too_large"    // tệp quá 64 KiB, không đọc quá trần
+	ReasonUnreadable  Reason = "unreadable"   // YAML hỏng hay không phải một luật
+	ReasonDuplicateID Reason = "duplicate_id" // hai tệp cùng id: tệp sau bị bỏ
 )
 
 // Skip là lỗi của một luật đọc được mà không dịch được.
@@ -105,36 +115,48 @@ var severities = map[string]string{
 // Translate dịch một luật Sigma. Lỗi là *Skip khi luật đọc được mà không dịch được; lỗi khác là doc không phải một luật
 // Sigma (quá 64 KiB, YAML hỏng, không phải đối tượng khoá và giá trị). Kết quả chỉ phụ thuộc doc và sources.
 func Translate(doc []byte, sources Sources) (Rule, error) {
+	rule, _, err := translate(doc, sources, "")
+	return rule, err
+}
+
+// translate là thân của Translate, thêm hai thứ kho cần: reference ghi vào tệp luật, và logsource đọc được của luật
+// (rỗng khi chưa đọc tới), kể cả khi không dịch, để báo cáo đếm theo loại log.
+func translate(doc []byte, sources Sources, reference string) (Rule, logSource, error) {
+	var from logSource
 	root, err := readRule(doc)
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, from, err
+	}
+	if n := root["logsource"]; n != nil {
+		_ = n.Decode(&from) // hỏng thì sourceOf dưới đây gọi đúng tên lỗi; ở đây chỉ để đếm
 	}
 	if _, ok := root["correlation"]; ok {
-		return Rule{}, skipf(ReasonCorrelation, "correlation rules are not translated")
+		return Rule{}, from, skipf(ReasonCorrelation, "correlation rules are not translated")
 	}
 	src, err := sourceOf(root["logsource"], sources)
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, from, err
 	}
 	rule, file, err := metadata(root)
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, from, err
 	}
 	t := &translator{src: src, terms: maxTerms, notes: &rule.Notes}
 	body, err := t.detection(root["detection"])
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, from, err
 	}
 	rule.Query, err = buildQuery(src, body)
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, from, err
 	}
 	rule.Notes = unique(rule.Notes)
-	file.Query, file.Entity = rule.Query, src.Entity
+	rule.Reference, rule.LogSource, rule.Passthrough = reference, src.LogSource.String(), src.Passthrough
+	file.Query, file.Entity, file.Reference = rule.Query, src.Entity, reference
 	if rule.YAML, err = yaml.Marshal(file); err != nil {
-		return Rule{}, fmt.Errorf("sigma: write rule file: %w", err)
+		return Rule{}, from, fmt.Errorf("sigma: write rule file: %w", err)
 	}
-	return rule, nil
+	return rule, from, nil
 }
 
 // buildQuery ghép bộ lọc của loại log với phần detection đã dịch, rồi đòi query biên dịch được. Lỗi là *Skip.
@@ -267,6 +289,7 @@ type ruleFile struct {
 	Name       string   `yaml:"name"`
 	Author     string   `yaml:"author,omitempty"`
 	License    string   `yaml:"license"`
+	Reference  string   `yaml:"reference,omitempty"`
 	Severity   string   `yaml:"severity"`
 	Mode       string   `yaml:"mode"`
 	Kind       string   `yaml:"kind"`

@@ -10,6 +10,8 @@
 
 **Thay đổi 30/12/2026:** bản đầu.
 
+**Thay đổi 30/12/2026 (ticket 44):** mục 3.4 viết lại theo mã.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -276,21 +278,26 @@ Ticket 43 cũng thêm trường tìm `query.hostname` (cột `dns_query`, ADR-00
 ### 3.4 Ghim SigmaHQ, báo cáo, mẫu trong CI (ticket 44)
 
 ```text
-content/sigma/rules.zip      rules/, rules-emerging-threats/, rules-threat-hunting/, LICENSE (khoảng 3,9 MB)
-content/sigma/pin.yaml       license: DRL-1.1; thẻ và SHA-256 của luật; commit và SHA-256 của mẫu
-content/sigma/verified.yaml  license: MIT; mã những luật đã kêu trên mẫu thật của SigmaHQ
-scripts/sigma-pin.sh         dựng lại zip, thứ tự và mtime cố định, nên chạy lại ra đúng từng byte
+content/sigma/rules.zip      rules/, rules-emerging-threats/, rules-threat-hunting/, LICENSE (khoảng 3,6 MB)
+content/sigma/pin.yaml       DRL-1.1; kho, thẻ, commit và SHA-256 của luật; SHA-256 của zip; commit và SHA-256 của mẫu
+content/sigma/verified.yaml  MIT; commit của mẫu, số luật đã thử, mã những luật đã kêu
+content/sigma.go             //go:embed ba tệp trên
+scripts/sigma-pin.sh         dựng lại zip, thứ tự và mtime cố định, nên chạy lại ra đúng từng byte (make sigma-pin)
+scripts/sigma-verify.sh      tải mẫu theo commit, kiểm SHA-256, chạy phép thử (make sigma-verify, sigma-verify-update)
 ```
 
 `TestContent_License_F22` chỉ nhận `.yaml`, `.go`, `.md` và mẫu parser. Ticket 44 thêm một nhánh: `sigma/rules.zip` mang giấy phép của `sigma/pin.yaml`. Mỗi lần ghim lại thêm khoảng 4 MB vào lịch sử Git.
 
-- `sigma.Load(fsys, sources) (*Catalog, error)` đọc zip bằng `archive/zip` trong bộ nhớ (không giải ra đĩa) và dịch mọi luật. Chạy **một lần trong tiến trình, khi có người cần** (`sync.Once`); đo 1.402 luật hết 0,49 giây và khoảng 5 MB. Build vẫn không cần mạng, và không có tệp sinh ra để lệch.
-- `make content-report` chạy `siemctl content report`: theo từng loại log in "dịch được N trên M", tổng trên mọi luật, và đếm từng `Reason`. **M** là số luật có loại log nằm trong `logsources.yaml`. N/M dưới 80% thì một test Go đỏ. Số luật "qua thẳng" được in riêng là chưa kiểm trường.
-- `make sigma-verify` (một job CI riêng): tải zip mẫu theo commit đã ghim, kiểm SHA-256, chuyển từng sự kiện JSON thành XML một dòng, chạy qua `rulesample.Run`, so danh sách luật đã kêu với `verified.yaml`. Khác thì đỏ. Không chép mẫu vào repo (giấy phép không rõ, phép thử 5).
-- Một test của ticket 44 kiểm chéo `logsources.yaml` với `Program.Schema()`: trường nào bảng dịch dùng mà parser không khai thì đỏ.
+- `sigma.Load(fsys, sources) (*Catalog, error)` đọc zip bằng `archive/zip` trong bộ nhớ (không giải ra đĩa) và dịch mọi luật. Người gọi chạy nó **một lần, khi có người cần**; cả kho 3.749 tệp mất khoảng một giây. Một tệp quá 64 KiB, hỏng hay trùng mã thì bỏ riêng tệp đó (`too_large`, `unreadable`, `duplicate_id`); `Load` chỉ lỗi khi chính kho hỏng (thiếu tệp, YAML sai, zip quá 16 MiB hay quá 10.000 mục). `driver_load_win_vuln_drivers.yml` là tệp quá trần của bản ghim (TD-109).
+- `Rule` thêm `Reference` (liên kết tới tệp gốc ở đúng commit đã ghim), `LogSource` và `Passthrough` (tên trường lấy qua thẳng, máy chưa kiểm).
+- `make content-report` chạy `siemctl content report`: theo từng loại log in "dịch được N trên M" và từng `Reason`, tổng trên mọi luật, số luật "qua thẳng", và số kêu đúng trên mẫu. **M** là số luật có loại log nằm trong `logsources.yaml`. N/M dưới 80% thì `TestSigma_EightyPercent` đỏ.
+- `make sigma-verify` (job CI `sigma`): tải zip mẫu theo commit đã ghim, chuyển từng sự kiện JSON thành XML một dòng, chạy qua `rulesample.Run` với parser Windows, so danh sách luật đã kêu với `verified.yaml`. Khác thì đỏ; dưới 100 luật có mẫu cũng đỏ. Test mang build tag `sigmaverify`, nên `go test ./...` không cần mạng. Không chép mẫu vào repo (giấy phép không rõ, phép thử 5). Mẫu ghim ở commit mới hơn thẻ của luật nên có nhiều mẫu hơn.
+- `TestLogsources_FieldsDeclaredByParsers` đối chiếu `logsources.yaml` với `Program.Schema()` của parser đi kèm: mọi trường của siem-go (không phải `unmapped.*`) mà bảng trỏ tới phải được một ca cùng lớp khai; với loại log có ca riêng, mọi tên trong danh sách đóng phải được ca đó khai hoặc nằm trong `noSample` của test. Tên trong `noSample` và luật "qua thẳng" là phần **máy không kiểm được**, vì schema của parser chỉ biết trường đã thấy trong mẫu.
 - Mọi luật đã dịch phải qua `detect.Parse`; test nằm ở `rulesample` vì nó biết cả `detect` lẫn `normalize`.
 
 Luật trong kho **không** phải "luật đi kèm" của F-21: chúng không có mẫu trong repo và một phần không có mã ATT&CK. Thay vào đó chúng ở `draft` và phải qua cổng rời nháp (mục 3.5).
+
+**Số đo của bản ghim** (SigmaHQ r2026-07-01): dịch được 2.832 trên 2.928 luật thuộc loại log đã có parser (96,7%); cả kho 3.749 tệp, bỏ 917, trong đó 820 thuộc loại log chưa có. Trong 450 luật đã dịch có mẫu, 447 kêu (99,3%). Ba luật không kêu: hai luật SigmaHQ đã sửa sau thẻ đã ghim, một luật bị phần che bí mật giấu dòng lệnh (T-84).
 
 Câu được phép viết: "dịch được N trên M, SigmaHQ r2026-07-01".
 

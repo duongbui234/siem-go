@@ -82,6 +82,8 @@ var commandKinds = map[string]string{
 	"content update geoip": localOnly,
 	"query":                reads, "rule validate": reads, "rule test": reads, "rule diff": reads, "rule sync": writes, "rule release": writes,
 	"rule status": reads,
+	// Đọc kho Sigma nằm trong binary, không nối tới đâu.
+	"content report": reads,
 }
 
 // usageCommands tách tên mọi lệnh từ dòng hướng dẫn mà siemctl in ra: các chữ thường đứng đầu mỗi dòng, sau khi

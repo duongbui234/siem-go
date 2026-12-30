@@ -111,12 +111,14 @@ func TestRuleFile_OptionalKeys(t *testing.T) {
 	if r.Cooldown != time.Hour || r.Author != "" || r.Technique != nil || r.Source != validRule {
 		t.Errorf("mặc định = %v, %q, %q; muốn 1h, rỗng, nil, và giữ nguyên văn tệp", r.Cooldown, r.Author, r.Technique)
 	}
-	r, err = detect.Parse("x.yaml", []byte(validRule+"author: nhóm SOC\ncooldown: 10m\ntechnique: [T1110, T1110.001]\n"))
+	r, err = detect.Parse("x.yaml", []byte(validRule+"author: nhóm SOC\ncooldown: 10m\ntechnique: [T1110, T1110.001]\n"+
+		"reference: https://github.com/SigmaHQ/sigma/blob/abc/rules/a.yml\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if r.Cooldown != 10*time.Minute || r.Author != "nhóm SOC" || !slices.Equal(r.Technique, []string{"T1110", "T1110.001"}) {
-		t.Errorf("Rule = %v, %q, %q", r.Cooldown, r.Author, r.Technique)
+	if r.Cooldown != 10*time.Minute || r.Author != "nhóm SOC" || !slices.Equal(r.Technique, []string{"T1110", "T1110.001"}) ||
+		r.Reference != "https://github.com/SigmaHQ/sigma/blob/abc/rules/a.yml" {
+		t.Errorf("Rule = %v, %q, %q, %q", r.Cooldown, r.Author, r.Technique, r.Reference)
 	}
 	for _, off := range []string{"0", "0s", "'0'"} {
 		r, err = detect.Parse("x.yaml", []byte(validRule+"cooldown: "+off+"\n"))
@@ -162,6 +164,13 @@ func TestRuleFile_OptionalKeys_Bad(t *testing.T) {
 		"cooldown là số":          {"cooldown: 60", "cooldown:"},
 		"author quá dài":          {"author: " + strings.Repeat("a", 201), "x.yaml:13: author:"},
 		"author có điều khiển":    {`author: "a\x1b"`, "author:"},
+		"reference http":          {"reference: http://example.org/r.yml", "x.yaml:13: reference:"},
+		"reference javascript":    {"reference: javascript:alert(1)", "reference:"},
+		"reference không máy":     {"reference: https:///r.yml", "reference:"},
+		"reference có mật khẩu":   {"reference: https://u:p@example.org/r.yml", "reference:"},
+		"reference có khoảng":     {"reference: 'https://example.org/a b'", "reference:"},
+		"reference có điều khiển": {`reference: "https://example.org/\x1b"`, "reference:"},
+		"reference quá dài":       {"reference: https://example.org/" + strings.Repeat("a", 500), "reference:"},
 		"technique không list":    {"technique: T1110", "x.yaml:13: technique:"},
 		"technique chữ thường":    {"technique: [t1110]", "technique:"},
 		"technique thiếu số":      {"technique: [T111]", "technique:"},

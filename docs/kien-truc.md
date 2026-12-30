@@ -167,7 +167,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
-| `sigma` | Dịch một luật Sigma sang câu truy vấn và tệp luật của siem-go, kèm lý do khi không dịch được. Bảng nguồn log là dữ liệu nhúng trong gói ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md) mục 3.3). Không I/O. Chưa nơi nào gọi: kho luật đi kèm là ticket 44 | có |
+| `sigma` | Dịch luật Sigma sang câu truy vấn và tệp luật của siem-go, kèm lý do khi không dịch được; đọc kho SigmaHQ đã ghim từ một `fs.FS` và đếm số dịch được ([LLD 13](thiet-ke/13-kho-noi-dung-va-van-hanh.md) mục 3.3, 3.4). Bảng nguồn log là dữ liệu nhúng trong gói. Không mạng, không kho; `siemctl content report` gọi nó | có |
 | `dashboard` | Trang từ tệp YAML, ô, biến, kết quả dùng chung theo quyền và làn chạy riêng. Mỗi ô là một truy vấn đi qua `search.Reader`, không có đường đọc riêng. Bảng kết quả do `web` vẽ thành SVG; độ phủ ATT&CK (ticket 46) chưa có | có |
 | `search`    | Tìm kiếm chạy nền: hàng chờ, chạy, kết quả lưu, phạm vi nguồn, cả lần thử luật (hàm tính do `app` nối). Chỉ nó viết SQL lên ba bảng `searches` | có          |
 | `auth`      | Người dùng, vai trò, mật khẩu, phiên đăng nhập, khoá API; `Directory` là việc quản trị của trang web, giữ luật "không cấp thứ mình không có"; mã hai lớp TOTP, bước chờ mã và mã khôi phục; tài khoản khẩn cấp (báo ra ngoài qua hàm mà `app` nối vào); đăng nhập qua nhà cung cấp OIDC (lượt, vai trò theo nhóm). Gói con `auth/oidcclient` nói chuyện với nhà cung cấp và kiểm ID token; `auth` chỉ thấy interface `Provider`, `app` nối hai bên | có |
@@ -260,7 +260,7 @@ flowchart TB
     LK --> SN
     EN --> SN
     APP --> CO[content]
-    CO --> SG[sigma]
+    CTL --> SG[sigma]
     SG --> Q
     SE --> Q
     SE --> AU
