@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 56, phần MySQL):** T-92 có biện pháp và bài thử cho MySQL.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 46):** trang độ phủ có trong mã. Tên khoá `unmapped` và giá trị `unmapped.Channel` (tên kênh Windows, [ADR-0067](adr/0067-kenh-windows-trong-truong-da-thay.md)) đi từ ClickHouse vào PostgreSQL; chúng chỉ dùng để so, không hiện ra: tên kênh trên trang lấy từ luật. `GET /v1/coverage` và `/coverage` đòi `events.search`, chỉ tính nguồn người xem được phép, và giấu mã, tên luật khi không có `rules.read`. T-86 thêm biện pháp.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 45):** kho luật đi kèm mở ra trên web và REST, và `siemctl content import` có trong mã: T-13 và T-85 thêm biện pháp.
@@ -337,7 +339,7 @@ STRIDE: **S** giả danh, **T** sửa đổi, **R** chối bỏ, **I** lộ thô
 | T-89 | I | B2 | Người chỉ được xem vài nguồn hỏi bảng "lần đầu thấy" (gom từ mọi nguồn) để biết một tên miền, địa chỉ, người đã xuất hiện ở nguồn họ không được xem | `lookup first_seen_*` và ô hồ sơ đòi quyền xem mọi nguồn (ADR-0061). Cái còn lại: cảnh báo của luật dùng nó cho thấy một khoá là mới cho ai xem được cảnh báo | `TestSeenLookup_NeedsAllSources_T89` (ticket 55) | 3B |
 | T-90 | I, T | B2 | Trang do một người viết chạy câu bằng quyền người khác; trang riêng bị người khác đọc hay sửa; chữ trong tên, tiêu đề thành mã | Ô là câu tìm thường theo quyền người xem; trang riêng của người khác trả 404; chỉ chủ sửa; CSRF; `html/template`; kiểm toán giữ câu của ô (ADR-0063) | `TestDashboard_PrivatePageHidden_T90`, `TestDashboard_ViewerRights`, `TestDashboard_CSRF` (ticket 58, 59) | 3B |
 | T-91 | D, R | B1 | Dội tên miền, tên đăng nhập ngẫu nhiên làm phình bảng "lần đầu thấy", hay làm luật "chưa từng thấy" mù | Trần mỗi lát và mỗi loại, khoá cắt 512 byte, mục báo khi đầy; đầy thì "chưa biết" chứ không "mới"; đường ghi không chạm. Cái còn lại: kẻ dội làm mù được một loại, có mục báo | `TestFirstSeen_SplitsLargeSlice` (ticket 54) | 3B |
-| T-92 | S, R | B1 | Tên đăng nhập hay câu SQL do kẻ tấn công đặt giả một dòng đăng nhập thành công của PostgreSQL, MySQL | Ca hỏng đứng trước, tiền tố chặt, tên không chứa dấu nháy (LLD 14 mục 3.7). Cái còn lại, chấp nhận: general log của MySQL không thoát xuống dòng, nên người chạy được SQL viết được dòng giả | `TestPostgres_ForgedSuccess_T92` (ticket 56) | 3B |
+| T-92 | S, R | B1 | Tên đăng nhập hay câu SQL do kẻ tấn công đặt giả một dòng đăng nhập thành công của PostgreSQL, MySQL | Ca hỏng đứng trước và neo cuối dòng; MySQL lấy tên tham lam tới dấu `'@'` cuối do máy chủ viết; PostgreSQL (chưa có mã) theo tiền tố chặt (LLD 14 mục 3.7). Cái còn lại, chấp nhận: general log của MySQL không thoát xuống dòng, nên người chạy được SQL viết được dòng giả | `TestMySQL_ForgedName_T92`; `TestPostgres_ForgedSuccess_T92` còn chờ parser PostgreSQL | 3B |
 | T-93 | D | Cung ứng | Danh sách tải sai hay độc (thêm địa chỉ dùng hằng ngày) làm dò lùi sinh bão cảnh báo | Luật đi kèm ở `record`; 2.000 cảnh báo mỗi luật mỗi bản; trần cỡ danh sách sẵn có; làn nền nhường luật theo lịch (ADR-0062) | `TestRetro_Lane` (ticket 53) | 3B |
 
 Đã bỏ cùng phạm vi cũ: T-02, T-14, T-15, T-18, T-20 (đều về nhiều tenant hoặc collector từ xa), T-06 (xuất dữ liệu; xem lại ở giai đoạn 3).

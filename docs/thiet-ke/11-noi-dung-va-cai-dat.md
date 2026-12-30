@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 30/12/2026 (9):** mục 3.3, dòng không có `<PRI>` mà phần đầu không đọc được thì không có header (ticket 56).
 **Thay đổi 30/12/2026 (8):** `core` được dùng và báo động lệch giờ đã có, ở [LLD 11e](11e-bao-doi-dinh-dang.md) (ticket 36).
 **Thay đổi 30/12/2026 (7):** mục 3.12, dòng đọc được mà chưa có lớp OCSF (ticket 07, ADR-0050, trả TD-39).
 **Thay đổi 30/12/2026:** mục 3.11, trang "Parser" trên web (ticket 35).
@@ -116,7 +117,8 @@ core: [user.name, src_endpoint.ip]
 | Nhánh | Kết quả |
 |---|---|
 | Không có header syslog | Cả dòng là `msg`; không giờ, không máy |
-| Có header mà hỏng | `ErrSyntax`, không đọc tiếp |
+| Dòng có `<PRI>` mà header hỏng | `ErrSyntax`, không đọc tiếp |
+| Không có `<PRI>`, mở đầu bằng giờ hay tên tháng mà phần sau không phải header | Coi là không có header: cả dòng là `msg`. Log ứng dụng như của MySQL mở đầu bằng giờ ISO, và không có `<PRI>` thì "header" chỉ là đoán |
 | Không ca nào khớp | `ErrSyntax` kèm phần header: Base Event còn máy và giờ |
 | Ca khớp có `class: 0` | Base Event **không** có `parse_error`: cùng phần header đó, không trường nào của parser (mục 3.12) |
 | Ca khớp mà `as` hỏng (ví dụ `ip` không phải địa chỉ) | Như trên, **không** thử ca sau |

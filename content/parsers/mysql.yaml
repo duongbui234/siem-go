@@ -1,0 +1,64 @@
+# MySQL 8: error log (log_error_verbosity = 3 mới ghi đăng nhập hỏng) và general query log, giờ RFC 3339, gửi trần hay
+# trong header syslog. CHƯA THỬ với MySQL thật: tệp và mẫu viết theo tài liệu định dạng. Slow query log KHÔNG đọc.
+#
+# Đăng nhập hỏng và được thành Authentication 3002. Dòng câu lệnh và dòng khác của hai log là "đọc được, chưa có lớp":
+# nội dung tìm bằng từ khoá trong log gốc.
+#
+# Tên đăng nhập do người ngoài đặt và MySQL không thoát nó. Ca hỏng vì vậy lấy tên tham lam tới dấu '@' CUỐI CÙNG đứng
+# trước phần đuôi do máy chủ viết, và neo cuối dòng: tên chứa "'@'10.0.0.1" không giả được địa chỉ, cũng không làm dòng
+# hỏng thoát khỏi ca (T-92). Còn lại: general log không thoát xuống dòng trong câu SQL, nên người chạy được SQL viết được
+# một dòng giả; canh đăng nhập thì dùng error log.
+#
+# Mỗi ca chỉ đọc một dòng. Câu SQL viết nhiều dòng trong general log: dòng đầu là "Query", các dòng sau là Base Event.
+id: mysql
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  - name: loi-dang-nhap
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\dT\S+) \d+ \[\w+\] \[MY-\d+\] \[\w+\] Access denied for user ''(?P<user>.*)''@''(?:(?P<ip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|(?P<ten>[^'']*))''(?: \(using password: (?:YES|NO)\))?$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: ts, as: time}
+      user.name: {from: user, keep_empty: true}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten}
+      device.hostname: {from: host}
+      metadata.product.name: {const: MySQL}
+  - name: chung-tu-choi
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\dT\S+)\s+\d+ Connect\s+Access denied for user ''(?P<user>.*)''@''(?:(?P<ip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|(?P<ten>[^'']*))''(?: \(using password: (?:YES|NO)\))?$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: ts, as: time}
+      user.name: {from: user, keep_empty: true}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten}
+      device.hostname: {from: host}
+      metadata.product.name: {const: MySQL}
+  - name: chung-vao
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\dT\S+)\s+\d+ Connect\s+(?P<user>.+)@(?:(?P<ip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|(?P<ten>[^@\s]+)) on (?P<db>\S*)(?: using .*)?$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: ts, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: ten}
+      device.hostname: {from: host}
+      metadata.product.name: {const: MySQL}
+      unmapped.database: {from: db}
+  - name: chung-cau
+    when: {field: msg, regex: '^\d{4}-\d\d-\d\dT\S+\s+\d+ (?:Query|Quit|Init DB|Prepare|Execute|Close stmt)(?:\s.*)?$'}
+    class: 0
+  - name: loi-khac
+    when: {field: msg, regex: '^\d{4}-\d\d-\d\dT\S+ \d+ \[\w+\] '}
+    class: 0

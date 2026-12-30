@@ -658,3 +658,33 @@ func TestProgram_SudoSpoof_T80(t *testing.T) {
 		t.Errorf("lệnh có dấu chấm phẩy: %+v, %v", ev, err)
 	}
 }
+
+// TestProgram_BareTimestampLine khoá ranh giới "có header hay không" của parser chỉ đọc syslog. Dòng log ứng dụng mở đầu
+// bằng giờ ISO, không có <PRI>, từng bị đoán là rsyslog rồi báo hỏng trước khi tới ca nào. Ba đường còn lại phải giữ nguyên:
+// rsyslog đúng dạng vẫn là header, và header hỏng có <PRI> vẫn là lỗi, vì đoán phần còn lại là đoán sai máy và giờ.
+func TestProgram_BareTimestampLine(t *testing.T) {
+	p := compile(t, oneCase(`{field: msg, regex: '(?P<a>boot|2026-12-30T\S+ 12 boot)$'}`,
+		"      user.name: {from: a}\n      device.hostname: {from: host}\n"))
+	tests := []struct{ name, line, user, host string }{
+		{"giờ ISO trần không phải header", "2026-12-30T02:41:15.123456Z 12 boot", "2026-12-30T02:41:15.123456Z 12 boot", ""},
+		{"rsyslog đúng dạng", "2026-12-30T02:41:15Z db01 app: boot", "boot", "db01"},
+		{"có PRI", "<14>Dec 30 02:41:15 db01 app: boot", "boot", "db01"},
+	}
+	for _, tt := range tests {
+		ev, err := p.Parse(t.Context(), input(tt.line))
+		host := ""
+		if ev.Device != nil {
+			host = ev.Device.Hostname
+		}
+		if err != nil || ev.User == nil || ev.User.Name != tt.user || host != tt.host {
+			t.Errorf("%s: user %+v, host %q, %v", tt.name, ev.User, host, err)
+		}
+	}
+	if _, err := p.Parse(t.Context(), input("<14>Dec 30 02:41:15 db01 boot")); !errors.Is(err, parsers.ErrSyntax) {
+		t.Errorf("header hỏng có <PRI>: %v, muốn ErrSyntax", err)
+	}
+	// Không ca nào khớp thì vẫn là lỗi, như trước.
+	if _, err := p.Parse(t.Context(), input("2026-12-30T02:41:15Z 12 khac")); !errors.Is(err, parsers.ErrSyntax) {
+		t.Errorf("không ca nào khớp: %v, muốn ErrSyntax", err)
+	}
+}

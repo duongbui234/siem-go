@@ -174,12 +174,9 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		return p.parseChain(in, visit)
 	case modeSyslog:
 	}
-	m := syslog.Message{Msg: in.Payload}
-	if syslog.Detect(in.Payload) != 0 {
-		var err error
-		if m, err = syslog.Parse(in.Payload, in.Location, in.ReceivedAt); err != nil {
-			return ocsf.Event{}, err // có header mà hỏng: không đoán phần còn lại
-		}
+	m, err := syslogLine(in)
+	if err != nil {
+		return ocsf.Event{}, err
 	}
 	f, err := p.frame(in, visit)
 	if err != nil {
@@ -202,6 +199,27 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 		return syslog.BaseEvent(m), nil
 	}
 	return ev, nil
+}
+
+// syslogLine tách header của một dòng cho parser chỉ đọc syslog. Dòng không có header thì Msg là cả dòng.
+//
+// Header hỏng là lỗi khi dòng mở đầu bằng "<PRI>": đó chắc chắn là syslog, và đoán phần còn lại là đoán sai máy, sai giờ.
+// Không có <PRI> thì "header" chỉ là đoán từ chữ đầu dòng (một giờ ISO, tên tháng), và đoán không ra nghĩa là dòng không
+// có header: log ứng dụng như error log của MySQL cũng mở đầu bằng giờ. Ca nào khớp cả dòng thì đọc được, không ca nào
+// khớp thì vẫn là lỗi như trước.
+func syslogLine(in parsers.Input) (syslog.Message, error) {
+	whole := syslog.Message{Msg: in.Payload}
+	if syslog.Detect(in.Payload) == 0 {
+		return whole, nil
+	}
+	m, err := syslog.Parse(in.Payload, in.Location, in.ReceivedAt)
+	switch {
+	case err == nil:
+		return m, nil
+	case in.Payload[0] == '<':
+		return syslog.Message{}, err
+	}
+	return whole, nil
 }
 
 // parseWindows đọc XML rồi thử các ca. Trường của sự kiện mà ca khớp không chép đi đâu thì vào unmapped với đúng tên của

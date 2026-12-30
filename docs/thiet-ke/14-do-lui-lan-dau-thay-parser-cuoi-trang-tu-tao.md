@@ -10,6 +10,8 @@
 
 **Thay đổi 30/12/2026 (ticket 57):** mục 3.8 viết theo mã.
 
+**Thay đổi 30/12/2026 (ticket 56, phần MySQL):** mục 3.7 và 11 viết theo mã.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -315,7 +317,15 @@ Thứ tự và tiền tố chặt là biện pháp của T-92: tên đăng nhậ
 | `chung-cau` | `^(?P<ts>…T\S+)\s+\d+ (?:Query\|Quit\|Init DB\|Prepare\|Execute\|Close stmt)(?:\s.*)?$` | 0 |
 | `loi-khac` | `^\d{4}-\d\d-\d\dT\S+ \d+ \[\w+\] ` | 0 |
 
-`host` không phải địa chỉ (`localhost`) vào `src_endpoint.hostname`. Slow log (nhiều dòng) **không đọc**. General log **không thoát** ký tự xuống dòng trong câu SQL, nên người chạy được SQL viết được dòng giả (T-92, chấp nhận; khuyên dùng error log với `log_error_verbosity = 3`, không bật general log để canh đăng nhập).
+`host` không phải địa chỉ (`localhost`) vào `src_endpoint.hostname` (nhóm regex tên `ten`, vì `host` là máy gửi của header).
+
+Tên đăng nhập trong ba ca đăng nhập lấy **tham lam** (`(?P<user>.*)`, ca vào được là `.+`), không phải `[^']*` như bảng: MySQL không thoát dấu nháy, nên với `[^']*` một tên chứa `'` làm dòng hỏng lọt khỏi ca hỏng và dò mật khẩu thoát mọi luật đăng nhập. Phần đuôi do máy chủ viết và `$` buộc chỉ còn một cách tách (`TestMySQL_ForgedName_T92`).
+
+Dòng trần của hai log mở đầu bằng giờ ISO nên bộ đọc `syslog` đoán là rsyslog rồi báo hỏng; nay dòng không có `<PRI>` mà header không đọc được thì coi là không có header (LLD 11 mục 3.3).
+
+`host` không phải địa chỉ không kiểm được bằng gì hơn: MySQL ghi tên phân giải ngược của máy gọi.
+
+ Slow log (nhiều dòng) **không đọc**. General log **không thoát** ký tự xuống dòng trong câu SQL, nên người chạy được SQL viết được dòng giả (T-92, chấp nhận; khuyên dùng error log với `log_error_verbosity = 3`, không bật general log để canh đăng nhập).
 
 ### 3.8 Parser Docker, Kubernetes audit, CloudTrail (ticket 57)
 
@@ -641,7 +651,7 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 - `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần.
 - Định dạng của sáu parser chưa thử trên log thật.
 
-Còn mở, không chặn: `syslog.Detect` có nuốt đầu dòng của PostgreSQL, MySQL không (ticket 56 thử bằng mẫu; có thì thêm ca nhận cả dạng đã tách).
+Đã đóng ở ticket 56: `syslog.Detect` có nuốt đầu dòng MySQL (mục 3.7). PostgreSQL chưa thử.
 
 ## 12. Cần ddevtk xem
 
