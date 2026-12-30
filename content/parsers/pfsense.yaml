@@ -1,0 +1,98 @@
+# pfSense: log tường lửa filterlog (CSV) qua syslog. Trên pfSense: Status → System Logs → Settings → Remote Logging,
+# gửi "Firewall Events" tới siem-go. Dạng BSD (mặc định) không gửi tên máy; dạng RFC 5424 thì có. Cả hai đều đọc được.
+# CHƯA THỬ với thiết bị thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# filterlog thành Network Activity 4001; hành động (pass, block, reject) ở unmapped.action. Chương trình khác của pfSense
+# là "đọc được, chưa có lớp".
+#
+# Cột CSV đổi theo phiên bản IP, nên chỉ chín cột đầu có tên; phần sau mang tên c10, c11, … theo vị trí. IPv4: giao thức
+# c17, nguồn c19, đích c20, cổng c21 và c22. IPv6: giao thức c13, nguồn c16, đích c17, cổng c18 và c19.
+id: pfsense
+version: 1.0.0
+author: siem-go
+license: MIT
+read:
+  - syslog
+  - csv: {columns: [rulenr, subrulenr, anchor, tracker, interface, reason, action, direction, ip_version]}
+cases:
+  - name: ipv4-co-cong
+    when:
+      - {field: app, eq: filterlog}
+      - {field: ip_version, eq: "4"}
+      - {field: c17, in: [tcp, udp]}
+      - {field: c20, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [rulenr, tracker, interface, reason, ip_version, c10, c12, c13, c14, c15, c16, c18, c23, c24, c25, c27, c29]
+    set:
+      severity_id: {from: action, map: {pass: 1, block: 2, reject: 2}}
+      unmapped.action: {from: action}
+      connection_info.direction_id: {from: direction, map: {in: 1, out: 2}}
+      connection_info.protocol_name: {from: c17, as: lower}
+      device.hostname: {from: host}
+      src_endpoint.ip: {from: c19, as: ip}
+      src_endpoint.port: {from: c21, as: port}
+      dst_endpoint.ip: {from: c20, as: ip}
+      dst_endpoint.port: {from: c22, as: port}
+      metadata.product.name: {const: pfSense}
+  - name: ipv4-khong-cong
+    when:
+      - {field: app, eq: filterlog}
+      - {field: ip_version, eq: "4"}
+      - {field: c20, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [rulenr, tracker, interface, reason, ip_version, c10, c12, c13, c14, c15, c16, c18, c21, c22, c23]
+    set:
+      severity_id: {from: action, map: {pass: 1, block: 2, reject: 2}}
+      unmapped.action: {from: action}
+      connection_info.direction_id: {from: direction, map: {in: 1, out: 2}}
+      connection_info.protocol_name: {from: c17, as: lower}
+      device.hostname: {from: host}
+      src_endpoint.ip: {from: c19, as: ip}
+      dst_endpoint.ip: {from: c20, as: ip}
+      metadata.product.name: {const: pfSense}
+  - name: ipv6-co-cong
+    when:
+      - {field: app, eq: filterlog}
+      - {field: ip_version, eq: "6"}
+      - {field: c13, in: [tcp, udp, TCP, UDP]}
+      - {field: c17, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [rulenr, tracker, interface, reason, ip_version, c10, c11, c12, c14, c15, c20, c21, c22, c24, c26]
+    set:
+      severity_id: {from: action, map: {pass: 1, block: 2, reject: 2}}
+      unmapped.action: {from: action}
+      connection_info.direction_id: {from: direction, map: {in: 1, out: 2}}
+      connection_info.protocol_name: {from: c13, as: lower}
+      device.hostname: {from: host}
+      src_endpoint.ip: {from: c16, as: ip}
+      src_endpoint.port: {from: c18, as: port}
+      dst_endpoint.ip: {from: c17, as: ip}
+      dst_endpoint.port: {from: c19, as: port}
+      metadata.product.name: {const: pfSense}
+  - name: ipv6-khong-cong
+    when:
+      - {field: app, eq: filterlog}
+      - {field: ip_version, eq: "6"}
+      - {field: c17, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [rulenr, tracker, interface, reason, ip_version, c10, c11, c12, c14, c15]
+    set:
+      severity_id: {from: action, map: {pass: 1, block: 2, reject: 2}}
+      unmapped.action: {from: action}
+      connection_info.direction_id: {from: direction, map: {in: 1, out: 2}}
+      connection_info.protocol_name: {from: c13, as: lower}
+      device.hostname: {from: host}
+      src_endpoint.ip: {from: c16, as: ip}
+      dst_endpoint.ip: {from: c17, as: ip}
+      metadata.product.name: {const: pfSense}
+  # Chỉ chương trình của pfSense: nhận mọi chương trình thì parser này đọc được cả log lạ, và nguồn khai nhầm không
+  # bao giờ báo hỏng. csv đọc cả thông điệp thành các cột, nên chữ của chúng nằm ở unmapped.rulenr, c2, …
+  - name: chua-co-lop
+    when: {field: app, in: [filterlog, php-fpm, sshd, sshguard, dhcpd, openvpn, unbound, dnsmasq, ntpd, kernel, syslogd, login]}
+    class: 0
+    keeps: [rulenr]
+core: [dst_endpoint.ip]

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/loggen"
 	"github.com/duongbui234/siem-go/internal/normalize"
 )
@@ -89,5 +90,36 @@ func TestShippedCEF_ReadsLoggen_T39(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestShippedNetwork_Broken_T40: dòng hỏng của ba thiết bị mạng không biến thành một sự kiện mạng sai. Thứ bộ đọc
+// không đọc được (JSON cụt, nháy không đóng) hay giá trị không đổi được (địa chỉ không phải IP) cho Base Event có
+// parse_error; filterlog thiếu cột đích thì đọc được nhưng chưa có lớp. Mọi trường hợp dòng gốc vẫn vào kho (INV-04).
+func TestShippedNetwork_Broken_T40(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	const filterlog = "<134>Dec 30 10:00:00 filterlog[4211]: 5,,,1000000103,igb0,match,block,in,4,0x0,,64,1,0,DF,6,tcp,60,"
+	for _, tt := range []struct {
+		name, parser, line string
+		parseError         bool
+	}{
+		{name: "EVE cụt giữa chừng", parser: "suricata", line: `{"event_type":"flow","src_ip":"10.0.0.1","dest_ip":`, parseError: true},
+		{name: "FortiGate nháy không đóng", parser: "fortigate", line: `<189>type="traffic" dstip=10.0.0.2 msg="x`, parseError: true},
+		{name: "filterlog địa chỉ sai", parser: "pfsense", line: filterlog + "10.0.0.1,khong-phai-ip,1,2,0", parseError: true},
+		{name: "filterlog thiếu cột đích", parser: "pfsense", line: filterlog + "10.0.0.1"},
+	} {
+		src, err := content.Parsers.ReadFile("parsers/" + tt.parser + ".yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := normalize.Trial(t.Context(), src, time.UTC, now, [][]byte{[]byte(tt.line)})
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		ev := got[0].Event
+		if ev == nil || ev.GetClassUid() != 0 || (ev.GetParseError() != "") != tt.parseError || string(ev.GetRawData()) != tt.line {
+			t.Errorf("%s: %+v", tt.name, ev)
+		}
 	}
 }

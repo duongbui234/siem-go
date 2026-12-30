@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026), gồm phần sửa theo ADR-0020 đến 0035.
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 40):** parser `fortigate`, `pfsense`, `suricata` đọc chữ của thiết bị (T-80: `kv` không thoát giá trị do người ngoài đặt thì giá trị tiêm đứng trước trường thật thắng; `csv` của filterlog theo vị trí). Gói `syslog` nhận thêm dòng không tên máy dạng `tên[pid]:`, và `kv` đọc cả dòng khi header hỏng; dòng gốc vẫn còn ở `raw_data`, và nguồn vẫn lấy từ danh tính kết nối (INV-03), không từ tên máy trong dòng.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 42):** mẫu Fluent Bit thu thêm hai kênh PowerShell và `System`. T-39: nội dung script (4104) vào kho nguyên văn, có thể mang mật khẩu; parser `powershell` thêm mẫu che cho cách viết riêng (`-Password x`, `ConvertTo-SecureString "x"`), còn biến, chuỗi ghép, mã hoá và tham số theo vị trí thì lọt. T-84: các mẫu này chạy trên mọi sự kiện của nguồn `windows`, nên thêm một cách làm giá trị thành `***` (chỉ giá trị, không phải cả lệnh).
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 39):** bộ đọc `json`, `kv`, `csv`, `cef`, `leef` và `split_array` là mã mới đọc byte của người gửi (T-86: trần, fuzz từng bộ, `raw_data` của con chỉ là phần tử, ghi Kafka theo khúc và đợi đĩa giữa hai khúc); thêm parser `cef`, `leef`. Phần thêm của T-80: trùng khoá thì lần đầu giữ tên, lần sau thành `_2`, nên giá trị tiêm đứng sau không đè được giá trị thật; thiết bị không thoát giá trị do người ngoài đặt thì giá trị tiêm đứng trước vẫn thắng.

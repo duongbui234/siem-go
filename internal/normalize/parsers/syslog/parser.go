@@ -32,10 +32,11 @@ func (p Parser) Name() string {
 }
 
 // Version trả phiên bản đầu ra của parser. syslog3164 lên 1.1.0 khi nhận thêm dòng không có PRI,
-// giờ RFC 3339, và đổi cách đoán năm; syslog5424 không đổi.
+// giờ RFC 3339, và đổi cách đoán năm; 1.2.0 khi nhận dòng "giờ tên[pid]:" không có tên máy. syslog5424
+// không đổi.
 func (p Parser) Version() string {
 	if p.format == Format3164 {
-		return "1.1.0"
+		return "1.2.0"
 	}
 	return "1.0.0"
 }

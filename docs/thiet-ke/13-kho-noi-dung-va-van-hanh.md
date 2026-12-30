@@ -82,7 +82,7 @@ read: [syslog, json]        # Suricata: dòng không có header syslog đi thẳ
 
 Chỗ đứng được xét lúc biên dịch: `windows_event` đứng một mình; `syslog` chỉ đứng đầu; bộ đầu không khai `from`; bộ sau phải khai `from`, trừ khi đứng ngay sau `syslog`. Lúc chạy:
 
-- Sau `syslog`, `cef` và `leef` không khai `from` thì đọc **cả dòng** (bảng dưới). Header syslog hỏng thì bỏ header và đọc tiếp; `host`, `app` chứa `|` là đầu header CEF bị đọc nhầm, cũng bỏ.
+- Sau `syslog`, `cef` và `leef` không khai `from` thì đọc **cả dòng** (bảng dưới). Header syslog hỏng thì bỏ header và đọc tiếp, với cả `kv` đọc `msg` (nó bỏ qua mẩu không có `=`); `host`, `app` chứa `|` là đầu header CEF bị đọc nhầm, cũng bỏ.
 - Trường `from` vắng hay rỗng thì bỏ qua bộ đọc đó (auditd không phải dòng nào cũng có `msg='…'`).
 - `host`, `app`, `msg` của header đọc được bằng `when` và `set`, nhưng không bao giờ vào `unmapped`: máy đã ở `device.hostname`, ứng dụng nằm trong dòng gốc.
 
@@ -155,14 +155,21 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 
 | Parser | Đọc | Lớp | Điều phải kiểm khi làm |
 |---|---|---|---|
-| `fortigate` | `[syslog, kv]` | 4001; đăng nhập quản trị 3002; còn lại 0 | Giờ: header syslog, không có thì `eventtime` (nano giây) |
-| `pfsense` | `[syslog, csv]` | 4001 cho `filterlog` | pfSense có thể gửi header **không có tên máy**, mà `syslog.Parse3164` đòi tên máy: ticket 40 thử trên bản ghi thật, cần thì thêm tuỳ chọn cho gói `syslog` |
-| `suricata` | `[syslog, json]` | 4001, 4003, cảnh báo IDS 0 | |
+| `fortigate` | `[syslog, kv]` | `type=traffic` 4001; quản trị đăng nhập 3002; còn lại 0 | Giờ: `eventtime`, không có thì header syslog (dưới) |
+| `pfsense` | `[syslog, csv]` | `filterlog` 4001 | Dạng BSD của pfSense không gửi tên máy (dưới) |
+| `suricata` | `[syslog, json]` | `flow`, `netflow` 4001; `dns` 4003; cảnh báo IDS và còn lại 0 | DNS có hai dạng (dưới) |
 | `bind`, `dnsmasq` | `syslog` + `regex` | 4003 | `query.hostname` phải tìm được (ADR-0057) |
 | `dhcp` (ISC và dnsmasq) | `syslog` + `regex` | 4004 | |
 | `auditd` | `[syslog, kv]` | `USER_LOGIN`, `USER_AUTH` 3002; còn lại 0 | Mỗi dòng một sự kiện (ADR-0036 mục 7); tài liệu của parser nói rõ. Phần `msg='…'` đọc bằng một `kv` thứ hai (`from: msg_2`, vì `msg=audit(…)` đứng trước) |
 | `powershell` | `windows_event` | 0; `ScriptBlockText` ở `unmapped` | Script có thể chứa mật khẩu: bước che áp cho nó (dưới). Fluent Bit thu thêm `Microsoft-Windows-PowerShell/Operational` và `Windows PowerShell` |
 | `windows-system` | `windows_event` | 0 | Fluent Bit thu thêm `System` |
+
+**Ba thiết bị mạng** (ticket 40; chưa thử với thiết bị thật, TD-105):
+
+- *FortiGate.* Dạng mặc định thường không có header, chỉ `<PRI>date=…`; qua bộ chuyển log thì có thêm giờ và địa chỉ mà không đúng RFC 3164, nên `kv` đọc cả dòng. Giờ lấy `eventtime` trước: là số epoch (giây hay nano, tuỳ bản FortiOS), còn giờ header RFC 3164 thiếu năm và múi giờ. Đổi so với bản đầu của LLD (header trước).
+- *pfSense.* Gói `syslog` nhận thêm "giờ `tên[pid]:`" không có tên máy, không cần tuỳ chọn: tên máy không chứa `[` nên không nhập nhằng, và trước đó dòng như vậy là lỗi (`syslog3164` lên 1.2.0). Chín cột đầu có tên, phần sau theo vị trí (`c10`, …) vì đổi theo phiên bản IP. Ca lớp 0 chỉ nhận chương trình của pfSense; với chúng `csv` cắt thông điệp thành `unmapped.rulenr`, `c2`, …
+- *Suricata.* Suricata 7 ghi `dns.rrname`; Suricata 8 (version 3) ghi mảng `dns.queries`, đọc tên đầu tiên bằng `regex` trên chuỗi JSON của mảng, và bản trả lời có `src_ip` là máy chủ DNS nên hai đầu được đảo ([ghi chú đổi dạng DNS của Suricata 8](https://docs.suricata.io/en/suricata-8.0.2/upgrade/8.0-dns-logging-changes.html)).
+- Sự kiện lớp 0 không ghi được giờ riêng (ADR-0050): cảnh báo IDS và log UTM không có header syslog mang giờ nhận (TD-106).
 
 **Kênh PowerShell và System.** `windows` 1.2.0 `include` cả hai, nên nguồn máy Windows vẫn khai một parser; hai ca chỉ nhận đúng kênh (và, với `Operational`, đúng bên phát), như mọi ca lớp 0 của Windows ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.10).
 
@@ -567,7 +574,7 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 - Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy. Một tên sai thì luật vẫn dịch được và không bao giờ kêu; bảng tên có dấu cách của `windefend` là chỗ đã gặp.
 - Bản SigmaHQ đã ghim có một luật 295 KB (`driver_load_win_vuln_drivers.yml`), quá trần 64 KiB một mục của mục 5. Chốt ngày 30/12/2026: bỏ riêng mục đó kèm lý do và giữ trần; nâng trần không cứu được vì câu dịch ra cũng vượt trần 8 KiB của một câu. Cái mất: kho đi kèm không có luật bắt driver dễ bị lợi dụng theo băm; muốn có thì phải viết luật tra bảng.
 - Parser Windows chưa thử trên máy Windows thật (TD-79); số 4688 là đổi từ mẫu Sysmon.
-- Dạng header của pfSense và giờ của FortiGate: ticket 40 kiểm.
+- FortiGate, pfSense, Suricata, CEF, LEEF chưa thử với thiết bị thật (TD-105); sự kiện lớp 0 không mang giờ thiết bị (TD-106).
 - Bộ dịch không có bộ tham chiếu để so.
 
 ## 12. Cần ddevtk xem

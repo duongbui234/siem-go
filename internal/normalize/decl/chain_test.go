@@ -126,6 +126,36 @@ func TestChain_CEFHeaders(t *testing.T) {
 	}
 }
 
+// TestChain_KVHeaders: [syslog, kv] đọc được cả bốn cách một thiết bị k=v (FortiGate) tới nơi: không header, header RFC
+// 5424, header của bộ chuyển log mà không đúng RFC 3164, và trần. Khoá msg của thiết bị giữ đúng tên msg: ô msg của
+// header đã làm đầu vào cho kv nên được dùng lại.
+func TestChain_KVHeaders(t *testing.T) {
+	t.Parallel()
+	src := chainHead("[syslog, kv]") + anyLine("type")
+	const body = `date=2026-01-02 type=event msg="admin login failed" srcip=10.0.0.9`
+	for name, tc := range map[string]struct{ line, host string }{
+		"chỉ PRI":           {"<189>" + body, ""},
+		"trần":              {body, ""},
+		"rfc5424":           {"<189>1 2026-01-02T03:04:05Z fw01 - - - - " + body, "fw01"},
+		"header của relay":  {"Jan  2 03:04:05 10.0.0.1 " + body, ""},
+		"relay, có PRI đầu": {"<189>Jan  2 03:04:05 10.0.0.1 " + body, ""},
+	} {
+		ev, err := parse(t, src, tc.line)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		host := ""
+		if ev.Device != nil {
+			host = ev.Device.Hostname
+		}
+		want := map[string]string{"date": "2026-01-02", "type": "event", "msg": "admin login failed", "srcip": "10.0.0.9"}
+		if diff := cmp.Diff(want, ev.Unmapped); diff != "" || host != tc.host {
+			t.Errorf("%s: máy %q; unmapped (-muốn +được):\n%s", name, host, diff)
+		}
+	}
+}
+
 // TestChain_WhenList: danh sách điều kiện đòi mọi điều kiện đúng, và nhóm regex của một ca khớp nửa chừng không lọt sang
 // ca sau.
 func TestChain_WhenList(t *testing.T) {

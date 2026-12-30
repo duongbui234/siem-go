@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 30/12/2026 (giai đoạn 3B, ticket 40):** thêm TD-105, TD-106.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 42):** TD-79 thêm parser `powershell`, `windows-system`.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 32, nửa sau):** thêm TD-102 tới TD-104.
@@ -249,3 +251,5 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-102 | Luật **theo lịch** đọc `ip_xau` không chép dòng đã khớp vào sự kiện phát hiện: danh sách đổi rồi thì cảnh báo cũ không còn nói vì sao nó kêu (ADR-0032 đòi chép) | Dòng được chép ở `matcher`, lúc có từng sự kiện trong tay; luật theo lịch khớp bằng một câu ClickHouse và chưa mang cột của bảng ra. Luật đi kèm duy nhất tra danh sách là luật tức thời | Khi có luật theo lịch đọc danh sách tải | Vừa | Mở |
 | TD-103 | Trang cảnh báo chưa hiện `feed_hits`: người trực phải mở sự kiện phát hiện để đọc nguồn và ngày thêm trong `unmapped.feed_hits` | Trang cảnh báo đọc bảng cảnh báo trong PostgreSQL, không có cột cho dòng đã khớp; thêm là đổi lược đồ và API cảnh báo | Cùng lần đổi trang cảnh báo kế tiếp (ADR-0055 đang đụng nó) | Thấp | Mở |
 | TD-104 | Trước bản này `ip_xau` là tên bảng ai cũng đặt được. Bản cài đã tự nạp một bảng `ip_xau` loại `ip` thì lần bật danh sách đầu tiên **thay** nội dung đó mà không hỏi; khác loại thì việc `feed-download` lỗi | Chỉ bản cài có đúng tên đó mới dính, và trước 1.0 chỉ có một bản cài | Trước khi nâng cấp bản cài hằng ngày: xem `siemctl lookup list`, có `ip_xau` thì chép ra tên khác trước khi bật danh sách | Vừa | Mở |
+| TD-105 | Parser `cef`, `leef`, `fortigate`, `pfsense`, `suricata` chưa chạy với thiết bị thật: mẫu tự viết theo tài liệu định dạng, nên tên trường hay header lệch thì dòng rơi vào lớp 0 hay Base Event | Không có thiết bị; G3B-3 chốt máy thử là máy đang có | Khi nối thiết bị thật: xem số hỏng của nguồn và so `unmapped` với ca | Vừa | Mở |
+| TD-106 | Sự kiện "chưa có lớp" không ghi được giờ của thiết bị: cảnh báo IDS của Suricata, log UTM của FortiGate, CEF thiếu `dst` không có header syslog mang giờ nhận, nên nạp lại tệp cũ thì dòng thời gian sai | Ca lớp 0 không được có `set` (ADR-0050); cho phép riêng `time` là đổi hợp đồng tệp parser, cần ADR | Trước khi viết luật trên cảnh báo IDS hay nạp bù log cũ | Vừa | Mở |

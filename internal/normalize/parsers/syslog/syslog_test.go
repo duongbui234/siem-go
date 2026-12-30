@@ -2,6 +2,7 @@ package syslog_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,11 +64,26 @@ func TestParse_FileFormats(t *testing.T) {
 			}
 		})
 	}
+	// Không tên máy: chỉ khi chữ sau giờ đúng dạng "tên[số]:". Dạng khác giữ luật cũ.
+	noHost := want
+	noHost.Host, noHost.App, noHost.ID, noHost.Msg = "", "filterlog", "1234", "5,,,match,block"
+	t.Run("BSD không tên máy", func(t *testing.T) {
+		t.Parallel()
+		got, err := parse(t, "<134>Dec 24 09:01:12 filterlog[1234]: 5,,,match,block", saigon, at)
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if diff := cmp.Diff(noHost, got); diff != "" {
+			t.Errorf("header (-muốn +nhận):\n%s", diff)
+		}
+	})
 	for name, line := range map[string]string{
-		"chữ thường":             "myapp: request finished",
-		"tên tháng mà không giờ": "May I help you: no",
-		"giờ RFC 3339 hỏng":      "2026-12-24Tbad bastion sshd: hi",
-		"chỉ có giờ":             "2026-12-24T09:01:12Z",
+		"không tên máy, pid không phải số": "Dec 24 09:01:12 filterlog[x]: a",
+		"không tên máy, ngoặc không tên":   "Dec 24 09:01:12 [12]: a",
+		"chữ thường":                       "myapp: request finished",
+		"tên tháng mà không giờ":           "May I help you: no",
+		"giờ RFC 3339 hỏng":                "2026-12-24Tbad bastion sshd: hi",
+		"chỉ có giờ":                       "2026-12-24T09:01:12Z",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -104,4 +120,25 @@ func TestParse_GuessesNearestYear_T28(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FuzzParse_T09: header syslog do người ngoài viết. Với mọi dãy byte, Parse không panic; đọc được thì tên máy không
+// chứa dấu cách và ứng dụng không rỗng ở RFC 3164, kể cả dạng không có tên máy.
+func FuzzParse_T09(f *testing.F) {
+	for _, seed := range []string{
+		"<86>Dec 24 09:01:12 bastion sshd[811]: hi", "<134>Dec 24 09:01:12 filterlog[1]: 1,2", "Dec 24 09:01:12 [1]: x",
+		"Dec 24 09:01:12 a[]: ", "<134>1 2026-12-24T09:01:12Z h a p m - x", "<13>Dec 24 09:01:12 ]: x",
+	} {
+		f.Add([]byte(seed))
+	}
+	at := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+	f.Fuzz(func(t *testing.T, line []byte) {
+		m, err := syslog.Parse(line, time.UTC, at)
+		if err != nil || m.Format != syslog.Format3164 {
+			return
+		}
+		if strings.ContainsRune(m.Hostname, ' ') || m.AppName == "" || len(m.Msg) > len(line) {
+			t.Errorf("Parse(%q): máy %q, ứng dụng %q", line, m.Hostname, m.AppName)
+		}
+	})
 }

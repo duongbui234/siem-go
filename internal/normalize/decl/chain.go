@@ -74,6 +74,11 @@ func (r reader) same(o reader) bool {
 // bộ đọc syslog nuốt chữ "CEF" làm tên ứng dụng, nên hai bộ này không đọc msg.
 func (r reader) wholeLine() bool { return (r.kind == readCEF || r.kind == readLEEF) && r.from == "" }
 
+// skipsPrefix báo bộ đọc đứng sau syslog vẫn đọc đúng khi được đưa cả dòng, header hỏng lẫn trong đó: cef và leef tìm
+// header riêng, kv bỏ qua mẩu không phải cặp khoá=giá-trị. kv đọc một trường khác msg thì không: trường đó không có khi
+// header hỏng.
+func (r reader) skipsPrefix() bool { return r.wholeLine() || (r.kind == readKV && r.from == "msg") }
+
 // chainMode trả đường chạy của một chuỗi đã biên dịch.
 func chainMode(chain []reader) mode {
 	switch {
@@ -204,7 +209,9 @@ func splitKey(n *yaml.Node, chain []reader) (string, error) {
 type line struct{ header syslog.Message }
 
 // readHeader chạy bộ đọc syslog đứng đầu chuỗi, nếu có. Dòng không có header thì Msg là cả dòng, như parser [syslog].
-// Header hỏng là lỗi, trừ khi bộ kế đọc cả dòng (cef, leef): khi đó bỏ header và đi tiếp.
+// Header hỏng là lỗi, trừ khi bộ kế chịu được chữ lạ ở đầu dòng (cef, leef, kv): khi đó bỏ header và đi tiếp với cả
+// dòng. Với kv đây là FortiGate đi qua một bộ chuyển log: dòng thành "Jan  2 03:04:05 10.0.0.1 date=…", không đúng
+// RFC 3164 vì "date=…" không phải TAG, mà kv thì bỏ qua mẩu không có "=".
 func (p *Program) readHeader(in parsers.Input) (line, error) {
 	l := line{syslog.Message{Msg: in.Payload}}
 	if p.readers[0].kind != readSyslog || syslog.Detect(in.Payload) == 0 {
@@ -212,7 +219,7 @@ func (p *Program) readHeader(in parsers.Input) (line, error) {
 	}
 	m, err := syslog.Parse(in.Payload, in.Location, in.ReceivedAt)
 	switch {
-	case err != nil && len(p.readers) > 1 && p.readers[1].wholeLine():
+	case err != nil && len(p.readers) > 1 && p.readers[1].skipsPrefix():
 		return l, nil
 	case err != nil:
 		return line{}, err

@@ -1,0 +1,58 @@
+# FortiGate (FortiOS) qua syslog, dạng mặc định khoá=giá-trị. Trên FortiGate: config log syslogd setting → set status
+# enable, set server <siem-go>, set format default. CHƯA THỬ với thiết bị thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# Lưu lượng (type="traffic") thành Network Activity 4001; quản trị đăng nhập (type="event", action="login") thành
+# Authentication 3002; còn lại, kể cả log UTM (IPS, lọc web), là "đọc được, chưa có lớp". Trường không dùng tới nằm ở
+# unmapped.<tên của FortiGate>.
+#
+# Giờ lấy từ eventtime (số epoch, không lẫn múi giờ); không có thì giờ của header syslog. Sự kiện chưa có lớp không ghi
+# được giờ riêng (ADR-0050): dạng mặc định không có header thì mang giờ nhận.
+id: fortigate
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, kv]
+cases:
+  - name: quan-tri-dang-nhap
+    when:
+      - {field: type, eq: event}
+      - {field: subtype, eq: system}
+      - {field: action, eq: login}
+      - {field: status, in: [success, failed]}
+    class: 3002
+    activity: 1
+    keeps: [date, time, devid, tz, logid, type, subtype, level, vd, logdesc, sn, ui, method, action, reason, profile, msg]
+    set:
+      status_id: {from: status, map: {success: 1, failed: 2}}
+      severity_id: {from: status, map: {success: 1, failed: 2}}
+      time: {from: eventtime, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: srcip, as: ip}
+      dst_endpoint.ip: {from: dstip, as: ip}
+      device.hostname: {from: devname}
+      metadata.product.name: {const: FortiGate}
+  - name: luu-luong
+    when:
+      - {field: type, eq: traffic}
+      - {field: dstip, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [date, time, devid, tz, logid, type, subtype, vd, srcintf, dstintf, policyid, sessionid, action, service, sentbyte, rcvdbyte]
+    set:
+      severity_id: {from: level, map: {emergency: 6, alert: 5, critical: 5, error: 4, warning: 3, notice: 2, information: 1}}
+      unmapped.level: {from: level}
+      time: {from: eventtime, as: time}
+      device.hostname: {from: devname}
+      src_endpoint.ip: {from: srcip, as: ip}
+      src_endpoint.port: {from: srcport, as: port}
+      dst_endpoint.ip: {from: dstip, as: ip}
+      dst_endpoint.port: {from: dstport, as: port}
+      connection_info.protocol_name: {from: proto, map: {"1": icmp, "6": tcp, "17": udp}}
+      unmapped.proto: {from: proto}
+      user.name: {from: user}
+      metadata.product.name: {const: FortiGate}
+  - name: chua-co-lop
+    when: {field: type, exists: true}
+    class: 0
+    keeps: [date, time, devname, devid, eventtime, tz, logid, type, subtype, level, vd, logdesc, srcip, srcport, dstip, dstport, proto, action, attack, severity, msg, interface, status]
+core: [dst_endpoint.ip]

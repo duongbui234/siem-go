@@ -1,0 +1,119 @@
+# Suricata EVE JSON (tệp eve.json, hay output syslog). Gửi bằng bộ chuyển log đọc tệp, hay bật outputs → eve-log →
+# filetype: syslog. CHƯA THỬ với Suricata thật: tệp và mẫu viết theo tài liệu định dạng.
+#
+# DNS thành DNS Activity 4003, bản ghi luồng (flow, netflow) thành Network Activity 4001; cảnh báo IDS và mọi loại còn
+# lại là "đọc được, chưa có lớp", đủ trường ở unmapped (alert.signature, alert.severity, …).
+#
+# Hai dạng DNS: Suricata 7 (version 2) ghi dns.rrname; Suricata 8 (version 3) ghi mảng dns.queries, và ở bản trả lời thì
+# src_ip là máy chủ DNS chứ không phải máy hỏi, nên hai đầu được đảo lại. Tên lấy từ truy vấn đầu tiên trong mảng.
+#
+# Sự kiện chưa có lớp không ghi được giờ riêng (ADR-0050): dòng không có header syslog thì mang giờ nhận.
+id: suricata
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, json]
+cases:
+  - name: canh-bao-ids
+    when: {field: event_type, eq: alert}
+    class: 0
+    keeps: [timestamp, flow_id, in_iface, event_type, src_ip, src_port, dest_ip, dest_port, proto, app_proto, alert.action, alert.gid, alert.signature_id, alert.rev, alert.signature, alert.category, alert.severity]
+  - name: dns-hoi-v2
+    when:
+      - {field: event_type, eq: dns}
+      - {field: dns.type, eq: query}
+      - {field: dns.rrname, exists: true}
+    class: 4003
+    activity: 1
+    keeps: [flow_id, in_iface, event_type, dns.type, dns.id, dns.rrtype, dns.tx_id]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      query.hostname: {from: dns.rrname}
+      src_endpoint.ip: {from: src_ip, as: ip}
+      src_endpoint.port: {from: src_port, as: port}
+      dst_endpoint.ip: {from: dest_ip, as: ip}
+      dst_endpoint.port: {from: dest_port, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Suricata}
+  - name: dns-tra-loi-v2
+    when:
+      - {field: event_type, eq: dns}
+      - {field: dns.type, eq: answer}
+      - {field: dns.rrname, exists: true}
+    class: 4003
+    activity: 2
+    keeps: [flow_id, in_iface, event_type, dns.version, dns.type, dns.id, dns.rrtype, dns.rcode, dns.answers]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      query.hostname: {from: dns.rrname}
+      src_endpoint.ip: {from: src_ip, as: ip}
+      src_endpoint.port: {from: src_port, as: port}
+      dst_endpoint.ip: {from: dest_ip, as: ip}
+      dst_endpoint.port: {from: dest_port, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Suricata}
+  - name: dns-hoi-v3
+    when:
+      - {field: event_type, eq: dns}
+      - {field: dns.type, eq: request}
+      - {field: dns.queries, regex: '^\[\s*\{\s*"rrname"\s*:\s*"(?P<ten>[^"\\]+)"'}
+    class: 4003
+    activity: 1
+    keeps: [flow_id, in_iface, event_type, dns.version, dns.type, dns.id, dns.tx_id, dns.queries]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      query.hostname: {from: ten}
+      src_endpoint.ip: {from: src_ip, as: ip}
+      src_endpoint.port: {from: src_port, as: port}
+      dst_endpoint.ip: {from: dest_ip, as: ip}
+      dst_endpoint.port: {from: dest_port, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Suricata}
+  - name: dns-tra-loi-v3
+    when:
+      - {field: event_type, eq: dns}
+      - {field: dns.type, eq: response}
+      - {field: dns.queries, regex: '^\[\s*\{\s*"rrname"\s*:\s*"(?P<ten>[^"\\]+)"'}
+    class: 4003
+    activity: 2
+    keeps: [flow_id, in_iface, event_type, dns.version, dns.type, dns.id, dns.tx_id, dns.rcode, dns.queries, dns.answers]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      query.hostname: {from: ten}
+      # Bản trả lời của version 3: src_ip là máy chủ DNS, dest_ip là máy hỏi.
+      src_endpoint.ip: {from: dest_ip, as: ip}
+      src_endpoint.port: {from: dest_port, as: port}
+      dst_endpoint.ip: {from: src_ip, as: ip}
+      dst_endpoint.port: {from: src_port, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Suricata}
+  - name: luong
+    when:
+      - {field: event_type, in: [flow, netflow]}
+      - {field: dest_ip, exists: true}
+    class: 4001
+    activity: 6
+    keeps: [flow_id, in_iface, event_type, app_proto, flow.pkts_toserver, flow.pkts_toclient, flow.bytes_toserver, flow.bytes_toclient, flow.state, flow.reason]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      src_endpoint.ip: {from: src_ip, as: ip}
+      src_endpoint.port: {from: src_port, as: port}
+      dst_endpoint.ip: {from: dest_ip, as: ip}
+      dst_endpoint.port: {from: dest_port, as: port}
+      connection_info.protocol_name: {from: proto, as: lower}
+      device.hostname: {from: host}
+      metadata.product.name: {const: Suricata}
+  - name: chua-co-lop
+    when: {field: event_type, exists: true}
+    class: 0
+    keeps: [timestamp, flow_id, in_iface, event_type, src_ip, src_port, dest_ip, dest_port, proto, tls.sni, tls.version, http.hostname, http.url, http.http_method, http.status]
+core: [dst_endpoint.ip]

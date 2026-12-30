@@ -169,9 +169,13 @@ func skipStructuredData(b []byte) ([]byte, error) {
 	return b, nil
 }
 
-// Parse3164 đọc [<PRI>]TIMESTAMP HOSTNAME TAG[PID]: MSG (RFC 3164 mục 4.1). TIMESTAMP là
+// Parse3164 đọc [<PRI>]TIMESTAMP [HOSTNAME] TAG[PID]: MSG (RFC 3164 mục 4.1). TIMESTAMP là
 // "Mmm dd hh:mm:ss" hoặc RFC 3339; PRI vắng ở dòng đọc từ tệp. Giờ kiểu BSD không có năm và múi giờ:
 // múi lấy theo loc, năm theo guessYear. Trả lỗi bọc parsers.ErrSyntax khi phần đầu không đúng dạng.
+//
+// HOSTNAME được vắng ở đúng một trường hợp: chữ đứng ngay sau giờ có dạng "tên[số]:". pfSense gửi dạng BSD như vậy
+// (syslogd của FreeBSD không gửi tên máy). Không tên máy nào chứa "[", nên không có hai cách đọc; trước đây dòng như
+// thế là lỗi, hay tệ hơn là đọc nhầm TAG thành tên máy.
 func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, error) {
 	rest := b
 	if len(b) > 0 && b[0] == '<' {
@@ -203,9 +207,14 @@ func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, err
 		at, rest = guessYear(ts, loc, receivedAt), rest[stampLen+1:]
 	}
 
-	host, rest, ok := bytes.Cut(rest, []byte(" "))
+	host, after, ok := bytes.Cut(rest, []byte(" "))
 	if !ok || len(host) == 0 {
 		return Message{}, fmt.Errorf("%w: missing rfc3164 hostname", parsers.ErrSyntax)
+	}
+	if isTagWithPID(host) {
+		host = nil // chữ này là TAG: để nguyên rest cho phần đọc TAG
+	} else {
+		rest = after
 	}
 	end := bytes.IndexAny(rest, "[: ")
 	if end <= 0 {
@@ -227,6 +236,23 @@ func Parse3164(b []byte, loc *time.Location, receivedAt time.Time) (Message, err
 
 	m.Time = at
 	return m, nil
+}
+
+// isTagWithPID báo b đúng dạng "tên[số]:", tức TAG kèm PID của RFC 3164: tên không rỗng, trong ngoặc là chữ số.
+func isTagWithPID(b []byte) bool {
+	if !bytes.HasSuffix(b, []byte("]:")) {
+		return false
+	}
+	name, pid, ok := bytes.Cut(b[:len(b)-2], []byte("["))
+	if !ok || len(name) == 0 || len(pid) == 0 {
+		return false
+	}
+	for _, c := range pid {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // guessYear điền năm cho giờ kiểu BSD: trong năm trước, năm nay và năm sau của lúc nhận, lấy năm cho
