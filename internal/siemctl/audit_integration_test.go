@@ -47,6 +47,7 @@ var commandKinds = map[string]string{
 	"source address add": writes, "source address remove": writes, "source address list": reads,
 	"parser add": writes, "parser update": writes, "parser list": reads, "parser show": reads,
 	"parser test": reads, "parser samples": reads,
+	"lookup load": writes, "lookup list": reads, "lookup show": reads,
 	"token create": writes, "token revoke": writes, "token list": reads, "token block": localOnly, "token unblock": localOnly,
 	"retention set": writes, "retention show": reads,
 	"reconcile run": writes, "reconcile ack": writes, "reconcile status": reads,
@@ -239,6 +240,31 @@ func TestSiemctl_EveryMutationAudited(t *testing.T) {
 	mark := cert.Fingerprint[:12]
 	b.run(t, "source cert add", no, nil, 0, succeeds, cmd("source cert add bastion -file", cert.CertFile), "cert.add "+mark)
 	b.run(t, "source cert revoke", no, nil, 0, succeeds, cmd("source cert revoke", mark), "cert.revoke "+mark)
+
+	// Bảng tra (T-13). Tệp đi qua stdin như siemctl.sh đưa vào container, hay từ một đường dẫn.
+	csv := func(text string) siemctl.Stdin { return siemctl.Stdin{Reader: strings.NewReader(text)} }
+	const bad = "ip,nguon\n192.0.2.1,tay\n"
+	b.run(t, "lookup load", csv(bad), nil, 0, fails, cmd("lookup load ip_xau -")) // bảng mới phải nói loại
+	b.run(t, "lookup load", csv(bad), nil, 0, succeeds, cmd("lookup load ip_xau - -kind ip"), "lookup.load ip_xau")
+	b.run(t, "lookup load", csv(bad), nil, 0, succeeds, cmd("lookup load ip_xau -")) // y hệt: không có gì để ghi
+	b.run(t, "lookup load", csv(bad), nil, 0, fails, cmd("lookup load ip_xau - -kind text"))
+	b.run(t, "lookup load", csv("ip,nguon\n"), nil, 0, fails, cmd("lookup load ip_xau -")) // tệp rỗng phải nói rõ
+	b.run(t, "lookup load", csv("ip\n10.0.0.1/8\n"), nil, 0, fails, cmd("lookup load ip_xau -"))
+	b.run(t, "lookup load", csv("ip\n10.0.0.1\n"), nil, 0, fails, cmd("lookup load dia_chi_mien -")) // sai cột khoá
+	mien := filepath.Join(t.TempDir(), "mien.csv")
+	if err := os.WriteFile(mien, []byte("dia_chi,ghi_chu\n10.0.9.0/24,máy quét\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.run(t, "lookup load", no, nil, 0, succeeds, cmd("lookup load dia_chi_mien", mien), "lookup.load dia_chi_mien")
+	b.run(t, "lookup load", csv("ip,nguon\n"), nil, 0, succeeds, cmd("lookup load ip_xau - -allow-empty"), "lookup.load ip_xau")
+	if out := b.run(t, "lookup list", no, nil, 0, succeeds, cmd("lookup list")); !strings.Contains(out, "dia_chi_mien") ||
+		!strings.Contains(out, "tai_khoan_quan_tri") || !strings.Contains(out, "ip_xau") {
+		t.Errorf("lookup list thiếu bảng:\n%s", out)
+	}
+	if out := b.run(t, "lookup show", no, nil, 0, succeeds, cmd("lookup show dia_chi_mien")); out != "dia_chi,ghi_chu\n10.0.9.0/24,máy quét\n" {
+		t.Errorf("lookup show = %q", out)
+	}
+	b.run(t, "lookup show", no, nil, 0, fails, cmd("lookup show may_quan_trong")) // chưa có dữ liệu
 
 	// Parser người dùng (T-13). Tệp và mẫu đi qua stdin, ngăn bằng byte NUL, như siemctl.sh đưa vào container. Sửa một
 	// parser đi kèm bị từ chối: đường duy nhất là chép ra dưới id khác, và bản chép đó có dòng kiểm toán.

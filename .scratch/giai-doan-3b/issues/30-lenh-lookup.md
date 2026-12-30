@@ -15,3 +15,7 @@
 - [ ] Dùng được trong luật tức thời
 - [ ] Câu ghi lại số bản của bảng đã dùng
 - [ ] Test cú pháp và fuzz của `query` phủ hai lệnh mới
+
+## Comments
+
+30/12/2026 (Claude). Gồm cả bản chụp bảng tra tới `matcher`, `jobs`, `api`, chuyển từ ticket 29.

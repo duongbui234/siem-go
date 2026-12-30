@@ -1,0 +1,8 @@
+# Địa chỉ được miễn (máy quét nội bộ, máy giám sát). Khoá là một địa chỉ hay dải CIDR. Bảng trống cho tới khi bạn nạp.
+name: dia_chi_mien
+author: siem-go
+license: MIT
+description: Địa chỉ được miễn, như máy quét và máy giám sát của chính bạn.
+kind: ip
+key: dia_chi
+columns: [ghi_chu]

@@ -1,6 +1,6 @@
 # LLD 12: `matcher`, bảng tra và danh sách tải
 
-**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra và danh sách tải (mục 3.10, 3.11) **chờ một ADR** trước ticket 29, vì nó thêm tài khoản ClickHouse (mục 12).
+**Trạng thái:** Phần `matcher` (mục 3.1 tới 3.9) đã duyệt theo uỷ quyền (ddevtk, 27/12/2026): đủ mười câu đầu của tiêu chí. Phần bảng tra trong PostgreSQL và Go (mục 3.10.1, 3.10.2, ticket 29) làm xong. Phần ClickHouse (mục 3.10.3) và danh sách tải (mục 3.11) **chờ ADR-0052** trước ticket 31, vì nó thêm tài khoản ClickHouse (mục 12).
 **Thuộc giai đoạn:** 3B, đợt B ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.4, 3B.5).
 **Ticket:** 25 (tài liệu này), 26 tới 28 (`matcher`), 29 tới 32 (bảng tra, danh sách tải).
 
@@ -203,26 +203,50 @@ Cả hai consumer commit offset kèm metadata là giờ của bản ghi cuối �
 
 Không bắt được: nhóm nghỉ lâu tới mức Kafka xoá cả offset (mặc định 7 ngày) hoặc topic bị tạo lại (TD-85).
 
-### 3.10 Bảng tra (ticket 29 tới 31; chờ ADR)
+### 3.10 Bảng tra
+
+Ticket 29 (PostgreSQL, khớp bằng Go, lệnh `siemctl lookup`) không phụ thuộc cách đưa bảng xuống ClickHouse, nên làm trước ADR-0052. Ticket 31 (ClickHouse) chờ ADR đó.
+
+#### 3.10.1 Một bản và PostgreSQL (ticket 29)
 
 ```sql
--- PostgreSQL
 siem.lookups (name text PRIMARY KEY, kind text CHECK (kind IN ('ip','domain','hash','text')),
-              key_column text, columns text[], ...);
+              version bigint, created_at timestamptz);                     -- version trỏ bản đang chạy
 siem.lookup_versions (name text, version bigint, state text CHECK (state IN ('loading','ready','rejected')),
-              rows int, sha256 bytea, body bytea, reject_reason text, created_at timestamptz,
-              PRIMARY KEY (name, version));         -- một bản là một dòng, không sửa
--- ClickHouse
+              rows int, columns text[], sha256 bytea, body bytea, reject_reason text, created_at timestamptz,
+              PRIMARY KEY (name, version));                                 -- một bản là một dòng, không sửa
+```
+
+- **Tệp vào:** CSV, dòng đầu là tên cột, cột đầu là khoá, dòng `#` là ghi chú, BOM bị bỏ. Ô không được chứa ký tự điều khiển.
+- **Thân một bản:** dòng tên cột rồi các dòng đã chuẩn hoá, xếp theo khoá, cột cách nhau bằng tab, nén gzip. Vì ô không có ký tự điều khiển nên không cần thoát gì. `sha256` tính trên bản **chưa nén** nên không phụ thuộc thư viện nén. Mỗi bản tự mang tên cột, nên đổi cột giữa hai bản được; lệnh nạp nêu cột bị mất.
+- **Chuẩn hoá khoá lúc nạp:**
+  - `ip`: địa chỉ hay CIDR qua `netip`; IPv4 ánh xạ gỡ về IPv4; từ chối bit thừa sau độ dài dải, và dải IPv6 chứa trọn `::ffff:0:0/96` (`::/0` tới `::/80`) vì nó khớp mọi IPv4 (phép thử 2).
+  - `domain`: chữ thường ASCII, bỏ một dấu chấm cuối; từ chối `*`, dấu chấm đầu, hai chấm cuối (cất vào thì không bao giờ khớp) và chữ ngoài ASCII (viết punycode).
+  - `hash`: hex, chữ thường.
+  - `text`: nguyên văn, **phân biệt hoa thường**, khác với `=` của ngôn ngữ truy vấn (kế hoạch 3B.5 viết "so chính xác"; xem mục 12).
+  - Hai dòng cùng khoá sau chuẩn hoá là lỗi.
+- **Ô rỗng** được cất; lúc tra nó sẽ được coi như thiếu trường (ticket 30), vì `dictGetOrDefault(..., '')` không phân biệt được hai thứ (INV-08).
+- **Bảng đi kèm:** `content/lookups/<tên>.yaml` khai loại và cột khoá, không có dữ liệu và không có dòng nào trong PostgreSQL cho tới khi được nạp. Loại và cột khoá của chúng cố định. Ba bảng: `may_quan_trong` (`domain`, khoá `may`), `tai_khoan_quan_tri` (`text`, `tai_khoan`), `dia_chi_mien` (`ip`, `dia_chi`).
+- **Nạp:** một giao dịch: tăng `config_versions('lookups')` (khoá dòng, xếp hàng các lệnh) → kiểm loại, cột khoá, trần 50 bảng → cùng băm với bản đang chạy thì không đổi gì → thêm dòng bản mới, trỏ `lookups.version` vào nó, xoá bản cũ hơn bản liền trước đã quá một giờ. Ticket 31 chen bước ClickHouse giữa `loading` và `ready`.
+- **Quyền:** chỉ tài khoản quản trị (`siemctl`) ghi; `siem_app`, `siem_api` chỉ `SELECT`. Mỗi lần nạp một dòng kiểm toán `lookup.load` kèm số bản, số dòng, cột và băm (T-13).
+- **Lệnh:** `siemctl lookup list|show <tên>`, `lookup load <tên> <tệp>|- [-kind ...] [-allow-empty]`. Bảng mới phải nói `-kind`, nên gõ sai tên bảng không lặng lẽ tạo bảng khác. Tệp không có dòng nào cần `-allow-empty`. `siemctl.sh` đưa tệp của máy chủ vào container qua stdin.
+
+#### 3.10.2 Khớp bằng Go
+
+- **IP:** một không gian 128 bit (IPv4 là `::ffff:a.b.c.d/(96+n)`), dải hẹp nhất thắng; địa chỉ thiếu (`""`, `::`) không tra. Hai dải CIDR hoặc rời nhau hoặc lồng nhau, nên lúc dựng, cả bảng được trải thành nhiều nhất 2n+1 đoạn rời nhau, mỗi đoạn mang dòng của dải hẹp nhất; tra là tìm nhị phân trên điểm đầu đoạn.
+- **Khoá chữ:** các dòng đã xếp theo khoá nên tìm nhị phân thẳng trên thân bản, không dựng `map`.
+- **Đo ngày 30/12/2026** (i7-12700H, một triệu địa chỉ IPv4, một cột giá trị): bảng giữ 67 MB, một lần tra 389 ns, không cấp bộ nhớ. Kế hoạch ước cây tiền tố 91 MB, 50 ns: cách này gọn hơn và chậm hơn. 0,4 µs là dưới 1% thời gian `matcher` khớp một sự kiện với 1.000 luật (mục 2), nên không tối ưu thêm; nếu cần thì thêm chỉ mục 16 bit đầu của IPv4.
+
+#### 3.10.3 Trong ClickHouse (ticket 31; chờ ADR-0052)
+
+```sql
 CREATE TABLE siem.lookup_rows (name LowCardinality(String), version UInt64, key String, vals Array(String))
 ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 ```
 
-- **Thân một bản:** các dòng đã chuẩn hoá, xếp theo khoá, cột cách nhau bằng tab, thoát `\t \n \\`; nén gzip. `sha256` tính trên bản **chưa nén** nên không phụ thuộc thư viện nén.
-- **Chuẩn hoá khoá lúc nạp:** IP và CIDR qua `netip`, IPv4 ánh xạ gỡ về IPv4; từ chối tiền tố IPv6 trùm lên vùng IPv4 ánh xạ (`::/0` tới `::/80`, `::/96` chứa `::ffff:0:0`), vì nó khớp mọi IPv4 (phép thử 2); tên miền chữ thường, bỏ dấu chấm cuối; băm chữ thường; hai dòng cùng khoá là lỗi.
-- **Khớp IP bằng Go:** một không gian 128 bit (IPv4 là `::ffff:a.b.c.d/(96+n)`), dải hẹp nhất thắng; địa chỉ thiếu không tra. Cây tiền tố, có benchmark một triệu dòng (kế hoạch ước 91 MB, 50 ns).
-- **ClickHouse:** mỗi bản một dictionary `siem.lk_<tên>_v<bản>` (G3B-7): IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Câu dịch ra `dictGetOrDefault(..., tuple(cột), '')`, có chặn `cột != toIPv6('::')`; khoá chữ được chuẩn hoá trong SQL giống lúc nạp. Câu SQL không bao giờ chứa dữ liệu của bảng.
+- Mỗi bản một dictionary `siem.lk_<tên>_v<bản>` (G3B-7): IP là `IP_TRIE`, còn lại `COMPLEX_KEY_HASHED`, `LIFETIME(0)`. Câu dịch ra `dictGetOrDefault(..., tuple(cột), '')`, có chặn `cột != toIPv6('::')`; khoá chữ được chuẩn hoá trong SQL giống lúc nạp. Câu SQL không bao giờ chứa dữ liệu của bảng.
 - **Phát hành một bản:** ghi `loading` → chép vào `lookup_rows` → tạo dictionary → `dictGet` một lần rồi đếm `element_count` bằng số dòng → `ready` và tăng `config_versions('lookups')`. Hỏng ở đâu thì bản ở `loading`/`rejected` và bản cũ dùng tiếp. Giữ bản trước ít nhất một giờ và tới khi dò lùi xong, rồi `DROP DICTIONARY` và xoá dòng.
-- Bản chụp bảng tra tới `matcher`, `jobs`, `api`; câu truy vấn ghi số bản; tín hiệu ghi bản đã dùng.
+- Bản chụp bảng tra tới `matcher`, `jobs`, `api` (ticket 30, nơi lệnh `lookup` dùng nó); câu truy vấn ghi số bản; tín hiệu ghi bản đã dùng.
 - **Tài khoản (cần ADR):** `siem_lookup_source` (`HOST LOCAL`, chỉ `SELECT ON siem.lookup_rows`, mật khẩu nằm trong DDL); `siem_lookup_writer` cho `jobs` (quyền ở mục 2); `siem_reader`, `siem_search` thêm `dictGet ON siem.*`. `siemctl migrate up` đổi mật khẩu nguồn thì tạo lại dictionary của mọi bản `ready`.
 
 ### 3.11 Danh sách tải (ticket 32)
@@ -238,6 +262,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | `match` (mới) | `EventRow`, tập luật, ngắt riêng, trần, vòng đọc | `query`, `ids`, `contract` (hằng của topic `alert`), `platform`, `gen`. **Không** `ingest`, `storage`, `detect` |
 | `detect` | bản chụp luật, xử lý `alert`, việc `matcher-check` | như cũ |
 | `alert` | cộng dồn số sự kiện | như cũ |
+| `lookup` (mới, ticket 29) | đọc CSV, chuẩn hoá khoá, một bản, tra, `Store` PostgreSQL | `platform`. Không gói nội bộ nào khác; nơi dùng bảng import nó |
 | `app` | target `matcher`, bộ đọc `alert` trong `jobs`, đổi luật của bảng thành luật của `match` | mọi gói |
 
 `match` nhận phép giải bản ghi từ `app` (dùng `sink/row.Decode`) thay vì import `sink`, vì `sink` kéo theo `storage`.
@@ -265,6 +290,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Lô đọc | 500 bản ghi | Lô sau |
 | Bộ đếm trần giữ | 8 phút log gần nhất mỗi luật | Phút cũ nhất bị quên |
 | Bản ghi `alert` | 1 MiB (Kafka) | Không xảy ra: sự kiện đã chặn 900 KB |
+| Một bản bảng tra (INV-10) | 1.000.000 dòng, 64 MB chưa nén, 20 cột, ô 1 KB | Từ chối nạp; bản cũ dùng tiếp |
+| Số bảng tra (INV-10) | 50, kể cả bảng đi kèm | Không tạo thêm được; bảng đã có vẫn nạp được |
 
 ## 7. Hỏng thì sao
 
@@ -278,6 +305,8 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | `matcher` chậm hay chết hết | Cảnh báo trễ; `matcher-stuck`; `event-sink` không ảnh hưởng |
 | Kafka xoá phần chưa đọc | Khoảng hở `events_lost` hay `alert_lost` (mục 3.9) |
 | Bản chụp luật bị từ chối | Giữ bản cũ, báo động (ADR-0023) |
+| Tệp bảng tra hỏng, trùng khoá, quá trần, hay rỗng mà không nói `-allow-empty` | Không gì đổi; lệnh nêu số dòng trong tệp |
+| Lệnh nạp chết giữa giao dịch | Không gì đổi (một giao dịch) |
 
 ## 8. Đo và log
 
@@ -294,6 +323,7 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 | Mã | Bài |
 |---|---|
 | INV-02 | `TestMatch_NotDurable_INV02`: ghi `alert` hỏng thì không commit |
+| 3.10 | `TestFind_IP`, `TestFind_Text`, `TestFind_AgainstBruteForce` (dải lồng nhau ngẫu nhiên so với thử mọi dải), `TestReadCSV_Rejects`, `TestReadCSV_Limits_INV10`, `TestWriteCSV_ReadsBack`, `TestDecode`, `FuzzReadCSV`, `BenchmarkFind_IP`; `TestStore_Publish`, `TestStore_Ceiling_INV10`, `TestStore_ServiceRolesReadOnly_T13`; `TestSiemctl_EveryMutationAudited` |
 | INV-05 | `TestMatch_KillBeforeCommit_INV05`; `TestAlerts_KilledBeforeCommit_INV05` và `TestRealtime_DiesAfterSignals_INV05` (`jobs` chết giữa ghi tín hiệu và commit: một cảnh báo); `TestRealtime_ReplayCountsOnce_INV05`, `TestRealtime_TwoInstances_INV05` |
 | T-77 | `TestAlerts_BadRecords`: bản ghi lạ, hỏng, của bản cài khác |
 | INV-08 | `TestMatch_SameAsStore_INV08` (kho thật và `matcher` cùng tập); test đủ trường của `EventRow` |
@@ -316,9 +346,10 @@ ENGINE = ReplicatedMergeTree(...) ORDER BY (name, version, key);
 
 ## 12. Còn mở và chờ ddevtk
 
-Chờ ddevtk (chặn ticket 29 tới 31, **không** chặn 26 tới 28):
+Chờ ddevtk (chặn ticket 31 trở đi, **không** chặn 26 tới 30):
 
 1. **ADR cho hai tài khoản ClickHouse mới** (mục 3.10): thêm bí mật và đổi biên tin cậy. Mật khẩu tài khoản nguồn nằm rõ trong tệp metadata của ClickHouse (chỉ đọc được `lookup_rows`, chỉ từ máy đó). Đổi mật khẩu phải tạo lại dictionary. Kế hoạch mục 8 đã lường việc này và đề nghị đúng tài khoản riêng đó.
+2. **Khoá loại `text` phân biệt hoa thường** (mục 3.10.1), trong khi `=` của ngôn ngữ truy vấn thì không. Tên tài khoản Windows không phân biệt hoa thường, nên `tai_khoan_quan_tri` ghi `Administrator` không khớp `administrator` trong log. Đề nghị đổi `text` sang không phân biệt (gập ASCII như `=`) trước ticket 30; hôm nay chưa lệnh truy vấn nào dùng bảng tra nên đổi không phá gì.
 
 Cách hiểu đã chọn, đổi được mà không đổi hợp đồng: ngân sách CPU tính theo phút của log (mục 3.6); `window` của luật tức thời mặc định 5 phút; trần tín hiệu tính trên mỗi bản `matcher`.
 

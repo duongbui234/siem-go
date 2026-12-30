@@ -1,0 +1,8 @@
+# Máy mà một cảnh báo trên đó cần xử lý trước. Bảng trống cho tới khi bạn nạp: siemctl lookup load may_quan_trong <tệp.csv>
+name: may_quan_trong
+author: siem-go
+license: MIT
+description: Máy mà một cảnh báo trên đó cần xử lý trước (tên máy như trong device.hostname).
+kind: domain
+key: may
+columns: [ghi_chu]

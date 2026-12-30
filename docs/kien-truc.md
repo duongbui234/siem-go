@@ -163,7 +163,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói              | có          |
 | `match`     | Khớp luật tức thời trên từng sự kiện của `events.norm` bằng bộ tính của `query`, ghi tín hiệu vào topic `alert`, chờ Kafka xác nhận rồi mới commit; ngắt riêng luật panic hay quá CPU, chặn số tín hiệu mỗi phút, và báo cả hai cùng phần Kafka đã xoá trước khi đọc | có          |
 | `rulesample` | Chạy mẫu dòng thô của luật qua đúng đường sản phẩm: parser đi kèm (`normalize`), dạng dòng của kho (`match.EventRow`), cả dòng của bản sao kiểm toán. `siemctl` và `app` đưa vào chỗ `detect` khai là `RunRaw` ([LLD 11c](thiet-ke/11c-tep-luat-va-git.md) mục 3.7) | có |
-| `lookup` | Bảng tra: khoá chính xác hoặc dải CIDR, tải danh sách từ ngoài, dò lùi | mới (03) |
+| `lookup` | Bảng tra: đọc tệp CSV, chuẩn hoá khoá, đóng thành một bản không sửa được, tra dải CIDR hẹp nhất hay khoá chính xác, ghi và đọc PostgreSQL ([LLD 12](thiet-ke/12-matcher-va-bang-tra.md) mục 3.10). Tải danh sách từ ngoài và dò lùi chưa có | có |
 | `enrich` | Tra GeoIP và nhà mạng cho `normalize`: nạp hai tệp MMDB, đọc bằng `enrich/mmdb`, nhớ đệm theo bản ghi ([LLD 11d](thiet-ke/11d-geoip.md)). Không gọi mạng | có |
 | `geoupdate` | Tải hai tệp GeoIP của DB-IP mỗi tháng qua `platform/egress`, kiểm rồi mới đổi tên đè; chạy trong `normalizer` khi `enrich.geoip.download` bật, và trong `siemctl content update geoip` ([LLD 11d](thiet-ke/11d-geoip.md) mục 6) | có |
 | `content` | Nội dung người vận hành thêm: hôm nay là parser (biên dịch thử, ghi PostgreSQL, bản chụp), sau này dashboard; luật từ tệp do `detect` giữ. Nội dung đi kèm nằm trong binary ở gói gốc `content/`, nên nâng cấp không đè bản của người dùng | có          |
@@ -215,6 +215,7 @@ flowchart TB
     NO --> RT[retention]
     APP --> RT
     CTL --> RT
+    CTL --> LK
     SR --> RT
     ST --> RT
     MA --> ID

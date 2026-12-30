@@ -46,6 +46,13 @@ if [ -z "$host" ]; then
           "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2"
         exit
       fi ;;
+    "lookup load")
+      # Cùng lý do: tệp CSV nằm trên máy chủ. "lookup load <tên> <tệp> [cờ…]" đưa tệp qua stdin và thay đường dẫn bằng "-".
+      if [ $# -ge 4 ] && [ "$4" != - ]; then
+        if [ ! -r "$4" ]; then echo "siemctl: không đọc được $4" >&2; exit 1; fi
+        cat -- "$4" | "$here/compose.sh" "$dir" --progress quiet run --rm -T siemctl "$1" "$2" "$3" - "${@:5}"
+        exit
+      fi ;;
   esac
   exec "$here/compose.sh" "$dir" --progress quiet run --rm siemctl "$@"
 fi

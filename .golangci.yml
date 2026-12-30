@@ -491,6 +491,16 @@ linters:
             - github.com/duongbui234/siem-go/internal/geoupdate
             - github.com/duongbui234/siem-go/internal/enrich
             - github.com/duongbui234/siem-go/internal/platform
+        # lookup giữ bảng tra. Nơi dùng bảng (detect, match, app, siemctl) import nó; nó chỉ biết PostgreSQL và platform.
+        lookup:
+          files: ["**/internal/lookup/**", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "lookup chỉ biết platform; nơi dùng bảng import nó, không ngược lại"
+          allow:
+            - github.com/duongbui234/siem-go/internal/lookup
+            - github.com/duongbui234/siem-go/internal/platform
         content:
           files: ["**/internal/content/**"]
           list-mode: lax

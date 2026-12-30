@@ -14,3 +14,9 @@ var Parsers embed.FS
 //
 //go:embed dashboards
 var Dashboards embed.FS
+
+// Lookups là tệp khai các bảng tra đi kèm, dưới thư mục lookups/. Tệp chỉ khai tên, loại khoá và cột, không chứa dữ
+// liệu; bảng trống cho tới khi được nạp.
+//
+//go:embed lookups/*.yaml
+var Lookups embed.FS
