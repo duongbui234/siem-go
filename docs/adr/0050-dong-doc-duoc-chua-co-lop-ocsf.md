@@ -1,6 +1,6 @@
 # ADR-0050. Dòng đọc được mà chưa có lớp OCSF là Base Event không có `parse_error`
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 30/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không
