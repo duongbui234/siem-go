@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 30/12/2026 (11):** thêm ADR-0066 (Đề xuất), cho đường REST của ticket 50.
+
 **Thay đổi 30/12/2026 (10):** thêm ADR-0061 tới 0064 (Đề xuất), khi viết LLD 14.
 
 **Thay đổi 30/12/2026 (9):** ADR-0060 chuyển sang Chấp nhận (ddevtk) và đã làm.
@@ -149,6 +151,7 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0062](0062-do-lui-khi-danh-sach-co-muc-moi.md) | Dò lùi chạy lại luật tức thời trên 30 ngày khi danh sách xấu có mục mới; cảnh báo `backmatch` không gộp | Đề xuất | INV-05; T-93; bổ sung 0032, 0054, 0056 |
 | [0063](0063-trang-nguoi-dung-tu-tao.md) | Trang người dùng tự tạo: bảng `siem.dashboards`, chủ trang sửa, chia sẻ cho người đã đăng nhập, không ghi qua REST | Đề xuất | T-90; bổ sung 0032 |
 | [0064](0064-hop-dong-parser-dot-d.md) | Parser thêm dạng giờ không theo RFC 3339, `append`, `as: sha256` | Đề xuất | INV-04; bổ sung 0057 |
+| [0066](0066-duong-rest-viec-can-lam.md) | Đường REST `GET /v1/todo` cho trang việc cần làm | Đề xuất | 3B.10; ticket 50 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
