@@ -69,6 +69,7 @@ func EventRow(dst *query.Row, ev *eventv1.NormalizedEvent) {
 	v[query.FieldRawData] = string(ev.GetRawData())
 	v[query.FieldEventID] = hex.EncodeToString(ev.GetEventId())
 	v[query.FieldDNSQuery] = cols.GetDnsQuery()
+	v[query.FieldFileSHA256] = cols.GetFileSha256()
 	v[query.FieldUnmapped] = ev.GetUnmappedJson()
 }
 

@@ -104,6 +104,8 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"alerts-dung":         (*drill).alertsStuck,
 			"danh-sach-tai":       (*drill).feedsBroken,
 			"bang-truong-day":     (*drill).fieldSeenFull,
+			"bang-lan-dau-day":    (*drill).firstSeenFull,
+			"lan-dau-thay-dung":   (*drill).firstSeenStalled,
 		},
 		"disk": {"o-dia-sap-het": (*drill).diskLow},
 		"wal":  {"wal-va-phieu": (*drill).walLateAndKit},
@@ -734,6 +736,49 @@ func (d *drill) fieldSeenFull() {
 	d.noneYet("field-seen-full")
 	d.run("jobs", nil)
 	d.waitSent(10*time.Minute, "field-seen-full")
+}
+
+// firstSeenFull: bảng "lần đầu thấy" đầy một loại. Trần là 100 triệu khoá, đẩy chừng đó qua đường thật mất hàng giờ, nên bài
+// ghi số khoá đã đếm quá trần vào báo cáo của việc (job_state.detail), thứ mà lượt sau dùng lại trong một giờ; đây là giả
+// trạng thái. Ghi lại cho tới khi một lượt đọc được nó, vì lượt đang chạy có thể ghi đè. Phần còn lại đi đường thật: việc
+// first-seen mở sự cố rồi gửi tin.
+func (d *drill) firstSeenFull() {
+	d.t.Helper()
+	d.send(d.pipeline(), 10)
+	d.stored(10)
+	d.run("jobs", nil)
+	d.waitFor(5*time.Minute, "việc first-seen đếm xong lượt đầu", func() bool {
+		return d.count("SELECT count(*) FROM siem.job_state WHERE job = $1 AND detail #>> '{report,counted_at}' IS NOT NULL",
+			detect.FirstSeenJobName) > 0
+	})
+	d.noneYet("first-seen-full")
+	d.waitFor(5*time.Minute, "việc first-seen thấy loại domain đã đầy", func() bool {
+		if d.count("SELECT count(*) FROM siem.job_state WHERE job = $1 AND detail #> '{report,full}' IS NOT NULL",
+			detect.FirstSeenJobName) > 0 {
+			return true
+		}
+		d.exec(`UPDATE siem.job_state SET detail = jsonb_set(detail, '{report,keys}', '{"domain": 200000000}') WHERE job = $1`,
+			detect.FirstSeenJobName)
+		d.ask(detect.FirstSeenJobName)
+		return false
+	})
+	d.waitSent(10*time.Minute, "first-seen-full")
+}
+
+// firstSeenStalled: bảng "lần đầu thấy" của bản cài bị xoá khỏi ClickHouse trong khi jobs đang chạy, nên mọi lượt gom sau
+// đều lỗi và mốc gom đứng; việc rule-check thấy sau mười lăm phút. Hỏng thật, chỉ trên database của bài: không giả trạng
+// thái, và không đụng dịch vụ dùng chung. Vì vậy bài chờ hơn mười lăm phút.
+func (d *drill) firstSeenStalled() {
+	d.t.Helper()
+	d.send(d.pipeline(), 10)
+	d.stored(10)
+	d.run("jobs", nil)
+	d.waitFor(5*time.Minute, "việc first-seen gom được lượt đầu", func() bool {
+		return d.count("SELECT count(*) FROM siem.seen_state") > 0
+	})
+	d.noneYet("first-seen-stalled")
+	testkit.ClickHouseExec(d.t, "DROP TABLE "+d.chDB+".first_seen SYNC")
+	d.waitSent(30*time.Minute, "first-seen-stalled")
 }
 
 // liveRuleID là luật tức thời mà các kịch bản của matcher thêm vào bảng.

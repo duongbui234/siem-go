@@ -681,7 +681,30 @@ func columns(ev *ocsf.Event) *eventv1.Columns {
 	if ev.HTTPResponse != nil {
 		c.HttpStatus = ev.HTTPResponse.Code
 	}
+	c.FileSha256 = validUTF8(fileSHA256(ev))
 	return c
+}
+
+// fileSHA256 trả băm SHA-256 của tệp trong sự kiện, hoặc của tệp chạy của tiến trình khi tệp của sự kiện không có băm, ""
+// khi cả hai đều không có. Đó là giá trị của cột file_sha256, mà câu tìm file.hashes.sha256 và loại file_hash của "lần
+// đầu thấy" đọc (ADR-0061, LLD 14 mục 3.3). Tệp của sự kiện đứng trước vì ở sự kiện tệp, nó là thứ được ghi hay mở,
+// còn tiến trình chỉ là kẻ làm việc đó.
+func fileSHA256(ev *ocsf.Event) string {
+	files := [2]*ocsf.File{ev.File}
+	if ev.Process != nil {
+		files[1] = ev.Process.File
+	}
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		for _, h := range f.Hashes {
+			if h.AlgorithmID == ocsf.AlgorithmSHA256 {
+				return h.Value
+			}
+		}
+	}
+	return ""
 }
 
 // endpointColumns trả cột địa chỉ (16 byte, nil khi không đọc được) và cổng của một đầu kết nối; e được nil.

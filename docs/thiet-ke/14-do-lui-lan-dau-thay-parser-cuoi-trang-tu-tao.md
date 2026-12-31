@@ -20,6 +20,8 @@
 
 **Thay đổi 31/12/2026 (ticket 58):** mục 3.9 và 4.1 viết theo mã. Thêm cột `summary` (để liệt kê trang không đọc tệp nào); `siem_api` chỉ sửa được các cột nội dung và việc chia sẻ.
 
+**Thay đổi 31/12/2026 (ticket 54):** mục 3.2, 3.3, 4.2, 5, 6, 7, 9 và 11 viết theo mã. Khác bản đầu: mốc ghi vào PostgreSQL trước dòng `_since/_init`; quyền nằm ở migration 0012 chứ không ở `accounts.sql`; hạn một câu gom đặt bằng context; `first-seen-stalled` do `rule-check` báo.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -114,8 +116,11 @@ sequenceDiagram
     J->>P: đọc seen_state
     J->>C: now64(3), và còn dòng _since/_init không
     alt chưa có mốc, hay mất bảng (khôi phục)
-        J->>C: ghi _since/_init = M0
         J->>P: started_at = live_mark = backfill_before = M0
+        J->>C: ghi _since/_init = M0
+    end
+    opt đã quá một giờ từ lần đếm trước
+        J->>C: đếm dòng theo loại
     end
     J->>C: gom ingest_time trong [live_mark − 2 phút, min(now, live_mark + 10 phút))
     J->>C: ghi _since của từng loại trong lô
@@ -126,19 +131,22 @@ sequenceDiagram
             J->>P: backfill_before = đầu dưới của lát
         end
     end
-    J->>C: ghi lại _init, _ready (khi xong), _gap (khi đầy)
+    J->>C: một câu ghi lại _init, _ready (khi xong), _gap (khi đầy), chỉ khi _init còn
 ```
 
-Một lần gom một lát là **hai câu** `INSERT … SELECT` (mục 4.2): khoá trước, `_since` sau. Chết giữa hai câu thì `_since` chưa lùi, tức chỉ "chưa biết" lâu hơn. Gom trùng không đổi `min`, `max`.
+Một lần gom một lát là **hai câu** `INSERT … SELECT` (mục 4.2): khoá trước, `_since` sau. Chết giữa hai câu thì `_since` chưa lùi, tức chỉ "chưa biết" lâu hơn. Gom trùng không đổi `min`, `max`. Mỗi câu mang một `insert_deduplication_token` mới: không có nó, ClickHouse bỏ khối trùng nội dung đã ghi trước đó, kể cả khi dòng cũ đã bị người vận hành xoá.
+
+**Thứ tự lúc đặt lại mốc** là PostgreSQL rồi mới ClickHouse. Ngược lại thì chết giữa hai lần ghi để lại một bảng mới có `_init` cạnh mốc cũ, và phần lịch sử đã mất không bao giờ được gom lại.
 
 - **Đồng hồ** là của ClickHouse: `ingest_time` do nó đặt.
-- **Lát quá to:** câu lỗi vì hết giờ (60 giây) hay hết nhớ, hoặc ghi từ 200.000 dòng trở lên (có thể đã cắt), thì chia đôi lát và gom lại hai nửa, tới sàn 10 giây. Ở sàn mà vẫn đạt trần thì nhận phần đã cắt và đếm. Lát gom bù bắt đầu từ 1 giờ.
+- **Lát quá to:** câu khoá lỗi vì hết giờ (60 giây, hạn của context ở Go: hồ sơ `siem_lookup_writer` khoá `max_execution_time = 300 CONST`, câu không tự đặt được) hay hết nhớ, hoặc ghi từ 200.000 dòng trở lên (có thể đã cắt), thì chia đôi lát và gom lại hai nửa, tới sàn 10 giây. Số dòng ghi lấy từ gói tiến độ của ClickHouse. Ở sàn mà ghi đủ trần thì nhận phần đã cắt và đếm; ở sàn mà vẫn hết giờ hay hết nhớ thì lượt lỗi, mốc đứng. Lát gom bù bắt đầu từ 1 giờ.
+- **Chạy tiếp ngay** (`Again`) chỉ khi phần mới còn tụt sau giờ kho. Gom bù đi mỗi phút 30 giây, không chiếm kho liên tục.
 - **Gom bù** dừng ở `max(M0 − 90 ngày, min(received_at) của events)`. 90 ngày là điều G3B-8 nói: khôi phục từ bản lưu 90 ngày thì lịch sử còn 90 ngày. Ở 1.000 EPS đầy 90 ngày, gom bù mất khoảng nửa ngày; trong lúc đó mọi loại trả "chưa biết" (chưa có `_ready`), nên kết quả không đổi giữa hai lần tính và không có "mới" giả.
-- **Mất bảng:** `seen_state` còn mà `_since/_init` mất thì xoá mốc, làm lại từ đầu.
+- **Mất bảng:** `seen_state` còn mà `_since/_init` mất thì xoá mốc, làm lại từ đầu. Chỉ lượt đặt lại mốc tạo ra `_init`; câu ghi mốc cuối mỗi lượt có điều kiện "bảng còn `_init`". Nhờ vậy bảng bị xoá **giữa** một lượt đang gom thì lượt đó không dựng lại `_init`, `_ready` trên bảng rỗng, và lượt sau vẫn thấy mất.
 - **Bỏ qua** `source_id` `findings`, `audit`.
-- **Trần:** mỗi giờ đếm dòng theo loại. Loại nào quá 100 triệu thì thôi ghi khoá **của loại đó**, ghi `_gap`, mở mục báo `first-seen-full`. Hết đầy (TTL bỏ phần cũ, hay người vận hành `ALTER TABLE … DROP PARTITION`) thì gom tiếp; sự kiện nhận trong quãng đầy, cộng 14 ngày, vẫn là "chưa biết".
+- **Trần:** mỗi giờ đếm dòng theo loại (số đếm nằm trong `job_state.detail` cho lượt sau và bản `jobs` khác). Loại nào quá 100 triệu thì thôi ghi khoá **của loại đó**, ghi `_gap`, mở mục báo `first-seen-full`. Hết đầy (TTL bỏ phần cũ, hay người vận hành `ALTER TABLE … DROP PARTITION`) thì gom tiếp; sự kiện nhận trong quãng đầy, cộng 14 ngày, vẫn là "chưa biết".
 
-**Luật theo lịch chờ việc gom.** Luật có `lookup first_seen_*` chỉ xét sự kiện có `ingest_time < live_mark` (bộ chạy lấy đầu trên là `min(đầu trên thường, live_mark)`). Nhờ vậy `age` không phụ thuộc việc gom nhanh hay chậm, kể cả khi `jobs` chạy bù sau lúc chết. Cái giá: trễ thêm tới khoảng hai phút (G3B-8 đã nhận "tới khoảng ba phút"). Việc gom đứng thì luật loại này đứng theo; quá 15 phút thì mở mục báo `first-seen-stalled`, quá `maxCatchUp` thì thành khoảng hở như mọi luật.
+**Luật theo lịch chờ việc gom.** Luật có `lookup first_seen_*` chỉ xét sự kiện có `ingest_time < live_mark` (bộ chạy lấy đầu trên là `min(đầu trên thường, live_mark)`). Nhờ vậy `age` không phụ thuộc việc gom nhanh hay chậm, kể cả khi `jobs` chạy bù sau lúc chết. Cái giá: trễ thêm tới khoảng hai phút (G3B-8 đã nhận "tới khoảng ba phút"). Việc gom đứng thì luật loại này đứng theo; quá 15 phút thì mở mục báo `first-seen-stalled`, quá `maxCatchUp` thì thành khoảng hở như mọi luật. Mục đó do việc `rule-check` mở, từ `seen_state.live_mark`: chính việc gom lỗi liên tục thì không ghi được sự cố nào của mình, còn câu này chỉ cần PostgreSQL. (Phần luật chờ mốc thuộc ticket 55.)
 
 ### 3.3 Cột băm tệp (ticket 54)
 
@@ -527,7 +535,7 @@ SETTINGS storage_policy = 'siem_hot', ttl_only_drop_parts = 1,
          fsync_after_insert = 1, fsync_part_directory = 1, min_rows_to_fsync_after_merge = 1;
 ```
 
-Quyền (thêm vào `accounts.sql`):
+Quyền nằm trong migration 0012 cạnh bảng, không ở `accounts.sql` (tệp đó chạy trước khi bảng có, và không cấp quyền bảng nào):
 
 ```sql
 GRANT SELECT(source_id, received_at, ingest_time, user_name, src_ip, dst_ip, dns_query, file_sha256) ON ${db}.events TO siem_lookup_writer;
@@ -549,7 +557,7 @@ GROUP BY kv.1, kv.2
 ORDER BY kv.1, count() DESC, kv.2
 LIMIT 200000 BY kv.1
 SETTINGS max_threads = 2, max_memory_usage = 1000000000, max_bytes_before_external_group_by = 500000000,
-         max_execution_time = 60, optimize_functions_to_subcolumns = 0;
+         optimize_functions_to_subcolumns = 0;
 
 INSERT INTO ${db}.first_seen
 SELECT '_since', s.1, assumeNotNull(s.2), now64(3, 'UTC')
@@ -561,6 +569,8 @@ FROM (SELECT arrayJoin([('domain', minIfOrNull(received_at, KHOA_domain != '')),
 WHERE s.2 IS NOT NULL
 SETTINGS max_threads = 2, optimize_functions_to_subcolumns = 0;
 ```
+
+Cả hai câu mang `insert_deduplication_token` mới đặt ở phía client, và hạn 60 giây của context. `LIMIT` là tham số, để bài thử đặt trần nhỏ. Các dòng mốc (`_init`, `_ready`, `_gap`) ghi chung một câu `INSERT … SELECT` từ mảng tham số, mỗi lượt một phần.
 
 **`optimize_functions_to_subcolumns = 0` là bắt buộc.** ClickHouse 26.8 đổi `dns_query != ''` thành đọc `dns_query.size`, và tài khoản chỉ có quyền theo cột bị từ chối "cần SELECT trên cả bảng". Bỏ dòng này rồi cấp quyền cả bảng thì tài khoản ghi đọc được mọi dòng log gốc.
 
@@ -613,6 +623,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 | Lát gom; một loại trong một lát | 10 phút; 200.000 khoá | Chia đôi tới 10 giây; ở sàn thì bỏ khoá ít gặp nhất, đếm |
 | Khoá mỗi loại trong `first_seen` | 100 triệu (khoảng 3,2 GiB) | Thôi ghi loại đó, `_gap`, `first-seen-full` |
 | Khoá `first_seen` | 512 byte | Cắt |
+| Một câu gom | 60 giây (hạn của context) | Chia đôi lát; ở sàn thì lượt lỗi |
 | Gom bù | 90 ngày; 30 giây mỗi lượt | Lượt sau đi tiếp |
 | `lookup` trong một câu | 4 (kể cả `first_seen_*`) | Lỗi câu |
 | Dò lùi: khoảng; một bước | 30 ngày; 1 ngày của 1 luật, 1.000.000 dòng khớp | `rule_gap` lý do `limit` |
@@ -628,7 +639,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 
 | Hỏng | Người dùng thấy | Hệ thống |
 |---|---|---|
-| ClickHouse chậm hay chết lúc gom | Luật `first_seen` đứng chờ; tìm kiếm trả số cũ của bảng | Lượt lỗi, mốc không tiến, mục báo như mọi việc nền |
+| ClickHouse chậm hay chết lúc gom | Luật `first_seen` đứng chờ; tìm kiếm trả số cũ của bảng | Lượt lỗi, mốc không tiến, mục báo như mọi việc nền và `first-seen-stalled` sau 15 phút |
 | `jobs` chết | Bản khác (hay lần chạy lại) đi tiếp từ mốc | Gom trùng vô hại |
 | Khôi phục từ bản lưu (mất `first_seen`) | "chưa biết" tới khi gom bù xong | Phát hiện mất `_init`, làm lại |
 | `first_seen` đầy | "chưa biết" cho loại đó; dòng đỏ ở sức khoẻ | Thôi ghi loại đó |
@@ -644,7 +655,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 ## 7. Quan sát
 
 - Số đo: `siem_first_seen_runs_total{outcome}`, `siem_first_seen_lag_seconds`, `siem_first_seen_keys{kind}`, `siem_first_seen_truncated_total`, `siem_first_seen_backfill_days`; `siem_retro_steps_total{outcome}`, `siem_retro_events_total`, `siem_retro_alerts_total`, `siem_retro_pending_steps`.
-- `job_state.detail`: mốc gom, gom bù tới đâu; dò lùi ghi bảng, bản, số bước đã xong, số luật và lý do đang đứng (`version`, `rule`, `lane`). Trang sức khoẻ hiện hai thứ đó; dò lùi là mục "Dò lùi" ("ngày N/30, luật K/M"), chỉ có khi một lượt đang dở.
+- `job_state.detail`: mốc gom, gom bù tới đâu; dò lùi ghi bảng, bản, số bước đã xong, số luật và lý do đang đứng (`version`, `rule`, `lane`). Trang sức khoẻ hiện hai thứ đó; dò lùi là mục "Dò lùi" ("ngày N/30, luật K/M"), chỉ có khi một lượt đang dở. "Lần đầu thấy" là mục riêng (đã gom tới giờ nào, gom bù xong chưa, loại đang đầy), có từ lượt tốt đầu tiên.
 - Log: tên bảng, bản, id luật, con số, mã lỗi. **Không** khoá, không địa chỉ, không tên người, không câu của trang.
 
 ## 8. Chuyển đổi từ mã hiện có
@@ -661,7 +672,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 | Ticket | Test | Đường hỏng |
 |---|---|---|
 | 53 | `TestRetro_ThreeDaysAgo` (cả 100 tín hiệu trên 150 sự kiện và dòng danh sách đi theo tín hiệu); `TestRetro_Once_INV05`; `TestRetro_Lane`; `TestRetro_NotMergedWithLive`; `TestRetro_SkipsSignalled`; `TestRetro_ModeAndException`; `TestRetro_StoreLimit_INV10`; `TestLookup_KeepsRetroVersions`; `TestMatchesExcept`, `TestMatchesExcept_Unbound`; `TestEvents_Background`; nhãn và chữ: `TestReason_Backmatch`, `TestCompose_Backmatch`, `TestWeb_BackmatchLabel`, `TestWeb_Health_Retro` | Chết trước commit sau khi đã ghi Kafka; kho chạm trần; đang phải nhường làn. **Chưa có bài:** luật tắt hay hỏng giữa chừng, bản mới đến giữa lúc đang dò, trần 2.000 cảnh báo, trần 1.000.000 dòng |
-| 54 | `TestFirstSeen_Recompute_INV08` (gom hai lần ra cùng số); `TestFirstSeen_ReceiveTime` (giờ log giả); `TestFirstSeen_SplitsLargeSlice`; `TestFirstSeen_Restored`; `TestAccounts_SeenWriterCannotReadRaw`; không materialized view (test đọc `system.tables`) | ClickHouse lỗi giữa hai câu |
+| 54 | `TestFirstSeen_Recompute_INV08` (gom lại, cả sau khi xoá mốc, ra cùng số); `TestFirstSeen_ReceiveTime` (giờ log giả); `TestFirstSeen_GathersNewEvents`; `TestFirstSeen_SplitsLargeSlice`; `TestFirstSeen_Restored` (mất bảng, rồi nạp lại sự kiện cũ); `TestFirstSeen_LostMidRun` (mất bảng giữa một lượt); `TestFirstSeen_FullKind_T91`; `TestFirstSeen_Runner` (báo cáo và số đo qua vòng việc nền); `TestFirstSeen_StalledIssue`; `TestSeenTable_Keys`; `TestAccounts_SeenWriterCannotReadRaw`; `TestSeen_NoMaterializedView`; `TestColumns_FileSHA256`; `TestWeb_Health_FirstSeen` | ClickHouse lỗi giữa hai câu (`TestFirstSeen_FailsBetweenStatements`). **Chưa có bài:** câu gom hết giờ hay hết nhớ thật (chỉ thử đường chia đôi vì đạt trần dòng) |
 | 55 | `TestFirstSeen_Unknown14d`; luật tính lại cửa sổ cũ ra cùng kết quả; `TestSeenLookup_NeedsAllSources_T89`; `TestRule_RealtimeRejectsSeen`; `TestRunSamples_SeenLookup` (khoá thiếu thì không khớp; `test_tables` khai bảng seen là lỗi); hai đường gộp (ClickHouse, Go) ra cùng bảng; `TestScheduler_WaitsForSeenMark` | Việc gom đứng |
 | 56, 57 | Sáu cổng; test bảng từng ca; `TestPostgres_ForgedSuccess_T92`; `TestProcess_CloudTrail50`; `TestDecl_SHA256_Skips`; golden của parser cũ không đổi | Dòng cụt 256 KiB; `EventList` 1.001 phần tử |
 | 58 | `TestDashboard_Limits`; `TestDashboard_PanelError`; `TestDashboard_CSRF`; `TestDashboard_Revision409`; `TestDashboard_Audited`; `TestBuiltinPageIDs_Reserved` | PostgreSQL lỗi lúc lưu |
@@ -686,10 +697,12 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 
 Đề xuất vào sổ (người ghép đánh số):
 
-- Trần 100 triệu khoá mỗi loại của `first_seen` là hằng số; đầy thì người vận hành phải bỏ phần bằng tay.
+- Trần 100 triệu khoá mỗi loại của `first_seen` là hằng số; đầy thì người vận hành phải bỏ phần bằng tay (TD-135).
 - Dò lùi chỉ cho danh sách tải; bảng người dùng tải lên và luật bật sau không được dò (TD-130).
 - `first_seen_*` không dùng được cho người bị giới hạn nguồn.
 - Lịch sử băm tệp không gom bù.
+- Khôi phục PostgreSQL về bản cũ (hay mất `seen_state` mà bảng còn) làm `_ready` cũ còn đó trong lúc gom bù lại: giá trị chỉ xuất hiện trong quãng chưa gom lại có thể bị coi là mới tới khi gom bù đi qua quãng đó (TD-136).
+- Hạn 60 giây của một câu gom do context ở Go giữ, và đường chia đôi khi hết giờ chưa thử với kho quá tải thật (TD-137).
 - Log nhiều dòng (PostgreSQL, MySQL slow log, stack trace của container) chỉ đọc dòng đầu.
 - Log container `json-file` mang giờ nhận.
 - `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần (TD-131).

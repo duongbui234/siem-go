@@ -29,9 +29,10 @@ func TestSchema_MatchesMigrations(t *testing.T) {
 	// Migration 9 thêm cột GeoIP vào events (LLD 11d), nên tệp lưu từ đây có thêm các cột đó và archive.Schema là 9. Tệp
 	// cũ nạp vào lược đồ mới thì cột thiếu lấy mặc định (LLD 05 mục 3.16). Migration 8 chỉ cấp quyền, không đổi cột nào, và
 	// migration 10 chỉ thêm bảng lookup_rows, không vào bản lưu: PostgreSQL giữ bản gốc của bảng tra. Migration 11 chỉ
-	// cấp quyền xoá trên lookup_rows.
-	if latest != 11 || archive.Schema != 9 {
-		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 11 và 9", latest, archive.Schema)
+	// cấp quyền xoá trên lookup_rows. Migration 12 thêm cột file_sha256 vào events (ADR-0061) và bảng first_seen, nên
+	// archive.Schema là 12; first_seen không vào bản lưu, việc first-seen gom lại nó từ events.
+	if latest != 12 || archive.Schema != 12 {
+		t.Errorf("migration mới nhất là %d, archive.Schema là %d; bài này biết tới 12 và 12", latest, archive.Schema)
 	}
 }
 

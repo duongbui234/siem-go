@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -47,6 +48,31 @@ var ident = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // không ra log.
 func (i *Inserter) Exec(ctx context.Context, sql string) error {
 	return clientError(i.conn.Exec(ctx, sql))
+}
+
+// InsertSelect chạy một câu INSERT … SELECT do chính gói gọi dựng, với tham số phía máy chủ như Client.Query, và trả số
+// dòng máy chủ báo đã ghi. dedupToken là insert_deduplication_token của câu: người gọi đưa một token mới cho mỗi lần
+// chạy khi muốn mọi lần đều ghi, vì không có token thì máy chủ bỏ khối trùng nội dung đã ghi trước đó, kể cả khi dòng cũ
+// đã bị xoá khỏi bảng.
+//
+// Chỉ trả nil khi máy chủ đã nhận xong. ctx có hạn thì câu bị huỷ khi hết hạn; hạn đó không thành max_execution_time,
+// nên hồ sơ có max_execution_time CONST vẫn chạy được. Lỗi như của Insert.
+func (i *Inserter) InsertSelect(ctx context.Context, sql string, p *Params, dedupToken string) (written uint64, err error) {
+	var values clickhouse.Parameters
+	if p != nil {
+		values = p.values
+	}
+	// Tiến độ của một câu ghi mang số dòng đã ghi, mỗi gói một phần tăng thêm, trên goroutine đang đọc trả lời.
+	var rows atomic.Uint64
+	ctx = clickhouse.Context(ctx,
+		clickhouse.WithParameters(values),
+		clickhouse.WithSettings(clickhouse.Settings{"insert_deduplication_token": dedupToken}),
+		clickhouse.WithProgress(func(p *clickhouse.Progress) { rows.Add(p.WroteRows) }),
+	)
+	if err := i.conn.Exec(ctx, sql); err != nil {
+		return 0, clientError(err)
+	}
+	return rows.Load(), nil
 }
 
 // Insert ghi mọi dòng của cols vào table bằng đúng một câu INSERT, và chỉ trả nil khi máy chủ đã

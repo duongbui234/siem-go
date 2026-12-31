@@ -63,7 +63,9 @@ message Columns {
   uint32 http_status = 10;
   string dns_query = 11;
   string src_country = 12;               // ISO 3166-1 alpha-2
-  // GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 13 tới 19 chừa cho cột khác.
+  // SHA-256 (64 ký tự hex) của tệp trong sự kiện, hoặc của tiến trình khi sự kiện không có tệp (ADR-0061, ADR-0064).
+  string file_sha256 = 13;
+  // GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 14 tới 19 chừa cho cột khác.
   string src_city = 20;
   uint32 src_asn = 21;                   // số hiệu nhà mạng; 0 là không có
   string src_as_org = 22;

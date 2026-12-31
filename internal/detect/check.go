@@ -90,8 +90,9 @@ func keepRealtime(ctx context.Context, db lease.DB, active map[string]Rule) erro
 const recentGaps = `SELECT rule_id, count(*), min(from_time), max(to_time), string_agg(DISTINCT reason, ', ' ORDER BY reason)
 FROM siem.rule_gaps WHERE created_at > now() - interval '24 hours' GROUP BY rule_id ORDER BY rule_id`
 
-// CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần. db đăng nhập bằng siem_app; tables đọc
-// bảng tra để gắn thử các luật tức thời cần nó, nil là không gắn thử.
+// CheckJob là việc nền canh các luật đang chạy trong bảng luật, mỗi phút một lần, và canh mốc gom của "lần đầu thấy" mà
+// luật lookup first_seen_* chờ. db đăng nhập bằng siem_app; tables đọc bảng tra để gắn thử các luật tức thời cần nó, nil
+// là không gắn thử.
 func CheckJob(db DB, log *slog.Logger, tables TableShapes) lease.Job {
 	// chỉ việc này dùng, và lease không chạy chồng hai lượt của một việc
 	loader := NewLoader(db).WithTables(tables)
@@ -113,6 +114,12 @@ func CheckJob(db DB, log *slog.Logger, tables TableShapes) lease.Job {
 		if err != nil {
 			return lease.Outcome{}, err
 		}
+		// Đứng đầu danh sách: việc gom đứng là nguyên nhân, luật trễ sau đó là hệ quả.
+		stalled, err := seenProblems(ctx, db)
+		if err != nil {
+			return lease.Outcome{}, err
+		}
+		problems = append(stalled, problems...)
 		// Dọn ở đây vì đây là việc duy nhất của gói chạy đều mỗi phút dưới tài khoản được xoá. Dọn sau khi canh, và dọn
 		// hỏng chỉ ghi log chứ không là lỗi của việc: việc lỗi thì không sự cố nào được ghi, tức một câu DELETE hỏng sẽ
 		// làm câm mọi chuông của luật (INV-06). Không dọn được thì bảng chỉ phình dần, và đĩa đầy đã có chuông riêng.

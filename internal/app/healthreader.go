@@ -113,6 +113,12 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 	if report, ok := lease.ReportOf[detect.RetroReport](jobs[detect.RetroJobName]); ok {
 		out.Retro = healthRetro(report)
 	}
+	out.FirstSeenJob = healthJob(detect.FirstSeenJobName, jobs)
+	if r, ok := lease.ReportOf[detect.FirstSeenReport](jobs[detect.FirstSeenJobName]); ok {
+		out.FirstSeen = &api.HealthFirstSeen{
+			Mark: r.Mark, Started: r.Started, BackfillBefore: r.BackfillBefore, BackfillDone: r.BackfillDone, Full: r.Full,
+		}
+	}
 	if c, ok := lease.ReportOf[audit.ExportReport](jobs[audit.ExportJobName]); ok {
 		out.AuditCopy = &api.HealthAuditCopy{Seq: c.Seq, Waiting: c.Waiting, Oldest: c.Oldest, Stopped: c.Stopped, Place: string(c.Place)}
 	}

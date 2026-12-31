@@ -50,6 +50,7 @@ var columns = [query.NumFields]string{
 	query.FieldHTTPURL:        "http_url",
 	query.FieldHTTPStatus:     "http_status",
 	query.FieldDNSQuery:       "dns_query",
+	query.FieldFileSHA256:     "file_sha256",
 	query.FieldUnmapped:       "unmapped_json",
 }
 

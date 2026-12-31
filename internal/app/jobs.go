@@ -241,7 +241,13 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, export, publish, seen, feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
+	// "Lần đầu thấy" (ADR-0061) gom bằng tài khoản siem_lookup_writer: nó đọc được đúng tám cột của events và ghi được
+	// bảng first_seen, không thêm bí mật nào.
+	firstSeen, err := detect.NewFirstSeen(detect.FirstSeenConfig{DB: pool, Store: lookups.Seen(), Metrics: d.Metrics, Log: d.Logger})
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, duplicates, export, publish, seen, firstSeen.Job(), feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -258,7 +264,7 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
-		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName, coverage.JobName, detect.RetroJobName},
+		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName, coverage.JobName, detect.RetroJobName, detect.FirstSeenJobName},
 		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName, detect.RetroJobName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.

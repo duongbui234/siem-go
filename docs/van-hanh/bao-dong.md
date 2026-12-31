@@ -50,6 +50,8 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `rule-gap:` | Nhẹ, tự đóng sau 24 giờ | Có quãng mà luật không xét, và sẽ không xét nữa | `siemctl rule status` nói quãng nào và vì sao; cần thì tự truy vấn quãng đó | Tắt máy hơn 72 giờ, hay gửi log có giờ cũ hơn 96 giờ |
 | `rule-uncovered:` | Gấp, tự đóng sau 24 giờ | Một luật khớp nhiều hơn một lượt chạy đọc được (hơn 2.000 máy hay người, hay hơn 1 triệu sự kiện trong một cửa sổ), hay một luật tức thời chạm trần tín hiệu mỗi phút, nên có cái khớp mà không thành cảnh báo | Thu hẹp bộ lọc của luật, hay thêm ngoại lệ cho phần vô hại; quãng bị cắt xem ở `siemctl rule status` | Một luật chỉ có bộ lọc rất rộng, rồi gửi log từ hơn 2.000 địa chỉ trong 5 phút |
 | `field-seen-full` | Nhẹ | Bảng trường đã thấy của trang độ phủ ATT&CK đã tới 200.000 dòng, nên trường mới không được ghi và trang đó có thể báo thiếu. Nhận log, luật và cảnh báo không bị ảnh hưởng | Nguồn nào vừa đổi định dạng, gửi tên khoá đổi liên tục? Sửa ở nguồn; dòng không thấy lại sau 7 ngày tự bị xoá | Ghi đủ 200.000 dòng vào `siem.field_seen`, rồi gửi log |
+| `first-seen-full` | Nhẹ | Bảng "lần đầu thấy" đã quá 100 triệu khoá ở một loại (tên miền, IP đích, băm tệp hay cặp người và IP), nên giá trị mới của loại đó không được ghi; câu tra lần đầu thấy coi sự kiện nhận trong quãng này là "chưa biết". Nhận log và luật khác không bị ảnh hưởng | Câu báo nêu loại. Tìm nguồn gửi giá trị đổi liên tục và sửa ở đó. Dòng cũ tự rơi theo TTL; cần hết đầy ngay thì bỏ cả một năm bằng `ALTER TABLE siem.first_seen DROP PARTITION <năm>` ở ClickHouse, và mất lịch sử của năm đó | Mới chỉ bài diễn tập làm được: ghi số khoá quá trần vào `siem.job_state` (kịch bản `bang-lan-dau-day`) |
+| `first-seen-stalled` | Gấp | Việc gom "lần đầu thấy" đứng quá 15 phút: bảng cũ dần, và luật dùng `lookup first_seen_*` chờ nó | Log của `jobs` (việc `first-seen`); ClickHouse có sống không; bảng `siem.first_seen` còn không | Trên bản thử: `DROP TABLE siem.first_seen`, chờ mười sáu phút (kịch bản `lan-dau-thay-dung`) |
 
 ## Bản lưu và sao lưu
 
@@ -152,6 +154,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 
 `field-seen-full` thêm ngày 30/12/2026 (ticket 46 của 3B) và **chưa có thư thật**: chỉ kịch bản `bang-truong-day` chạy với máy nhận giả, tin đi sau 5 phút 35 giây kể từ lúc bài bắt đầu chờ (chờ lượt thứ hai của việc `field-seen`).
 
+`first-seen-full` và `first-seen-stalled` thêm ngày 31/12/2026 (ticket 54 của 3B) và **chưa có thư thật**: hai kịch bản `bang-lan-dau-day`, `lan-dau-thay-dung` chỉ chạy với máy nhận giả, tin đi sau 25 giây và 15 phút kể từ lúc bài bắt đầu chờ.
+
 Điều các lượt đó **chưa** chứng minh:
 
 | Khoá | Vì sao yếu hơn một lần hỏng thật |
@@ -162,6 +166,7 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 | `audit-copy-late` | Kafka không nhận vì trần cỡ bản ghi của một topic bị hạ, không phải vì broker chết |
 | `audit-rewritten`, `audit-chain-broken` | Dòng bị xoá hay sửa bằng tài khoản quản trị của lab; chưa thử một lần khôi phục PostgreSQL thật |
 | `field-seen-full` | Đủ 200.000 dòng được ghi thẳng vào PostgreSQL, không phải do một nguồn gửi tên khoá đổi liên tục |
+| `first-seen-full` | Số khoá quá trần được ghi thẳng vào PostgreSQL; chưa có bảng 100 triệu khoá thật |
 | `udp-loss:` | Hàng đợi của nguồn bị hạ còn 4 KiB để gói mất ở tải vừa phải; không có gói nào do nhân bỏ; máy nhận giả, chưa gửi thư thật |
 | `format-drift:`, `source-clock:` | Mốc bảy ngày và khoá đã biết được ghi thẳng vào PostgreSQL, vì không chờ được bảy ngày; dòng "đổi dạng" là do bài viết ra, chưa phải một thiết bị thật được nâng cấp |
 | `raw-dlq` | Bản ghi vào topic lỗi là byte rác ghi thẳng vào `ingest.raw`, không phải một parser panic |

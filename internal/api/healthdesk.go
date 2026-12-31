@@ -90,6 +90,16 @@ type HealthRetro struct {
 	Waiting                string // "version", "rule" hay "lane" khi đang đứng, rỗng khi đang chạy
 }
 
+// HealthFirstSeen là tiến độ của việc gom "lần đầu thấy" (ADR-0061, LLD 14 mục 7). Không mang khoá, địa chỉ, tên miền
+// hay tên người dùng nào.
+type HealthFirstSeen struct {
+	Mark           time.Time // đã gom mọi sự kiện vào kho trước giờ này
+	Started        time.Time // lúc bắt đầu gom
+	BackfillBefore time.Time // gom bù đã xong sự kiện nhận từ giờ này tới Started
+	BackfillDone   bool
+	Full           []string // loại đang đầy
+}
+
 // HealthSource là một nguồn, theo những gì jobs đã ghi về việc nó gửi.
 type HealthSource struct {
 	ID          string
@@ -125,6 +135,9 @@ type HealthSnapshot struct {
 	// RetroJob là việc dò lùi, Retro là những lượt nó đang làm; rỗng khi không có gì để dò.
 	RetroJob HealthJob
 	Retro    []HealthRetro
+	// FirstSeenJob là việc gom "lần đầu thấy", FirstSeen là chỗ nó đang đứng; nil là chưa chạy xong lượt nào.
+	FirstSeenJob HealthJob
+	FirstSeen    *HealthFirstSeen
 
 	Issues     []HealthIssue // đang mở, gấp trước
 	Queues     []HealthQueue

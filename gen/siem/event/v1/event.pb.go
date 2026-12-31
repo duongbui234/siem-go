@@ -306,7 +306,9 @@ type Columns struct {
 	HttpStatus     uint32                 `protobuf:"varint,10,opt,name=http_status,json=httpStatus,proto3" json:"http_status,omitempty"`
 	DnsQuery       string                 `protobuf:"bytes,11,opt,name=dns_query,json=dnsQuery,proto3" json:"dns_query,omitempty"`
 	SrcCountry     string                 `protobuf:"bytes,12,opt,name=src_country,json=srcCountry,proto3" json:"src_country,omitempty"` // ISO 3166-1 alpha-2
-	// GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 13 tới 19 chừa cho cột khác.
+	// SHA-256 (64 ký tự hex) của tệp trong sự kiện, hoặc của tiến trình khi sự kiện không có tệp (ADR-0061, ADR-0064).
+	FileSha256 string `protobuf:"bytes,13,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	// GeoIP do normalizer tra lúc chuẩn hoá (LLD 11d), không bao giờ lấy từ dòng log. Số 14 tới 19 chừa cho cột khác.
 	SrcCity       string   `protobuf:"bytes,20,opt,name=src_city,json=srcCity,proto3" json:"src_city,omitempty"`
 	SrcAsn        uint32   `protobuf:"varint,21,opt,name=src_asn,json=srcAsn,proto3" json:"src_asn,omitempty"` // số hiệu nhà mạng; 0 là không có
 	SrcAsOrg      string   `protobuf:"bytes,22,opt,name=src_as_org,json=srcAsOrg,proto3" json:"src_as_org,omitempty"`
@@ -437,6 +439,13 @@ func (x *Columns) GetSrcCountry() string {
 	return ""
 }
 
+func (x *Columns) GetFileSha256() string {
+	if x != nil {
+		return x.FileSha256
+	}
+	return ""
+}
+
 func (x *Columns) GetSrcCity() string {
 	if x != nil {
 		return x.SrcCity
@@ -563,7 +572,7 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"\ttruncated\x18\x1e \x01(\bR\ttruncated\x12#\n" +
 	"\roriginal_size\x18\x1f \x01(\rR\foriginalSize\x12*\n" +
 	"\x11origin_source_ids\x18  \x03(\tR\x0foriginSourceIdsJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x12\x10\x13J\x04\b\x19\x10\x1aR\ttenant_idR\x11ingest_attempt_idR\acold_atR\n" +
-	"ioc_labels\"\x88\x06\n" +
+	"ioc_labels\"\xa9\x06\n" +
 	"\aColumns\x12\x1b\n" +
 	"\tuser_name\x18\x01 \x01(\tR\buserName\x12\x15\n" +
 	"\x06src_ip\x18\x02 \x01(\fR\x05srcIp\x12\x19\n" +
@@ -579,7 +588,9 @@ const file_siem_event_v1_event_proto_rawDesc = "" +
 	"httpStatus\x12\x1b\n" +
 	"\tdns_query\x18\v \x01(\tR\bdnsQuery\x12\x1f\n" +
 	"\vsrc_country\x18\f \x01(\tR\n" +
-	"srcCountry\x12\x19\n" +
+	"srcCountry\x12\x1f\n" +
+	"\vfile_sha256\x18\r \x01(\tR\n" +
+	"fileSha256\x12\x19\n" +
 	"\bsrc_city\x18\x14 \x01(\tR\asrcCity\x12\x17\n" +
 	"\asrc_asn\x18\x15 \x01(\rR\x06srcAsn\x12\x1c\n" +
 	"\n" +

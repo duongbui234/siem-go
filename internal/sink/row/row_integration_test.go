@@ -43,6 +43,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 		SrcCountry: "VN", SrcCity: "Quy Nhon", SrcAsn: 45899, SrcAsOrg: "VNPT Corp", SrcLat: proto.Float32(13.5), SrcLon: proto.Float32(0),
 		DstCountry: "US", DstCity: "Mountain View", DstAsn: 15169, DstAsOrg: "Google LLC", DstLat: proto.Float32(-37.25), DstLon: proto.Float32(122.5),
 		GeoVersion: "dbip-2026-12",
+		FileSha256: strings.Repeat("9f", 32),
 	}
 	bare := event() // Base Event: không cột trích
 	bare.EventId = []byte("fedcba9876543210")
@@ -91,6 +92,7 @@ func TestColumns_RoundTrip(t *testing.T) {
 		"truncated": {"1", "0"}, "original_size": {"400000", "0"},
 		"topic_id":  {"abcd0000-0000-0000-0000-000000000000", "abcd0000-0000-0000-0000-000000000000"},
 		"partition": {"7", "7"}, "offset": {"1234", "1234"},
+		"file_sha256": {strings.Repeat("9f", 32), ""},
 	}
 	search, err := chquery.Open(t.Context(), chtest.Config(db, "siem_reader"))
 	if err != nil {

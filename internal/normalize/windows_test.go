@@ -93,7 +93,7 @@ func TestProcess_SysmonColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := newNormalizer(t, normalize.WithParser(renamed{Program: program, name: "sshd"}))
-	var got []string
+	var got, hashes []string
 	for i, s := range list {
 		ev := process(t, n, record(t, envelope(t, "web01", uint64(i), []byte(s.Line)))).Event
 		c := ev.GetColumns()
@@ -102,8 +102,15 @@ func TestProcess_SysmonColumns(t *testing.T) {
 			dst = a.Unmap().String()
 		}
 		got = append(got, strings.Join([]string{c.GetProcessName(), c.GetProcessCmdLine(), dst, c.GetDnsQuery(), c.GetDeviceHostname()}, " | "))
+		hashes = append(hashes, c.GetFileSha256())
 	}
 	const ps, host = "powershell.exe", "WIN-01.corp.example"
+	// Chỉ sự kiện 1 mang băm vào cột (ADR-0064): băm của tệp chạy, viết thường.
+	first := "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	last := "36687cceadf5fd8a8dba3ef733217e499e3e3aa94cb35cc1e3159cde950a9f2b"
+	if diff := cmp.Diff([]string{first, "", "", "", "", "", "", last}, hashes); diff != "" {
+		t.Errorf("cột file_sha256 (-muốn +được):\n%s", diff)
+	}
 	want := []string{
 		ps + " | powershell.exe -nop -w hidden -enc SQBFAFgA |  |  | " + host,
 		ps + " |  | 45.9.1.2 |  | " + host,

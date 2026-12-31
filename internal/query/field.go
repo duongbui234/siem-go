@@ -45,6 +45,8 @@ const (
 	FieldHTTPStatus
 	// FieldDNSQuery là tên miền đã hỏi của sự kiện DNS; câu gọi nó là query.hostname (ADR-0057), ioc cũng đọc nó.
 	FieldDNSQuery
+	// FieldFileSHA256 là SHA-256 của tệp trong sự kiện; câu gọi nó là file.hashes.sha256 (ADR-0061, ADR-0064).
+	FieldFileSHA256
 	// FieldCount là cột đếm của stats. Chỉ có trong where đứng sau stats, và tên nó do câu đặt.
 	FieldCount
 	// FieldUnmapped là cột của kho mà câu không gọi tên được: trường unmapped.<khoá> đọc đối tượng JSON thô này. Đứng
@@ -115,6 +117,7 @@ var fields = [...]fieldInfo{
 	FieldHTTPURL:        {"http_request.url.url_string", KindString, false},
 	FieldHTTPStatus:     {"http_response.code", KindNumber, true},
 	FieldDNSQuery:       {"query.hostname", KindString, false},
+	FieldFileSHA256:     {"file.hashes.sha256", KindString, false},
 	FieldCount:          {"count", KindNumber, false},
 	FieldUnmapped:       {"unmapped_json", KindString, false},
 }

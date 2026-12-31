@@ -41,7 +41,7 @@ func full() *eventv1.NormalizedEvent {
 			DeviceHostname: "bastion-01", ProcessName: "sshd", ProcessCmdLine: "/usr/sbin/sshd -D", DnsQuery: "evil.example.com",
 			SrcCountry: "VN", SrcCity: "Hanoi", SrcAsn: 7552, SrcAsOrg: "Viettel Group",
 			DstCountry: "US", DstCity: "Mountain View", DstAsn: 15169, DstAsOrg: "Google LLC",
-			HttpUrl: "/admin", HttpStatus: 404,
+			HttpUrl: "/admin", HttpStatus: 404, FileSha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
 		},
 	}
 }

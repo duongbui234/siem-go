@@ -85,6 +85,19 @@
 </dl>
 </section>
 {{- end}}
+{{- if .FirstSeen}}
+<section id="first-seen">
+<h2>Lần đầu thấy: lịch sử tên miền, IP đích, băm tệp, người và IP</h2>
+{{- with .FirstSeenAt}}
+<p>{{.}}</p>
+{{- end}}
+<dl class="facts">
+{{- range .FirstSeen}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+</section>
+{{- end}}
 <section id="disk">
 <h2>Đĩa</h2>
 {{- with .DiskAt}}

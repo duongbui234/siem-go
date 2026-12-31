@@ -250,6 +250,43 @@ func TestWeb_Health_Retro(t *testing.T) {
 	}
 }
 
+// TestWeb_Health_FirstSeen: việc gom "lần đầu thấy" đã chạy thì trang nói nó gom tới đâu, lịch sử đã đủ chưa và loại nào
+// đang đầy; chưa chạy lượt nào thì không có phần.
+func TestWeb_Health_FirstSeen(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name string
+		seen *api.HealthFirstSeen
+		want []string
+	}{
+		{"đang gom bù", &api.HealthFirstSeen{Mark: since, BackfillBefore: since}, []string{"đang gom bù, đã tới"}},
+		{
+			"đủ lịch sử, một loại đầy",
+			&api.HealthFirstSeen{Mark: since, BackfillBefore: since, BackfillDone: true, Full: []string{"domain"}},
+			[]string{"đủ, gồm cả sự kiện nhận từ", "Loại đã đầy, không ghi thêm", "domain"},
+		},
+		{"chưa chạy", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := fullSnapshot()
+			snapshot.FirstSeen = tt.seen
+			h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, platforminstall.Single)
+			if tt.seen == nil {
+				_, doc, _ := page(t, h, "/health")
+				for _, section := range elements(doc, "section") {
+					if attr(section, "id") == "first-seen" {
+						t.Errorf("việc gom chưa chạy mà vẫn có phần: %s", text(section))
+					}
+				}
+				return
+			}
+			wantAll(t, sectionText(t, h, "first-seen"), tt.want...)
+		})
+	}
+}
+
 // TestWeb_Health_Empty: bản cài chưa có số nào thì không phần nào được nói là khoẻ (INV-06).
 func TestWeb_Health_Empty(t *testing.T) {
 	t.Parallel()

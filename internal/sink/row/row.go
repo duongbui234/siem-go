@@ -186,7 +186,7 @@ func Columns(rows []Row) []chquery.Column {
 		truncated                                   = make([]uint8, n)
 		originSources                               = make([][]string, n)
 		srcCity, srcASOrg, dstCountry, dstCity      = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-		dstASOrg, geoVersion                        = make([]string, n), make([]string, n)
+		dstASOrg, geoVersion, fileSHA256            = make([]string, n), make([]string, n), make([]string, n)
 		srcASN, dstASN                              = make([]uint32, n), make([]uint32, n)
 		srcLat, srcLon, dstLat, dstLon              = make([]*float32, n), make([]*float32, n), make([]*float32, n), make([]*float32, n)
 		originalSize                                = make([]uint32, n)
@@ -215,6 +215,7 @@ func Columns(rows []Row) []chquery.Column {
 			srcLat[i], srcLon[i], dstLat[i], dstLon[i] = c.SrcLat, c.SrcLon, c.DstLat, c.DstLon
 		}
 		geoVersion[i] = r.cols.GetGeoVersion()
+		fileSHA256[i] = r.cols.GetFileSha256()
 		if r.ev.GetTimeSuspect() {
 			suspect[i] = 1
 		}
@@ -279,5 +280,6 @@ func Columns(rows []Row) []chquery.Column {
 		{Name: "topic_id", Values: topicID},
 		{Name: "partition", Values: partition},
 		{Name: "offset", Values: offset},
+		{Name: "file_sha256", Values: fileSHA256},
 	}
 }

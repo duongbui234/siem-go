@@ -52,6 +52,9 @@ type healthData struct {
 	RetroAt string
 	Retro   []factRow // rỗng thì không có mục
 
+	FirstSeenAt string
+	FirstSeen   []factRow // rỗng là việc gom chưa chạy xong lượt nào
+
 	DiskAt string
 	Disk   []factRow
 
@@ -188,6 +191,21 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 		data.RetroAt = asOf(v.RetroJob)
 		for _, r := range v.Retro {
 			data.Retro = append(data.Retro, factRow{r.Table, retroProgress(r)})
+		}
+	}
+
+	if s := v.FirstSeen; s != nil {
+		data.FirstSeenAt = asOf(v.FirstSeenJob)
+		history := "đang gom bù, đã tới sự kiện nhận từ " + at(s.BackfillBefore)
+		if s.BackfillDone {
+			history = "đủ, gồm cả sự kiện nhận từ " + at(s.BackfillBefore)
+		}
+		data.FirstSeen = []factRow{
+			{"Đã gom sự kiện vào kho trước", at(s.Mark)},
+			{"Lịch sử trước khi bắt đầu gom", history},
+		}
+		if len(s.Full) > 0 {
+			data.FirstSeen = append(data.FirstSeen, factRow{"Loại đã đầy, không ghi thêm", strings.Join(s.Full, ", ")})
 		}
 	}
 
