@@ -2,6 +2,7 @@ package decl
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -433,8 +434,10 @@ func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 		// là nhóm regex thì không phải trường của bộ đọc: trường cùng tên vẫn được giữ ở chuỗi bộ đọc.
 		cp.consumed = map[string]bool{}
 		for _, spec := range specs {
-			if from := fromOf(spec); from != "" && (chainMode(c.readers) == modeWindows || !slices.Contains(groups, from)) {
-				cp.consumed[from] = true
+			for _, from := range consumedBy(spec) {
+				if chainMode(c.readers) == modeWindows || !slices.Contains(groups, from) {
+					cp.consumed[from] = true
+				}
 			}
 		}
 	}
@@ -468,14 +471,29 @@ func (c *compiler) keeps(n *yaml.Node, cp *caseProgram) error {
 	return nil
 }
 
-// fromOf trả giá trị khoá from của một mục set, rỗng khi mục đó dùng const. step đã kiểm mục này nên không xét lỗi.
-func fromOf(spec *yaml.Node) string {
-	for i := 0; i+1 < len(spec.Content); i += 2 {
-		if spec.Content[i].Value == "from" {
-			return spec.Content[i+1].Value
+// consumedBy trả các trường mà một mục set đã chép đi, để chúng không nằm thêm trong unmapped: from, và append.from. Mục
+// dùng as: sha256 không tính: nó chỉ lấy một phần của chuỗi (Sysmon gửi nhiều thuật toán trong một trường) và bỏ trường
+// khi không thấy băm, nên coi là đã chép thì phần còn lại mất mà không ai biết. step đã kiểm mục này nên không xét lỗi.
+func consumedBy(spec *yaml.Node) []string {
+	from := child(spec, "from")
+	if from == nil || (child(spec, "as") != nil && child(spec, "as").Value == "sha256") {
+		return nil
+	}
+	out := []string{from.Value}
+	if tail := child(spec, "append"); tail != nil {
+		out = append(out, child(tail, "from").Value)
+	}
+	return out
+}
+
+// child trả giá trị của khoá key trong mapping n, nil khi không có.
+func child(n *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
 		}
 	}
-	return ""
+	return nil
 }
 
 // readerField báo name là một trường bộ đọc của tệp cho ra được. Với chuỗi bộ đọc, tên nào hợp lệ cũng được: log nói có
@@ -733,7 +751,7 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable func(string) 
 		return nil, at(key, "unknown field %q", name)
 	}
 	c.fields[name] = true
-	m, err := fields(n, "from", "const", "map", "as", "split", "keep_empty")
+	m, err := fields(n, "from", "const", "map", "as", "split", "keep_empty", "append")
 	if err != nil {
 		return nil, err
 	}
@@ -759,7 +777,7 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable func(string) 
 	}
 	idx := c.slot(from)
 	if m["map"] != nil {
-		if m["as"] != nil || m["split"] != nil || m["keep_empty"] != nil {
+		if m["as"] != nil || m["split"] != nil || m["keep_empty"] != nil || m["append"] != nil {
 			return nil, at(n, "field %q: map takes only from", name)
 		}
 		table, err := lookupTable(t.kind, m["map"])
@@ -799,6 +817,10 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable func(string) 
 			return nil, at(k, "keep_empty must be true or false, on a text field")
 		}
 	}
+	tail, err := c.appended(name, t.kind, m["append"], readable)
+	if err != nil {
+		return nil, err
+	}
 	return func(f *frame, ev *ocsf.Event) error {
 		s := f.slots[idx]
 		if cut != nil {
@@ -808,11 +830,48 @@ func (c *compiler) step(branch string, key, n *yaml.Node, readable func(string) 
 			return nil
 		}
 		v, err := convert(s, f.loc)
-		if err != nil {
+		if err != nil || v.skip {
 			return err
+		}
+		if tail != nil {
+			v.text = tail(f, v.text)
 		}
 		t.set(ev, v)
 		return nil
+	}, nil
+}
+
+// appended biên dịch append của một dòng set: {from, sep} nối sep rồi giá trị của from vào sau giá trị chính khi from
+// không rỗng (ADR-0064). Trả nil khi không khai. Chỉ trường chữ nhận; split và as chỉ đổi giá trị chính, phần nối giữ
+// nguyên chữ, như nginx và Apache giữ URL. Giá trị chính rỗng thì trường không được ghi, nên phần nối cũng không.
+func (c *compiler) appended(name string, k kind, n *yaml.Node, readable func(string) bool) (func(*frame, string) string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	if k != kindText {
+		return nil, at(n, "field %q: append needs a text field", name)
+	}
+	m, err := fields(n, "from", "sep")
+	if err != nil {
+		return nil, err
+	}
+	from, err := required(n, m, "from")
+	if err != nil {
+		return nil, err
+	}
+	if !readable(from) {
+		return nil, at(m["from"], "nothing provides %q in this case", from)
+	}
+	sep, err := required(n, m, "sep")
+	if err != nil {
+		return nil, err
+	}
+	idx := c.slot(from)
+	return func(f *frame, s string) string {
+		if tail := f.slots[idx]; tail != "" {
+			return s + sep + tail
+		}
+		return s
 	}, nil
 }
 
@@ -833,6 +892,8 @@ func constant(k kind, n *yaml.Node) (value, error) {
 		return value{text: addr.Unmap().String()}, nil
 	case kindTime:
 		return value{}, at(n, "time cannot be a constant")
+	case kindHash:
+		return value{}, at(n, "a file hash cannot be a constant")
 	case kindText:
 	}
 	s, err := text(n)
@@ -856,7 +917,8 @@ func lookupTable(k kind, n *yaml.Node) (map[string]value, error) {
 
 // converter chọn hàm đổi chữ sang kiểu của trường theo as. Kiểu số, IP và giờ bắt buộc khai as tương ứng, để tệp nói rõ
 // nó chờ gì. Lỗi đổi bọc parsers.ErrSyntax và không chép giá trị vào thông điệp (T-17).
-// Hàm đổi nhận cả múi giờ của nguồn; chỉ as: time dùng.
+// Hàm đổi nhận cả múi giờ của nguồn; chỉ as: time dùng. as: time_utc là as: time với múi mặc định UTC, cho định dạng
+// ghi giờ UTC mà không viết múi (IIS).
 func converter(k kind, field string, n, as *yaml.Node) (func(string, *time.Location) (value, error), error) {
 	name := ""
 	if as != nil {
@@ -900,13 +962,22 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string, *time.Locat
 		return number(16), nil
 	case k == kindLong && name == "int":
 		return number(64), nil
-	case k == kindTime && name == "time":
+	case k == kindTime && (name == "time" || name == "time_utc"):
+		utc := name == "time_utc"
 		return func(s string, loc *time.Location) (value, error) {
+			if utc {
+				loc = time.UTC
+			}
 			ms, ok := parseTime(s, loc)
 			if !ok {
 				return value{}, fail()
 			}
 			return value{num: ms}, nil
+		}, nil
+	case (k == kindHash || k == kindText) && name == "sha256":
+		return func(s string, _ *time.Location) (value, error) {
+			sum, ok := findSHA256(s)
+			return value{text: sum, skip: !ok}, nil
 		}, nil
 	case k == kindText && name == "":
 		return change(func(s string) string { return s }), nil
@@ -928,8 +999,8 @@ func converter(k kind, field string, n, as *yaml.Node) (func(string, *time.Locat
 		where = as
 	}
 	want := map[kind]string{
-		kindText: "lower, basename, url_decode or nothing", kindUint: "int", kindPort: "port", kindIP: "ip", kindTime: "time",
-		kindCode: "int", kindLong: "int",
+		kindText: "lower, basename, url_decode, sha256 or nothing", kindUint: "int", kindPort: "port", kindIP: "ip",
+		kindTime: "time or time_utc", kindCode: "int", kindLong: "int", kindHash: "sha256",
 	}
 	return nil, at(where, "field %q wants as: %s", field, want[k])
 }
@@ -944,7 +1015,8 @@ var timeLayouts = []string{
 	"02-Jan-2006 15:04:05.000",
 }
 
-// parseTime đổi s thành mili giây epoch dương. Ngoài timeLayouts còn nhận số epoch.
+// parseTime đổi s thành mili giây epoch dương. Ngoài timeLayouts còn nhận số epoch và dạng "2006-01-02 15:04:05" của
+// parsePlainTime (ADR-0064).
 func parseTime(s string, loc *time.Location) (uint64, bool) {
 	if ms, ok := parseEpoch(s); ok {
 		return ms, true
@@ -952,12 +1024,93 @@ func parseTime(s string, loc *time.Location) (uint64, bool) {
 	if loc == nil {
 		loc = time.UTC
 	}
+	// Dạng này đi trước: nhận ra bằng một byte ở vị trí 10, nên dòng PostgreSQL, IIS không phải hỏng hết timeLayouts
+	// (mỗi lần hỏng cấp phát một lỗi) rồi mới tới lượt.
+	if len(s) >= len(plainLayout) && s[10] == ' ' && s[4] == '-' {
+		t, ok := parsePlainTime(s, loc)
+		if !ok || t.UnixMilli() <= 0 {
+			return 0, false
+		}
+		return uint64(t.UnixMilli()), true //nolint:gosec // G115: vừa kiểm là dương
+	}
 	for _, layout := range timeLayouts {
 		if t, err := time.ParseInLocation(layout, s, loc); err == nil && t.UnixMilli() > 0 {
 			return uint64(t.UnixMilli()), true //nolint:gosec // G115: vừa kiểm là dương
 		}
 	}
 	return 0, false
+}
+
+// plainLayout là phần ngày giờ của dạng mà PostgreSQL và IIS ghi. time.Parse nhận thêm phần lẻ của giây dù layout
+// không nêu.
+const plainLayout = "2006-01-02 15:04:05"
+
+// parsePlainTime đọc "2006-01-02 15:04:05[.phần lẻ]", sau đó có thể là một dấu cách và múi: UTC, GMT, ±hh, ±hhmm, ±hh:mm,
+// hay tên viết tắt 2 tới 5 chữ hoa. Tên viết tắt bị bỏ qua và giờ tính theo loc: cùng một tên chỉ nhiều múi (IST, CST),
+// đoán thì sai lặng lẽ (ADR-0064, cái mất: nguồn đặt sai múi thì lệch). Không múi cũng tính theo loc.
+func parsePlainTime(s string, loc *time.Location) (time.Time, bool) {
+	stamp := s
+	if i := strings.IndexByte(s[len(plainLayout):], ' '); i >= 0 {
+		stamp = s[:len(plainLayout)+i]
+		zone := s[len(stamp)+1:]
+		switch {
+		case zone == "UTC" || zone == "GMT":
+			loc = time.UTC
+		case zone != "" && (zone[0] == '+' || zone[0] == '-'):
+			offset, ok := zoneOffset(zone)
+			if !ok {
+				return time.Time{}, false
+			}
+			loc = time.FixedZone("", offset)
+		case len(zone) < 2 || len(zone) > 5 || strings.Trim(zone, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "":
+			return time.Time{}, false
+		}
+	}
+	t, err := time.ParseInLocation(plainLayout, stamp, loc)
+	return t, err == nil
+}
+
+// zoneOffset đổi "±hh", "±hhmm" hay "±hh:mm" thành số giây lệch so với UTC. Giờ quá 23 hay phút quá 59 không phải một múi.
+func zoneOffset(zone string) (int, bool) {
+	digits := zone[1:]
+	if len(digits) == 5 && digits[2] == ':' {
+		digits = digits[:2] + digits[3:]
+	}
+	if len(digits) == 2 {
+		digits += "00"
+	}
+	n, err := strconv.ParseUint(digits, 10, 16)
+	if err != nil || len(digits) != 4 || n/100 > 23 || n%100 > 59 {
+		return 0, false
+	}
+	seconds := int(n/100)*3600 + int(n%100)*60
+	if zone[0] == '-' {
+		seconds = -seconds
+	}
+	return seconds, true
+}
+
+// sha256Label đứng trước băm SHA-256 trong trường Hashes của Sysmon: "SHA1=…,SHA256=…,IMPHASH=…".
+const sha256Label = "SHA256="
+
+// findSHA256 lấy SHA-256 từ s: s là đúng 64 chữ hex, hay có "SHA256=" theo sau đúng 64 chữ hex (ADR-0064). Kết quả là chữ
+// thường. Một dãy hex dài hơn 64 không phải SHA-256 nên không cắt bớt lấy đầu.
+func findSHA256(s string) (string, bool) {
+	if i := strings.Index(s, sha256Label); i >= 0 {
+		s = s[i+len(sha256Label):]
+		if end := strings.IndexFunc(s, notHex); end >= 0 {
+			s = s[:end]
+		}
+	}
+	if len(s) != 2*sha256.Size || strings.IndexFunc(s, notHex) >= 0 {
+		return "", false
+	}
+	return strings.ToLower(s), true
+}
+
+// notHex báo r không phải chữ số hệ 16.
+func notHex(r rune) bool {
+	return (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F')
 }
 
 // parseEpoch đọc số epoch. Đơn vị suy từ số chữ số của phần nguyên, vì tệp parser không khai đơn vị: 9 tới 11 là giây,

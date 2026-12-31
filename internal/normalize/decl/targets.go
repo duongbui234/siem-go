@@ -17,12 +17,15 @@ const (
 	kindPort // số 16 bit, đã qua as: port
 	kindCode // mã trả lời, số 16 bit, qua as: int; hơn thế thì kho từ chối cả dòng
 	kindLong // số 64 bit, qua as: int
+	kindHash // 64 chữ hex thường của một SHA-256, đã qua as: sha256
 )
 
-// value là giá trị đã đổi kiểu, chờ ghi vào sự kiện.
+// value là giá trị đã đổi kiểu, chờ ghi vào sự kiện. skip nói phép đổi không tìm thấy gì để ghi và đó không phải lỗi
+// (as: sha256, ADR-0064): bước bỏ trường, phần còn lại của dòng đọc tiếp.
 type value struct {
 	text string
 	num  uint64
+	skip bool
 }
 
 // target là một trường OCSF mà parser được ghi. Đây là danh sách đóng: trường hệ thống (metadata.uid, siem.*) không có
@@ -67,14 +70,18 @@ var targets = map[string]target{
 	"process.pid": {kindUint, func(ev *ocsf.Event, v value) {
 		process(ev).PID = uint32(v.num) //nolint:gosec // G115: Compile chặn số quá 32 bit
 	}},
-	"process.file.path":  {kindText, func(ev *ocsf.Event, v value) { process(ev).File = &ocsf.File{Path: v.text} }},
+	"process.file.path": {kindText, func(ev *ocsf.Event, v value) { fileAt(&process(ev).File).Path = v.text }},
+	"process.file.hashes.sha256": {kindHash, func(ev *ocsf.Event, v value) {
+		fileAt(&process(ev).File).Hashes = ocsf.SHA256(v.text)
+	}},
 	"actor.process.name": {kindText, func(ev *ocsf.Event, v value) { actorProcess(ev).Name = v.text }},
 	"actor.process.pid": {kindUint, func(ev *ocsf.Event, v value) {
 		actorProcess(ev).PID = uint32(v.num) //nolint:gosec // G115: như process.pid
 	}},
-	"actor.process.file.path":       {kindText, func(ev *ocsf.Event, v value) { actorProcess(ev).File = &ocsf.File{Path: v.text} }},
+	"actor.process.file.path":       {kindText, func(ev *ocsf.Event, v value) { fileAt(&actorProcess(ev).File).Path = v.text }},
 	"file.name":                     {kindText, func(ev *ocsf.Event, v value) { file(ev).Name = v.text }},
 	"file.path":                     {kindText, func(ev *ocsf.Event, v value) { file(ev).Path = v.text }},
+	"file.hashes.sha256":            {kindHash, func(ev *ocsf.Event, v value) { file(ev).Hashes = ocsf.SHA256(v.text) }},
 	"reg_value.path":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Path = v.text }},
 	"reg_value.name":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Name = v.text }},
 	"reg_value.data":                {kindText, func(ev *ocsf.Event, v value) { regValue(ev).Data = v.text }},
@@ -88,7 +95,7 @@ var targets = map[string]target{
 		parentProcess(ev).PID = uint32(v.num) //nolint:gosec // G115: như process.pid
 	}},
 	"process.parent_process.file.path": {kindText, func(ev *ocsf.Event, v value) {
-		parentProcess(ev).File = &ocsf.File{Path: v.text}
+		fileAt(&parentProcess(ev).File).Path = v.text
 	}},
 
 	"http_request.http_method": {kindText, func(ev *ocsf.Event, v value) { httpRequest(ev).Method = v.text }},
@@ -130,11 +137,15 @@ func actorProcess(ev *ocsf.Event) *ocsf.Process {
 }
 
 // file trả file của ev, tạo nó ở lần ghi đầu.
-func file(ev *ocsf.Event) *ocsf.File {
-	if ev.File == nil {
-		ev.File = &ocsf.File{}
+func file(ev *ocsf.Event) *ocsf.File { return fileAt(&ev.File) }
+
+// fileAt trả đối tượng file mà *f trỏ tới, tạo nó ở lần ghi đầu. Mọi trường của một file đi qua đây: gán cả struct thì
+// đường dẫn và băm của cùng một tiến trình xoá lẫn nhau, tuỳ thứ tự trong tệp parser.
+func fileAt(f **ocsf.File) *ocsf.File {
+	if *f == nil {
+		*f = &ocsf.File{}
 	}
-	return ev.File
+	return *f
 }
 
 // regValue trả reg_value của ev, tạo nó ở lần ghi đầu.

@@ -111,7 +111,8 @@ func TestProcess_SysmonColumns(t *testing.T) {
 		ps + " |  |  |  | " + host,
 		ps + " |  |  |  | " + host,
 		ps + " |  |  | tai-ve.example.net | " + host,
-		" |  |  |  | " + host, // mã sự kiện chưa có lớp (ADR-0050): trường nằm ở unmapped, không cột nào
+		" |  |  |  | " + host,                                                 // mã sự kiện chưa có lớp (ADR-0050): trường nằm ở unmapped, không cột nào
+		ps + " | powershell.exe -nop -w hidden -enc SQBFAFgA |  |  | " + host, // sự kiện 1 với Hashes đủ thuật toán
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("cột sai (-muốn +được):\n%s", diff)

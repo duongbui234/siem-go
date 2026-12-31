@@ -154,10 +154,27 @@ type Process struct {
 	ParentProcess *Process `json:"parent_process,omitempty"`
 }
 
-// File là đối tượng file của OCSF.
+// File là đối tượng file của OCSF. Hashes chỉ có phần tử SHA-256 (ADR-0064); thuật toán khác thì thêm khi có nơi cần.
 type File struct {
-	Name string `json:"name,omitempty"`
-	Path string `json:"path,omitempty"`
+	Name   string        `json:"name,omitempty"`
+	Path   string        `json:"path,omitempty"`
+	Hashes []Fingerprint `json:"hashes,omitempty"`
+}
+
+// Fingerprint là đối tượng fingerprint của OCSF: một giá trị băm kèm thuật toán.
+type Fingerprint struct {
+	Algorithm   string `json:"algorithm"`
+	AlgorithmID uint32 `json:"algorithm_id"`
+	Value       string `json:"value"`
+}
+
+// AlgorithmSHA256 là algorithm_id của SHA-256 trong OCSF.
+const AlgorithmSHA256 uint32 = 3
+
+// SHA256 trả phần tử fingerprint SHA-256 mang value, là 64 chữ hex thường do người gọi đã kiểm. Gói normalize/decl dùng
+// nó khi ghi file.hashes.sha256 và process.file.hashes.sha256, để mọi nơi ghi cùng một cặp algorithm, algorithm_id.
+func SHA256(value string) []Fingerprint {
+	return []Fingerprint{{Algorithm: "SHA-256", AlgorithmID: AlgorithmSHA256, Value: value}}
 }
 
 // Actor là đối tượng actor của OCSF.

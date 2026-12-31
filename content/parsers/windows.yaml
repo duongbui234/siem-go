@@ -1,7 +1,7 @@
 # Một máy Windows gửi các kênh Security, Sysmon, PowerShell và System qua một kết nối: parser này gộp bốn tệp (mỗi ca chỉ
 # nhận kênh của nó, và các mẫu mask của PowerShell áp cho cả dòng của kênh khác). Một nguồn chỉ khai một parser.
 id: windows
-version: 1.2.0
+version: 1.3.0
 author: siem-go
 license: MIT
 read: [windows_event]

@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 31/12/2026 (ADR-0064):** mục 3.2: dạng giờ `2006-01-02 15:04:05`, `as: time_utc`, `as: sha256`, `append`, đích băm tệp.
 **Thay đổi 31/12/2026:** mục 3.5, 3.12, ca lớp 0 đặt `time` của thiết bị ([ADR-0065](../adr/0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md), trả TD-106).
 **Thay đổi 30/12/2026 (9):** mục 3.3, dòng không có `<PRI>` mà phần đầu không đọc được thì không có header (ticket 56).
 **Thay đổi 30/12/2026 (8):** `core` được dùng và báo động lệch giờ đã có, ở [LLD 11e](11e-bao-doi-dinh-dang.md) (ticket 36).
@@ -98,8 +99,12 @@ core: [user.name, src_endpoint.ip]
 - **`class`:** một trong 1001, 1007, 1008, 3002, 3007, 4001, 4002, 4003, 4004, 6003, 201002; 2004 là tín hiệu của luật. `category_uid` và `type_uid` tự tính. `class: 0` là "đọc được, chưa có lớp", một ca có hình riêng (mục 3.12).
 - **`activity`:** một số, hoặc `{from: <trường>, as: http_method}` cho lớp 4002: GET là 3, POST là 6 và tiếp theo OCSF, phương thức khác là 99. Bảng nằm ở mã vì là định nghĩa của OCSF, giống nhau ở mọi máy chủ web.
 - **`include`:** một mục `{include: <id>}` trong `cases` lấy mọi ca của parser **đi kèm** `<id>` vào đúng chỗ đó, cùng các regex `mask` của nó (lấy ca mà bỏ mask là lọt bí mật). Một tầng: tệp được lấy không được `include`. `core` của nó không đi theo. Parser người dùng không `include` được parser người dùng, để biên dịch một tệp không phụ thuộc bảng parser. Vì vậy `decl` import gói `content`.
-- **`set`:** `{from: …}` hoặc `{const: …}`. `from` kèm được `map` (không kèm thứ khác), hay `as` và `split: {by, take}`, và `keep_empty` cho trường chữ. Giá trị rỗng thì không ghi trường, trừ khi `keep_empty`.
-- **`as`:** `ip` (bắt buộc cho `*.ip`), `port` (bắt buộc cho `*.port`, chỉ nhận 0 tới 65.535), `int` (cho trường số còn lại), `time` (RFC 3339 hay dạng access log `02/Jan/2006:15:04:05 -0700`, cho `time`), `lower`, `basename`, `url_decode` cho trường chữ. Trường số, IP và giờ không có `map` thì bắt buộc khai `as`.
+- **`set`:** `{from: …}` hoặc `{const: …}`. `from` kèm được `map` (không kèm thứ khác), hay `as` và `split: {by, take}`, `keep_empty` và `append` cho trường chữ. Giá trị rỗng thì không ghi trường, trừ khi `keep_empty`.
+- **`append: {from, sep}`** (ADR-0064): nối `sep` rồi giá trị của `from` vào sau, khi `from` không rỗng; giá trị chính rỗng thì không ghi trường nên cũng không nối. `as` và `split` chỉ đổi giá trị chính. Trường đã nối không nằm lại trong `unmapped`.
+- **`as`:** `ip` (bắt buộc cho `*.ip`), `port` (bắt buộc cho `*.port`, chỉ nhận 0 tới 65.535), `int` (cho trường số còn lại), `time` và `time_utc` (cho `time`, bảng dưới), `lower`, `basename`, `url_decode` cho trường chữ, `sha256` cho trường chữ và trường băm (bắt buộc cho `*.hashes.sha256`). Trường số, IP, giờ và băm không có `map` thì bắt buộc khai `as`.
+- **Dạng giờ**, một danh sách đóng: số epoch; RFC 3339; `02/Jan/2006:15:04:05 -0700` (nginx, Apache); `2006-01-02T15:04:05-0700` (Suricata); `Jan _2 2006 15:04:05` (CEF); `02-Jan-2006 15:04:05.000` (BIND); và, từ ADR-0064, `2006-01-02 15:04:05[.phần lẻ]` có thể kèm một dấu cách rồi `UTC`, `GMT`, `±hh`, `±hhmm`, `±hh:mm` hay tên viết tắt 2 tới 5 chữ hoa (PostgreSQL, IIS). Tên viết tắt **bị bỏ qua** vì một tên chỉ nhiều múi. Không múi hay chỉ có tên viết tắt: `as: time` tính theo múi của nguồn, `as: time_utc` theo UTC (IIS ghi UTC mà không viết).
+- **`as: sha256`** lấy đúng 64 chữ hex, hay 64 chữ hex theo sau `SHA256=` (chuỗi `Hashes` của Sysmon), ra chữ thường. **Không thấy thì bỏ trường, không lỗi**: một thiết bị không tính SHA-256 không làm cả dòng thành Base Event. Trường đọc bằng phép này **vẫn ở `unmapped`** (chuỗi bộ đọc, `windows_event`), vì nó thường mang hơn một giá trị.
+- **Đích băm:** `file.hashes.sha256`, `process.file.hashes.sha256`, vào `file.hashes[]` của OCSF (`algorithm` "SHA-256", `algorithm_id` 3). Tệp mẫu gọi chúng bằng tên đích. Chưa có cột và trường tìm kiếm (ADR-0061, ticket 54): tới lúc đó chỉ đọc được trong sự kiện.
 - **`id`** là chữ thường, số và gạch nối, tối đa 64; **`version`** có dạng `1.2.0`. Hai giá trị này đi vào cột `parser` và `parser_version`.
 - **Trường đích** là danh sách đóng trong `targets.go`, cộng `unmapped.<tên>`. `metadata.uid`, `siem.*` và `unmapped.siem*` không có trong đó.
 - Khoá lạ, khoá lặp, trường lạ, kiểu sai, alias: lỗi lúc biên dịch kèm số dòng.
@@ -318,17 +323,17 @@ Chữ do người gửi đặt không được làm sự kiện nói sai (T-80):
 | 4720 | 3007 (User Management; Account Change đã bị OCSF bỏ) | `user.name` = tài khoản mới |
 | 1102 | 1008 (Event Log Activity) | `log_name` = `Security`, `user.name` = người xoá |
 
-`sysmon` 1.1.0 (kênh `Microsoft-Windows-Sysmon/Operational`):
+`sysmon` 1.2.0 (kênh `Microsoft-Windows-Sysmon/Operational`):
 
 | Sự kiện | Lớp, hành động | Chép vào |
 |---|---|---|
-| 1, tạo tiến trình | 1007, Launch | `process.*`, `process.parent_process.*` |
+| 1, tạo tiến trình | 1007, Launch | `process.*`, `process.parent_process.*`; `process.file.hashes.sha256` từ `Hashes` khi Sysmon tính SHA-256 (từ 1.2.0, ADR-0064; `Hashes` vẫn ở `unmapped`) |
 | 3, kết nối mạng | 4001, Open | `src_endpoint`, `dst_endpoint`, `connection_info.{protocol_name,direction_id}` (`Initiated`), `actor.process` |
 | 11, tạo tệp | 1001, Create | `file.{name,path}`, `actor.process` |
 | 13, đặt giá trị registry | 201002 (Registry Value Activity của phần mở rộng Windows), Set | `reg_value.{path,name,data}`, `actor.process` |
 | 22, hỏi DNS | 4003, Traffic | `query.hostname` (chữ thường), `actor.process`, `src_endpoint.hostname` |
 
-`category_uid` của lớp mở rộng là `class % 100000 / 1000`, không phải `class / 1000`. `user.name` lấy phần sau `\` của `User` (`CORP\an` → `an`) để khớp sự kiện Security của cùng người. `windows` gộp hai tệp bằng `include`, cho máy gửi cả hai kênh qua một kết nối. Loại Sysmon khác thành Base Event với mọi trường ở `unmapped`, không có `parse_error`.
+`category_uid` của lớp mở rộng là `class % 100000 / 1000`, không phải `class / 1000`. `user.name` lấy phần sau `\` của `User` (`CORP\an` → `an`) để khớp sự kiện Security của cùng người. `windows` gộp `sysmon` cùng ba tệp Windows kia bằng `include`, cho máy gửi nhiều kênh qua một kết nối. Loại Sysmon khác thành Base Event với mọi trường ở `unmapped`, không có `parse_error`.
 
 Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.file.path`, `src_endpoint.hostname`, `auth_protocol`, `file.path`, `reg_value.path`) còn được chép thêm vào `unmapped` với tên Windows.
 

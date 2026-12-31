@@ -6,7 +6,7 @@
 # Sysmon, vì luật Sigma gọi chúng bằng tên đó. User của Sysmon là "MIỀN\tên": user.name chỉ lấy tên, để khớp với sự kiện
 # Security của cùng người.
 id: sysmon
-version: 1.1.0
+version: 1.2.0
 author: siem-go
 license: MIT
 read: [windows_event]
@@ -24,6 +24,9 @@ cases:
       process.pid: {from: ProcessId, as: int}
       process.name: {from: Image, as: basename}
       process.file.path: {from: Image}
+      # Hashes gửi nhiều thuật toán trong một chuỗi; chỉ SHA-256 vào trường chuẩn, cả chuỗi vẫn ở unmapped.Hashes vì luật
+      # Sigma gọi nó. Máy không bật SHA-256 (HashAlgorithms của Sysmon) thì trường trống (ADR-0064).
+      process.file.hashes.sha256: {from: Hashes, as: sha256}
       unmapped.Image: {from: Image}
       process.cmd_line: {from: CommandLine}
       process.parent_process.pid: {from: ParentProcessId, as: int}

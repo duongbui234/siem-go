@@ -10,6 +10,8 @@
 
 **Thay đổi 30/12/2026 (ticket 57):** mục 3.8 viết theo mã.
 
+**Thay đổi 31/12/2026 (ADR-0064):** mục 3.3: đích băm và `sysmon` 1.2.0 đã có mã; cột kho và trường tìm kiếm còn ở ticket 54.
+
 **Thay đổi 30/12/2026 (ticket 56, phần MySQL):** mục 3.7 và 11 viết theo mã.
 
 ## Tiêu chí đủ thiết kế
@@ -142,7 +144,7 @@ Một lần gom một lát là **hai câu** `INSERT … SELECT` (mục 4.2): kho
 | Trường tìm | `file.hashes.sha256` (`KindString`), thêm vào bảng cột của `storage` và `archive`; bản lưu cũ khôi phục ra chuỗi rỗng |
 | Parser | đích `file.hashes.sha256`, `process.file.hashes.sha256`, `as: sha256` (ADR-0064) |
 
-`sysmon` lên 1.2.0 (và `windows`, vì `include` nó): ca `sysmon-tien-trinh` (sự kiện 1) ghi `process.file.hashes.sha256` từ `Hashes` và **vẫn chép** `unmapped.Hashes`, vì luật Sigma đọc nó. Bốn ca còn lại của parser (3, 11, 13, 22) không mang băm. Vậy hôm nay "băm tệp" là băm của **chương trình được chạy**, và chỉ khi Sysmon cấu hình SHA-256.
+`sysmon` lên 1.2.0 (và `windows`, lên 1.3.0, vì `include` nó): ca `sysmon-tien-trinh` (sự kiện 1) ghi `process.file.hashes.sha256` từ `Hashes` và `unmapped.Hashes` **vẫn còn**, vì luật Sigma đọc nó: trường đọc bằng `as: sha256` không tính là đã chép. Bốn ca còn lại của parser (3, 11, 13, 22) không mang băm. Vậy hôm nay "băm tệp" là băm của **chương trình được chạy**, và chỉ khi Sysmon cấu hình SHA-256.
 
 ### 3.4 Lệnh `lookup first_seen_*` (ticket 55)
 

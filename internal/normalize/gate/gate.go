@@ -392,6 +392,15 @@ func flatten(ev ocsf.Event) map[string]any {
 				walk(prefix+k+".", child)
 				continue
 			}
+			// hashes là danh sách fingerprint của OCSF, còn tệp parser và tệp mẫu gọi nó là hashes.sha256 (ADR-0064).
+			if list, ok := v.([]any); ok && k == "hashes" {
+				for _, item := range list {
+					if sum, ok := item.(map[string]any); ok && sum["algorithm_id"] == json.Number(fmt.Sprint(ocsf.AlgorithmSHA256)) {
+						out[prefix+"hashes.sha256"] = sum["value"]
+					}
+				}
+				continue
+			}
 			out[prefix+k] = v
 		}
 	}
