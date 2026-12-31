@@ -1,6 +1,6 @@
 # LLD 14: dò lùi, "lần đầu thấy", parser cuối, trang tự tạo
 
-**Trạng thái:** Đã duyệt theo uỷ quyền (ddevtk, 27/12/2026), **trừ** các phần dựa trên [ADR-0061](../adr/0061-lan-dau-thay-bang-va-lenh-lookup.md), [ADR-0062](../adr/0062-do-lui-khi-danh-sach-co-muc-moi.md), [ADR-0063](../adr/0063-trang-nguoi-dung-tu-tao.md) và [ADR-0064](../adr/0064-hop-dong-parser-dot-d.md), đang Đề xuất. Các chỗ yếu hơn ở mục 12 chưa được duyệt.
+**Trạng thái:** Đã duyệt theo uỷ quyền (ddevtk, 27/12/2026). ADR-0061 tới 0064 chấp nhận ngày 31/12/2026, nên các phần dựa trên chúng làm được. Chỗ yếu hơn ở mục 12 mà không ADR nào nêu (log nhiều dòng, băm tệp) chưa được duyệt riêng.
 
 **Thuộc giai đoạn:** 3B, đợt D ([kế hoạch](../ke-hoach/giai-doan-3b.md) mục 3B.2, 3B.6, 3B.8).
 

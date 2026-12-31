@@ -1,6 +1,6 @@
 # ADR-0065. Ca "chưa có lớp" được đặt `time` của thiết bị, và chỉ `time`
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 31/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** một điểm của [ADR-0050](0050-dong-doc-duoc-chua-co-lop-ocsf.md), "ca lớp 0 không nhận `set`"; phần còn lại của ADR-0050 giữ nguyên

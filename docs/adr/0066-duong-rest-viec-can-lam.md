@@ -1,6 +1,6 @@
 # ADR-0066. Đường REST `GET /v1/todo` cho trang việc cần làm
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 31/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không

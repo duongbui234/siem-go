@@ -1,6 +1,6 @@
 # ADR-0062. Dò lùi: chạy lại luật tức thời trên 30 ngày khi danh sách xấu có mục mới
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 31/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0032 mục "Dò lùi", ADR-0054, ADR-0056

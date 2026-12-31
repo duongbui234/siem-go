@@ -1,6 +1,6 @@
 # ADR-0064. Hợp đồng parser của đợt D: thêm dạng giờ, ghép chuỗi, băm tệp
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 31/12/2026)
 - **Ngày:** 30/12/2026
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung ADR-0057
