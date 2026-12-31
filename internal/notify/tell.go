@@ -53,11 +53,17 @@ type Alert struct {
 	// CountIncomplete: lúc xếp tin, cảnh báo đã mang dấu "số sự kiện có thể thiếu" (ADR-0055). Dấu tới sau lúc đó thì tin
 	// đã xếp không đổi. omitempty để thân webhook của cảnh báo thường không đổi một byte.
 	CountIncomplete bool `json:"count_incomplete,omitempty"`
+	// RunKind là "backmatch" ở cảnh báo phát hiện muộn (ADR-0062) và rỗng ở cảnh báo thường, nên vắng nghĩa là "live".
+	// omitempty cùng lẽ như trên: thân webhook của cảnh báo thường không đổi một byte.
+	RunKind string `json:"run_kind,omitempty"`
 	// Added khác rỗng là tin "quay về mới": cảnh báo đã có người nhận vừa thêm các nguồn này (ADR-0047), và
 	// AcknowledgedBy là người đã nhận nó.
 	Added          []string `json:"added_sources,omitempty"`
 	AcknowledgedBy string   `json:"acknowledged_by,omitempty"`
 }
+
+// Backmatch là giá trị của Alert.RunKind ở cảnh báo phát hiện muộn, cùng chữ với cột run_kind của siem.alerts.
+const Backmatch = "backmatch"
 
 // Hai loại tin, cùng chữ với cột kind của siem.outbox.
 const (

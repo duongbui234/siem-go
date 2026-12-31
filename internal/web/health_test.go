@@ -212,6 +212,44 @@ func TestWeb_Health_AuditCopy_T07(t *testing.T) {
 	}
 }
 
+// TestWeb_Health_Retro: lượt dò lùi đang chạy hay đang đứng thì trang nói nó ở ngày nào, luật nào và chờ gì; không
+// có lượt nào thì không có phần.
+func TestWeb_Health_Retro(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		retro []api.HealthRetro
+		want  []string
+	}{
+		{"đang chạy", []api.HealthRetro{{Table: "ip_xau", Rule: 1, Rules: 2, Day: 5, Days: 30}}, []string{"ip_xau", "ngày 5/30, luật 1/2"}},
+		{
+			"nhường làn",
+			[]api.HealthRetro{{Table: "ip_xau", Rule: 2, Rules: 2, Day: 1, Days: 30, Waiting: "lane"}},
+			[]string{"ngày 1/30, luật 2/2; đang nhường luật theo lịch bị trễ"},
+		},
+		{"chờ luật", []api.HealthRetro{{Table: "ip_xau", Waiting: "rule"}}, []string{"chưa luật tức thời nào đang bật tra bảng này"}},
+		{"vừa hết bước", []api.HealthRetro{{Table: "ip_xau"}}, []string{"đang làm nốt"}},
+		{"không có lượt nào", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot := fullSnapshot()
+			snapshot.Retro = tt.retro
+			h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, platforminstall.Single)
+			if tt.retro == nil {
+				_, doc, _ := page(t, h, "/health")
+				for _, section := range elements(doc, "section") {
+					if attr(section, "id") == "retro" {
+						t.Errorf("không có lượt dò mà vẫn có phần: %s", text(section))
+					}
+				}
+				return
+			}
+			wantAll(t, sectionText(t, h, "retro"), tt.want...)
+		})
+	}
+}
+
 // TestWeb_Health_Empty: bản cài chưa có số nào thì không phần nào được nói là khoẻ (INV-06).
 func TestWeb_Health_Empty(t *testing.T) {
 	t.Parallel()

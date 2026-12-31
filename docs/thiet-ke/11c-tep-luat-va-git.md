@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A, khối 3B.7. **Ticket:** 17–20. Phần này là một mảnh của [LLD 11](11-noi-dung-va-cai-dat.md), để riêng vì nhiều khối đợt A đang viết song song.
 
+**Thay đổi 31/12/2026 (ticket 53):** thêm `ket-noi-toi-ip-xau`, bộ đi kèm có 32 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 (ticket 62):** thêm `quet-cong`, bộ đi kèm có 31 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 (ticket 33):** bộ đi kèm lên 30 luật phát hiện (mục 3.8).
 **Thay đổi 30/12/2026 ([ADR-0060](../adr/0060-mau-cua-luat-tra-bang.md)):** khoá `test_tables` cho mẫu của luật tra bảng (mục 3.1, 3.2, 3.7); luật tra bảng không phải nháp nay bị đòi mẫu.
@@ -208,7 +209,7 @@ Vì sao giữ danh sách `{match: …}` thay vì dạng `match: […]` trong ví
 
 ### 3.8 Luật đi kèm và lời dặn người trực
 
-32 tệp trong `content/rules`: 31 luật phát hiện và luật thử `thu-duong-di`. Ba tệp có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); mọi luật thêm sau đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
+33 tệp trong `content/rules`: 32 luật phát hiện và luật thử `thu-duong-di`. Ba tệp có từ trước ở chế độ `alert` (`do-mat-khau`, `do-mat-khau-siem-go`, `thu-duong-di`); mọi luật thêm sau đều `record`, vì chưa luật nào được đo trên log thật của người cài (ADR-0032). `TestShippedRules` giữ hai điều đó, và đòi `technique`, `ignore_when`, `suspicious_when` ở mọi luật trừ luật thử của `siemctl smoke`.
 
 | Nhóm | `id` | Kêu khi (theo `entity`) |
 |---|---|---|
@@ -229,6 +230,7 @@ Thêm ở ticket 32 và 33. Trừ luật DNS, tất cả là luật tức thời
 | Nhóm | `id` | Kêu khi (theo `entity`) |
 |---|---|---|
 | Danh sách xấu | `ket-noi-ip-xau` | Sự kiện từ địa chỉ có trong `ip_xau` |
+| | `ket-noi-toi-ip-xau` | Kết nối đi tới địa chỉ có trong `ip_xau` (`src_endpoint.ip` là máy gọi đi) |
 | Lấy bí mật | `windows-doc-lsass` | Sysmon 10: tiến trình lạ mở `lsass.exe` với quyền đọc |
 | | `windows-lenh-dump-lsass` | Lệnh `comsvcs MiniDump`, `procdump … lsass`, `sekurlsa::` |
 | Phá phòng vệ | `windows-tat-phong-ve` | Lệnh tắt Defender, thêm ngoại lệ, tắt tường lửa |

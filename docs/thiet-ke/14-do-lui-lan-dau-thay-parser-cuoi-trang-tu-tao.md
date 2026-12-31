@@ -16,6 +16,8 @@
 
 **Thay đổi 30/12/2026 (ticket 56, phần MySQL):** mục 3.7 và 11 viết theo mã.
 
+**Thay đổi 31/12/2026 (ticket 53):** mục 3.6, 4.1, 5, 6, 7, 9, 11 và 12 viết theo mã.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -222,57 +224,71 @@ Tên biến (`ip`, `nguoi`, `may` ở trên) theo đúng tệp hồ sơ của ti
 
 ### 3.6 Dò lùi (ticket 53)
 
-`jobs`, `lease.Job{Name: "retro-match", Period: 1 phút}`, mã ở `internal/detect` (`retro.go`). Chỉ cho bảng trong `siem.feed_tables`.
+`jobs`, `lease.Job{Name: "retro-match", Period: 1 phút}`, mã ở `internal/detect` (`retro.go`). Chỉ cho bảng trong `siem.feed_tables`. `detect` không import `lookup`: nó khai `RetroLists` (danh sách bảng cùng bản đang chạy; bảng ở một bản cho trước; bản đang chạy của bảng khác), `internal/app` (`retro.go`) cài trên `lookup.Store`.
 
-**Trạng thái** (`siem.retro_state`, một dòng mỗi bảng): `scanned_version` là bản đã dò xong (0: chưa dò, tức bảng rỗng); `target_version` là bản đang dò.
+**Trạng thái** (`siem.retro_state`, một dòng mỗi bảng, tạo lúc thấy bảng lần đầu): `scanned_version` là bản đã dò xong (0: chưa dò, tức bảng rỗng); `target_version` là bản đang dò.
 
 1. `target_version` trống và bản đang dùng (`siem.lookups.version`) lớn hơn `scanned_version`: đặt `target_version`, `target_ready_at = now()`, `target_from` = `lookup_versions.created_at` của bản đó.
 2. Chờ tới `target_ready_at + 10 phút`: để `matcher` đã dùng bản mới, và để người vừa bật danh sách kịp chuyển luật sang cảnh báo (G3B-9).
-3. Chụp `rule_ids`: luật tức thời đang bật (`record` hay `alert`), không bị cách ly, có `lookup` bảng đó. Không luật nào: không làm gì, mốc giữ nguyên, lượt sau xét lại; nhờ vậy luật bật sau đó vẫn được dò từ đầu. `range_end = target_ready_at + 10 phút`.
+3. Chụp `rule_ids`: luật tức thời ở `record` hay `alert`, biên dịch được, điều kiện chạy được trên một sự kiện, có `lookup` bảng đó, và không đang bị ngắt (`disabled_at`, hay `last_error` là lỗi ngắt của `matcher`). Không luật nào: đứng chờ, mốc giữ nguyên, lượt sau xét lại; nhờ vậy luật bật sau đó vẫn được dò. Có bản mới hơn trong lúc chờ thì đổi đích sang nó (chờ lại 10 phút), để khoảng giờ được dò không cũ đi. `range_end = target_ready_at + 10 phút`.
 4. Bước `i` = luật `i / 30`, ngày `i % 30`, khoảng `[range_end − (ngày+1)×24h, range_end − ngày×24h)` theo giờ sự kiện, như ô tìm kiếm. Mới nhất trước.
 5. Xong 30 × số luật bước: `scanned_version = target_version`, xoá `target_*`, ghi `finished_at`. Bản mới hơn (nếu có) được dò ở lượt sau, so với bản vừa xong: mỗi mục được tìm đúng một lần dù danh sách đổi giữa chừng.
 
 **Một bước:**
 
 ```text
+luật giữa chừng đã hỏng          → rule_gap "rule_broken" cho ngày đó, đi tiếp
+luật đã gỡ, tạm dừng, về nháp,
+    hay không còn tra bảng       → bỏ qua, không ghi gì: đó là ý người vận hành
 planV  = luật, bảng đó bind bản target          # pushdown dictGet bản target
-planW  = luật, bảng đó bind bản scanned         # 0: bảng rỗng, không gì khớp
+planW  = luật, bảng đó bind bản scanned         # 0: bảng RỖNG cùng cột, không phải "không có bảng"
 query.MatchesExcept(store, planV, planW, khoảng, readable(luật), trường, 1.000.000, yield)
     # yield: khớp planV và KHÔNG khớp planW; planW chạy trên bản sao của dòng, trước khi planV ghi cột
-bỏ sự kiện đã có InstantSignalID(bản cài, luật, sự kiện) trong siem.rule_signals
-tín hiệu mang Lookups (bản target) và FeedHits = planV.Hits(dòng, bảng đó), như matcher (ADR-0056)
-gom theo thực thể; ngoại lệ đang hiệu lực, thực thể rỗng: dùng chung hàm của đường tức thời
+tín hiệu = đúng hàm của đường tức thời (thực thể, thực thể rỗng, ngoại lệ đang hiệu lực), mã InstantSignalID
+    mang Lookups (bản target) và FeedHits = planV.Hits(dòng, bảng danh sách tải), như matcher (ADR-0056)
+mỗi 5.000 tín hiệu: bỏ cái đã có trong siem.rule_signals, gom theo thực thể
 mỗi thực thể: số tín hiệu được viết = 100 − event_count của cảnh báo đã có (không âm), mới nhất trước
-ghi tín hiệu vào Kafka
-một giao dịch: khoá dòng retro_state (steps_done phải còn là i), khoá rule_state của luật,
-    saveSignals, Record từng cảnh báo (mode alert), steps_done = i + 1
+ghi tín hiệu vào Kafka, mỗi đợt 2.000
+một giao dịch: khoá retro_state (steps_done, target phải chưa đổi), khoá rule_state của luật (khi có gì để ghi),
+    khoảng hở, saveSignals, số khớp của luật, Record từng cảnh báo (mode alert, không bị ngoại lệ) và tin báo,
+    steps_done = i + 1
 ```
 
-Chết trước khi commit thì làm lại cả bước: tín hiệu cùng mã (kho gộp), cảnh báo chưa được ghi. Đã commit thì bước sau. Đó là INV-05.
+Chết trước khi commit thì làm lại cả bước: tín hiệu cùng mã (kho gộp), cảnh báo chưa được ghi. Đã commit thì bước sau. Đó là INV-05. Sự kiện mà đường tức thời ghi dấu chen vào giữa lúc đọc và lúc commit được `saveSignals` báo là đã có, và bị trừ khỏi số đếm.
 
-Số 8 ngày giữ `rule_signals` thành **32 ngày**: không thì một địa chỉ rời danh sách rồi quay lại sẽ bị báo muộn cho sự kiện đã báo chín ngày trước.
+`planW` cho bản 0 phải là bảng rỗng: coi "chưa có bản" là "không khớp câu nào" sẽ làm luật phủ định ("không nằm trong danh sách") báo mọi sự kiện ở lần dò đầu.
+
+Cảnh báo muộn **không** đi qua lọc `ModeSince` của đường thường (lọc đó ngăn một luật vừa bật báo chuyện cũ; dò lùi chính là báo chuyện cũ). Chế độ lúc ghi và ngoại lệ thì vẫn theo.
+
+Sổ `rule_signals` giữ **32 ngày** (trước là 8): không thì một địa chỉ rời danh sách rồi quay lại sẽ bị báo muộn cho sự kiện đã báo chín ngày trước. Chỉ sự kiện **có tín hiệu** mới được nhớ: phần vượt trần 100 của một cảnh báo muộn không để dấu, nên địa chỉ rời danh sách rồi quay lại trong 30 ngày thì phần đó được đếm lại, thành một cảnh báo muộn của bản mới. `saveSignals` gửi cả lô trong một lượt đi về (`pgx.Batch`), cho cả đường thường.
 
 **Cảnh báo** (`alert.Firing` thêm `RunKind`):
 
 | Trường | Giá trị |
 |---|---|
-| `RunKind` | `backmatch`; `Record` bỏ `Candidates`/`Decide`, mã đích là `NewAlertID(…, WindowStart)` |
+| `RunKind` | `backmatch`; `Record` không tìm cảnh báo để nhập vào, mã đích là `NewAlertID(…, WindowStart)` |
 | `WindowStart`, `WindowEnd` | `target_from`, `range_end` |
 | `EventCount`, giờ đầu, cuối, nguồn | của phần mới trong bước; `Additive = true` |
 | `Cooldown` | 0 |
 
-Câu `candidates` thêm `run_kind = 'live'` vào nhánh tìm theo thực thể, để cảnh báo thường không nhập vào cảnh báo muộn. Web hiện nhãn "phát hiện muộn" ở danh sách và chi tiết, tin nhắn mở đầu bằng cùng chữ, REST có `run_kind`. Liên kết "xem sự kiện" chạy câu của luật với danh sách **hiện tại**, trang ghi chú điều đó.
+Câu `candidates` thêm `run_kind = 'live'` vào nhánh tìm theo thực thể, để cảnh báo thường không nhập vào cảnh báo muộn. `MarkIncomplete` và `MarkFromGaps` cũng chỉ chạm cảnh báo `live`: cửa sổ của cảnh báo muộn không nói gì về sự kiện của nó.
+
+**Người đọc thấy gì.** Web: nhãn "phát hiện muộn" ở danh sách, hồ sơ và chi tiết; chi tiết ghi chú rằng "Xem sự kiện" dùng danh sách **hiện tại**. Câu lý do (web và REST) nói "phát hiện muộn khi dò lại log đã lưu theo danh sách cập nhật lúc …" thay cho "trong cửa sổ …". REST luôn có `run_kind`. Thân webhook chỉ có `run_kind` ở cảnh báo muộn (vắng nghĩa là `live`), để thân của cảnh báo thường không đổi một byte; tiêu đề và thân tin mở đầu bằng "Phát hiện muộn".
 
 **Giữ bản cũ.** Câu dọn trong `lookup/store.go` và `siem.lookup_load_feed` thêm `AND NOT EXISTS (SELECT 1 FROM siem.retro_state r WHERE r.table_name = v.name AND v.version IN (r.scanned_version, r.target_version))`, và `wanted()` kể cả hai bản đó, nên dictionary và dòng ClickHouse của chúng còn (ADR-0054).
 
-**Nhường làn.** Kho riêng cho việc này đặt `max_threads = 1`; mỗi lúc một câu. Trước mỗi bước: có luật theo lịch quá hạn hơn 30 giây (`rule_state`) thì dừng lượt, phút sau đi tiếp. Một lượt chạy tối đa 50 giây rồi trả `Again`.
+**Nhường làn.** Kho riêng cho việc này (`storage.Events.Background`) đặt `max_threads = 1`, `max_execution_time = 60`; mỗi lúc một câu. Trước mỗi bước: có luật theo lịch đang bật và chưa bị ngắt mà giờ hẹn qua hơn 30 giây thì dừng lượt, phút sau đi tiếp. Một lượt chạy tối đa 50 giây rồi trả `Again`.
 
-**Chạm trần:** quá 1.000.000 dòng khớp `planV` trong một ngày, hay quá 2.000 cảnh báo của một (luật, bản): ghi `rule_gap` lý do `limit` (phần cũ nhất bị bỏ), đi tiếp.
+**Chạm trần:**
+
+- Quá 1.000.000 dòng khớp `planV` trong một ngày: `rule_gap` lý do `limit` cho phần cũ nhất, đi tiếp.
+- Quá 2.000 cảnh báo của một (luật, bản): thực thể sau đó bị bỏ, `rule_gap` lý do `limit`.
+- Câu chạm trần thời gian hay bộ nhớ của kho: lượt lỗi và làm lại; lần thứ ba liền (đếm trong bộ nhớ của tiến trình) thì bỏ ngày đó thành `rule_gap` lý do `limit`. Không bỏ thì một ngày quá lớn chặn mọi ngày, mọi luật và mọi bản danh sách sau.
 
 Ticket 53 thêm luật đi kèm cho **đích**, vì `ket-noi-ip-xau` chỉ xét nguồn:
 
 ```yaml
-# content/rules/ket-noi-toi-ip-xau.yaml, mode: record
+# content/rules/ket-noi-toi-ip-xau.yaml, mode: record, entity: [src_endpoint.ip]
 query: dst_endpoint.ip=* | lookup ip_xau dst_endpoint.ip as xau | where xau.nguon=*
 ```
 
@@ -448,10 +464,10 @@ CREATE TABLE siem.retro_state (
     range_end       timestamptz,
     rule_ids        text[] NOT NULL DEFAULT '{}',
     steps_done      int NOT NULL DEFAULT 0 CHECK (steps_done >= 0),
-    alerts          int NOT NULL DEFAULT 0,
-    events          bigint NOT NULL DEFAULT 0,
+    alerts          int NOT NULL DEFAULT 0 CHECK (alerts >= 0),
+    events          bigint NOT NULL DEFAULT 0 CHECK (events >= 0),
     finished_at     timestamptz,
-    CHECK ((target_version IS NULL) = (target_ready_at IS NULL))
+    CHECK ((target_version IS NULL) = (target_ready_at IS NULL) AND (target_version IS NULL) = (target_from IS NULL))
 );
 GRANT SELECT, INSERT, UPDATE ON siem.retro_state TO siem_app;
 GRANT SELECT ON siem.retro_state TO siem_api;
@@ -588,7 +604,8 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 | `lookup` trong một câu | 4 (kể cả `first_seen_*`) | Lỗi câu |
 | Dò lùi: khoảng; một bước | 30 ngày; 1 ngày của 1 luật, 1.000.000 dòng khớp | `rule_gap` lý do `limit` |
 | Dò lùi: cảnh báo; tín hiệu mỗi cảnh báo | 2.000 mỗi (luật, bản); 100 | `rule_gap`; chỉ cộng số |
-| Một lượt `retro-match` | 50 giây, 1 câu, 1 luồng | `Again` |
+| Dò lùi: một câu quét; chạm trần của kho | 60 giây, 1 luồng; 3 lần liền | Lượt lỗi và làm lại; rồi `rule_gap` cho cả ngày |
+| Một lượt `retro-match` | 50 giây, 1 câu | `Again` |
 | Hồ sơ người | 50 IP | Ghi "chỉ 50 địa chỉ mới nhất" |
 | Trang | 64 KiB, 20 ô, 10 biến; 100 mỗi người, 1.000 cả bản cài (đếm dưới `pg_advisory_xact_lock`) | Từ chối lúc lưu, nói trần nào |
 | Thân form trang; tệp nhập | 256 KiB; 64 KiB | 413 |
@@ -605,7 +622,8 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 | `jobs` chết ngày thứ 12 của dò lùi | Không có gì | Chạy tiếp từ bước đã commit |
 | Kafka chết lúc dò lùi | Như mọi tín hiệu | Không commit bước, làm lại |
 | PostgreSQL chết | Dò lùi, gom, lưu trang dừng; trang đi kèm vẫn xem được | Thử lại |
-| Luật bị sửa hay tắt giữa lúc dò | Bước sau dùng bản đang chạy; tắt thì bỏ qua luật đó | |
+| Luật bị sửa hay tắt giữa lúc dò | Bước sau dùng bản đang chạy; tắt thì bỏ qua luật đó; sửa thành hỏng thì khoảng hở "luật hỏng" | |
+| Một ngày quá lớn với kho | Khoảng hở của luật và sự cố `rule-uncovered:` | Thử ba lần rồi bỏ ngày đó, đi tiếp |
 | Danh sách tải lỗi | Không bản mới, không dò | INV-15 |
 | Hai người sửa một trang | Người lưu sau nhận 409, chữ còn nguyên | `revision` |
 | Ô của trang đã lưu không biên dịch được ở bản siem-go mới | Riêng ô đó hiện lỗi | Trang vẫn mở, sửa được |
@@ -613,7 +631,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 ## 7. Quan sát
 
 - Số đo: `siem_first_seen_runs_total{outcome}`, `siem_first_seen_lag_seconds`, `siem_first_seen_keys{kind}`, `siem_first_seen_truncated_total`, `siem_first_seen_backfill_days`; `siem_retro_steps_total{outcome}`, `siem_retro_events_total`, `siem_retro_alerts_total`, `siem_retro_pending_steps`.
-- `job_state.detail`: mốc gom, gom bù tới đâu; "dò lùi `ip_xau`: ngày N/30, luật K/M". Trang sức khoẻ hiện hai dòng đó.
+- `job_state.detail`: mốc gom, gom bù tới đâu; dò lùi ghi bảng, bản, số bước đã xong, số luật và lý do đang đứng (`version`, `rule`, `lane`). Trang sức khoẻ hiện hai thứ đó; dò lùi là mục "Dò lùi" ("ngày N/30, luật K/M"), chỉ có khi một lượt đang dở.
 - Log: tên bảng, bản, id luật, con số, mã lỗi. **Không** khoá, không địa chỉ, không tên người, không câu của trang.
 
 ## 8. Chuyển đổi từ mã hiện có
@@ -629,7 +647,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 
 | Ticket | Test | Đường hỏng |
 |---|---|---|
-| 53 | `TestRetro_ThreeDaysAgo`; `TestRetro_Once_INV05` (giết sau khi ghi Kafka, trước commit); `TestRetro_Lane`; `TestRetro_NotMergedWithLive`; `TestRetro_SkipsSignalled`; `TestRetro_SignalCarriesFeedHits`; `TestLookup_KeepsRetroVersions`; test bảng của `MatchesExcept` | Kafka lỗi giữa bước; luật tắt giữa chừng; bản mới đến giữa lúc dò |
+| 53 | `TestRetro_ThreeDaysAgo` (cả 100 tín hiệu trên 150 sự kiện và dòng danh sách đi theo tín hiệu); `TestRetro_Once_INV05`; `TestRetro_Lane`; `TestRetro_NotMergedWithLive`; `TestRetro_SkipsSignalled`; `TestRetro_ModeAndException`; `TestRetro_StoreLimit_INV10`; `TestLookup_KeepsRetroVersions`; `TestMatchesExcept`, `TestMatchesExcept_Unbound`; `TestEvents_Background`; nhãn và chữ: `TestReason_Backmatch`, `TestCompose_Backmatch`, `TestWeb_BackmatchLabel`, `TestWeb_Health_Retro` | Chết trước commit sau khi đã ghi Kafka; kho chạm trần; đang phải nhường làn. **Chưa có bài:** luật tắt hay hỏng giữa chừng, bản mới đến giữa lúc đang dò, trần 2.000 cảnh báo, trần 1.000.000 dòng |
 | 54 | `TestFirstSeen_Recompute_INV08` (gom hai lần ra cùng số); `TestFirstSeen_ReceiveTime` (giờ log giả); `TestFirstSeen_SplitsLargeSlice`; `TestFirstSeen_Restored`; `TestAccounts_SeenWriterCannotReadRaw`; không materialized view (test đọc `system.tables`) | ClickHouse lỗi giữa hai câu |
 | 55 | `TestFirstSeen_Unknown14d`; luật tính lại cửa sổ cũ ra cùng kết quả; `TestSeenLookup_NeedsAllSources_T89`; `TestRule_RealtimeRejectsSeen`; `TestRunSamples_SeenLookup` (khoá thiếu thì không khớp; `test_tables` khai bảng seen là lỗi); hai đường gộp (ClickHouse, Go) ra cùng bảng; `TestScheduler_WaitsForSeenMark` | Việc gom đứng |
 | 56, 57 | Sáu cổng; test bảng từng ca; `TestPostgres_ForgedSuccess_T92`; `TestProcess_CloudTrail50`; `TestDecl_SHA256_Skips`; golden của parser cũ không đổi | Dòng cụt 256 KiB; `EventList` 1.001 phần tử |
@@ -656,12 +674,13 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 Đề xuất vào sổ (người ghép đánh số):
 
 - Trần 100 triệu khoá mỗi loại của `first_seen` là hằng số; đầy thì người vận hành phải bỏ phần bằng tay.
-- Dò lùi chỉ cho danh sách tải; bảng người dùng tải lên và luật bật sau không được dò.
+- Dò lùi chỉ cho danh sách tải; bảng người dùng tải lên và luật bật sau không được dò (TD-130).
 - `first_seen_*` không dùng được cho người bị giới hạn nguồn.
 - Lịch sử băm tệp không gom bù.
 - Log nhiều dòng (PostgreSQL, MySQL slow log, stack trace của container) chỉ đọc dòng đầu.
 - Log container `json-file` mang giờ nhận.
-- `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần.
+- `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần (TD-131).
+- Ngày chạm trần ba lần bị bỏ, không chia nhỏ (TD-132). Sự kiện tới `matcher` muộn hơn 10 phút có thể được dò lùi đếm thành "phát hiện muộn" (TD-133). Tốc độ dò trên kho cỡ thật chưa đo (TD-134).
 - Định dạng của sáu parser chưa thử trên log thật.
 
 Đã đóng ở ticket 56: `syslog.Detect` có nuốt đầu dòng MySQL (mục 3.7); mẫu PostgreSQL lấy từ 18.7 thật chạy trong container thử. IIS chưa thử với máy thật (TD-126).
@@ -675,6 +694,8 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 | Chỗ | Đã chốt | Ở đây | Cái mất |
 |---|---|---|---|
 | Dò lùi | "Mục mới trong danh sách thì tìm trong 30 ngày" (ADR-0032) | Chỉ danh sách tải, chỉ qua luật đang bật lúc dò | Bảng tự tải lên và luật bật sau không được dò |
+| Dò lùi, ngày quá lớn | Không nói | Ba lần chạm trần của kho thì bỏ ngày đó | Cả ngày của luật đó không được dò; có khoảng hở và sự cố nói ra |
+| `run_kind` ở webhook | "Cảnh báo thêm `run_kind`" (ADR-0062) | Chỉ có mặt ở cảnh báo muộn; vắng nghĩa là `live` | Bên nhận phải hiểu trường vắng |
 | Lịch sử "lần đầu thấy" | Không nói hạn | Quên khoá vắng từ trước đầu năm ngoái; trần 100 triệu khoá mỗi loại | Khoá cũ lại là "mới"; dội khoá làm một loại thành "chưa biết" |
 | `lookup` như bảng tra khác (ADR-0034) | Ai tìm được là dùng được | Đòi quyền mọi nguồn | Người bị giới hạn nguồn không dùng được |
 | Độ trễ luật | "Tới khoảng ba phút" (G3B-8) | Luật chờ mốc gom | Trong hạn đã chốt; gom đứng thì luật đứng |

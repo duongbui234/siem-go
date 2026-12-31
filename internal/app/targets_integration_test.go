@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/storage/chquery/chtest"
@@ -28,7 +29,8 @@ import (
 // integration riêng.
 //
 // Cùng tiến trình đó giữ luôn đường của chứng chỉ (LLD 10 mục 3.4): ingest và api ghi ba cổng vào siem.cert_status, và
-// jobs chạy việc certs trên đó.
+// jobs chạy việc certs trên đó. Việc dò lùi (ADR-0062) phải chạy được một lượt bằng đúng role của jobs: thiếu một quyền
+// đọc hay ghi thì nó không bao giờ có last_ok_at.
 func TestRun_RealTargetsStartAndStop(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
@@ -87,6 +89,7 @@ func TestRun_RealTargetsStartAndStop(t *testing.T) {
 		}
 	}
 	awaitCertificates(t, admin)
+	awaitJob(t, admin, detect.RetroJobName)
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run(-target=all) = %v, muốn nil", err)
@@ -114,6 +117,31 @@ func awaitCertificates(t *testing.T, admin logging.Secret) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("sau 30 giây: cổng đã ghi %q, việc certs đã chạy %v", ports, ran)
+		}
+	}
+}
+
+// awaitJob chờ tới khi việc nền name đã chạy xong một lượt không lỗi; quá 30 giây thì dừng bài, kèm lỗi gần nhất của nó.
+// Đọc bằng tài khoản quản trị.
+func awaitJob(t *testing.T, admin logging.Secret, name string) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), admin.Reveal())
+	if err != nil {
+		t.Fatalf("nối PostgreSQL: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		var ran bool
+		var lastError string
+		if err := conn.QueryRow(t.Context(), `SELECT coalesce(bool_or(last_ok_at IS NOT NULL), false), coalesce(max(last_error), '')
+			FROM siem.job_state WHERE job = $1`, name).Scan(&ran, &lastError); err != nil {
+			t.Fatalf("đọc trạng thái việc %s: %v", name, err)
+		}
+		if ran {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sau 30 giây việc %s chưa chạy xong lượt nào; lỗi gần nhất %q", name, lastError)
 		}
 	}
 }

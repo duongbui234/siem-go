@@ -4,6 +4,7 @@
 package alert
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -96,6 +97,16 @@ var ErrClosed = errors.New("alert is already closed")
 // đóng: kết luận chỉ được làm im những nguồn người kết luận đã xem.
 var ErrNewSources = errors.New("alert gained sources since it was read")
 
+// RunKind nói cảnh báo đến từ đường nào, cùng chữ với cột run_kind.
+type RunKind string
+
+// Hai đường. RunBackmatch là "phát hiện muộn" (ADR-0062): dò lùi tìm thấy trên log đã lưu sau khi danh sách xấu có mục
+// mới. Cảnh báo như vậy không nhập vào cảnh báo nào và không cảnh báo nào nhập vào nó.
+const (
+	RunLive      RunKind = "live"
+	RunBackmatch RunKind = "backmatch"
+)
+
 // Firing là kết quả của một cửa sổ cho một thực thể: đầu vào của Record. Mọi giá trị là giá trị
 // gốc; Record tự làm sạch bản lưu.
 type Firing struct {
@@ -132,6 +143,9 @@ type Firing struct {
 	// 3.7). Người gọi phải chắc mỗi sự kiện chỉ được đưa vào một lần, trong cùng giao dịch ghi dấu đã xử lý của nó:
 	// Record không tự biết, và đưa lại là đếm hai lần. Fresh không có nghĩa khi Additive.
 	Additive bool
+	// RunKind rỗng nghĩa là RunLive. Với RunBackmatch, Record không tìm cảnh báo để nhập vào: đích luôn là đúng mã của
+	// (luật, thực thể, WindowStart). Chỉ ghi lúc tạo cảnh báo.
+	RunKind RunKind
 }
 
 // Recount là số đếm trên cả quãng của một cảnh báo, đo ở kho sự kiện trước khi vào giao dịch ghi.
@@ -197,6 +211,8 @@ type Alert struct {
 	CountIncomplete bool
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	// RunKind là đường đã tạo cảnh báo; không đổi sau đó.
+	RunKind RunKind
 }
 
 // DB là phần của pgx mà Store cần; *pgxpool.Pool và pgx.Tx đều thoả. Nhận giao dịch để bộ chạy
@@ -226,8 +242,9 @@ func NewStore(db DB) *Store { return &Store{db: db} }
 const upsert = `
 INSERT INTO siem.alerts AS a (alert_id, rule_id, rule_version, rule_name, severity, rule_query,
     entity_fields, entity_values, entity_truncated, window_start, window_end,
-    event_count, first_event_time, last_event_time, source_ids, entity_hash, quiet_until, rule_author, rule_reference)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $20, $21)
+    event_count, first_event_time, last_event_time, source_ids, entity_hash, quiet_until, rule_author, rule_reference,
+    run_kind)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $20, $21, $22)
 ON CONFLICT (alert_id) DO UPDATE SET
     event_count      = CASE WHEN $19::boolean THEN a.event_count + excluded.event_count
                             ELSE greatest(a.event_count, excluded.event_count) END,
@@ -251,13 +268,16 @@ RETURNING old.alert_id IS NULL AS created, coalesce(old.status = 'acknowledged' 
 
 // Cảnh báo của một luật mà vài lần khớp có thể nhập vào: cái mang đúng mã của một cửa sổ, hay cùng thực thể và còn
 // trong quãng thời gian của chúng. Dòng tạo trước khi có entity_hash không có quiet_until, nên chỉ cửa sổ giao nhau.
+// Cảnh báo phát hiện muộn không lọt vào theo thực thể: cửa sổ của nó phủ hàng chục ngày mới tạo, nhập vào đó thì một
+// cuộc tấn công đang diễn ra bị giấu sau một chữ "muộn" (ADR-0062).
 const candidates = `
 SELECT alert_id, coalesce(entity_hash, ''), entity_fields, entity_values, window_start, window_end,
     coalesce(quiet_until, window_end), first_event_time, last_event_time, closed_at, coalesce(verdict, ''),
     coalesce(closed_sources, source_ids), source_ids
 FROM siem.alerts
 WHERE rule_id = $1 AND (alert_id = ANY ($2)
-    OR ((entity_hash = ANY ($3) OR entity_hash IS NULL) AND window_start < $4 AND coalesce(quiet_until, window_end) > $5))
+    OR (run_kind = 'live' AND (entity_hash = ANY ($3) OR entity_hash IS NULL)
+        AND window_start < $4 AND coalesce(quiet_until, window_end) > $5))
 ORDER BY window_start, alert_id`
 
 // Candidates đọc những cảnh báo mà firings, cùng một luật, có thể nhập vào; xếp theo (đầu cửa sổ, mã). lock khoá các
@@ -308,9 +328,10 @@ func (s *Store) Candidates(ctx context.Context, install uuid.UUID, firings []Fir
 	return out, nil
 }
 
-// Record ghi kết quả f của một cửa sổ: tạo cảnh báo, hay nhập vào cảnh báo mà Decide chọn (thời gian nguội). Trả mã
-// của cảnh báo đã nhận lần khớp. Gọi lại với cùng đối số, kể cả sau lỗi hay sau khi sập, cho cùng kết quả cuối, nên
-// người gọi được thử lại thoải mái.
+// Record ghi kết quả f của một cửa sổ: tạo cảnh báo, hay nhập vào cảnh báo mà Decide chọn (thời gian nguội). Lần khớp
+// phát hiện muộn (RunBackmatch) bỏ qua phép chọn đó. Trả mã của cảnh báo đã nhận lần khớp. Gọi lại với cùng đối số, kể
+// cả sau lỗi hay sau khi sập, cho cùng kết quả cuối, nên người gọi được thử lại thoải mái; lần khớp Additive là ngoại lệ,
+// xem trường đó.
 //
 // Người gọi phải xếp hàng các lần ghi của cùng một luật và đưa các cửa sổ theo thứ tự SortByWindow; jobs làm việc đó
 // bằng khoá trên dòng rule_state trong một giao dịch. Ngoài giao dịch, hai cửa sổ ghi cùng lúc có thể ra hai cảnh báo.
@@ -320,9 +341,12 @@ func (s *Store) Candidates(ctx context.Context, install uuid.UUID, firings []Fir
 // PostgreSQL từ chối.
 func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.AlertID, Outcome, error) {
 	id := ids.NewAlertID(install, f.RuleID, f.Entity, f.WindowStart)
-	open, err := s.Candidates(ctx, install, []Firing{f}, true)
-	if err != nil {
-		return id, 0, err
+	var open []Candidate
+	if f.RunKind != RunBackmatch {
+		var err error
+		if open, err = s.Candidates(ctx, install, []Firing{f}, true); err != nil {
+			return id, 0, err
+		}
 	}
 	target, merged, closed := id.String(), 0, false
 	if i := Decide(f, target, open); i >= 0 {
@@ -349,11 +373,12 @@ func (s *Store) Record(ctx context.Context, install uuid.UUID, f Firing) (ids.Al
 	hash := ids.EntityHash(f.Entity)
 
 	var created, returned bool
-	err = s.db.QueryRow(ctx, upsert,
+	err := s.db.QueryRow(ctx, upsert,
 		target, f.RuleID, f.RuleVersion, f.RuleName, f.Severity, f.RuleQuery,
 		fields, values, truncated, f.WindowStart, f.WindowEnd,
 		count, f.FirstEventTime, f.LastEventTime, slices.Compact(slices.Sorted(slices.Values(sources))),
 		hash[:], f.WindowEnd.Add(f.cooldown()), merged, f.Additive, f.RuleAuthor, f.RuleReference,
+		cmp.Or(f.RunKind, RunLive),
 	).Scan(&created, &returned)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -429,7 +454,7 @@ const columns = `alert_id, rule_id, rule_version, rule_name, severity, rule_quer
     entity_fields, entity_values, entity_truncated, window_start, window_end,
     event_count, first_event_time, last_event_time, source_ids,
     status, verdict, note, acknowledged_at, closed_at, merged_windows, coalesce(recount, 0), created_at, updated_at,
-    coalesce(acknowledged_by, ''), returned_sources, count_incomplete, rule_author, rule_reference`
+    coalesce(acknowledged_by, ''), returned_sources, count_incomplete, rule_author, rule_reference, run_kind`
 
 // inScope là điều kiện phạm vi nguồn (LLD 07 mục 3.3), đi cùng mọi câu đọc và đổi cảnh báo. Ba tham số của nó luôn là
 // $1, $2, $3 của câu và do scoped điền: được xem mọi nguồn, các nguồn bị loại khỏi "mọi nguồn", và danh sách nguồn. Đứng
@@ -552,7 +577,7 @@ func scanAlert(row pgx.CollectableRow) (Alert, error) {
 		&fields, &values, &a.EntityTruncated, &a.WindowStart, &a.WindowEnd,
 		&a.EventCount, &a.FirstEventTime, &a.LastEventTime, &a.SourceIDs,
 		&a.Status, &verdict, &a.Note, &acknowledged, &closedAt, &a.MergedWindows, &a.Recount, &a.CreatedAt, &a.UpdatedAt,
-		&a.AcknowledgedBy, &a.ReturnedSources, &a.CountIncomplete, &a.RuleAuthor, &a.RuleReference)
+		&a.AcknowledgedBy, &a.ReturnedSources, &a.CountIncomplete, &a.RuleAuthor, &a.RuleReference, &a.RunKind)
 	if err != nil {
 		return Alert{}, err
 	}

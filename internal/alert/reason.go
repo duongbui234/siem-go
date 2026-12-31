@@ -41,6 +41,11 @@ func (a Alert) reason(at func(time.Time) string) string {
 	if a.MergedWindows > 0 {
 		window += " và " + strconv.Itoa(a.MergedWindows) + " cửa sổ khác cũng khớp"
 	}
+	// Cảnh báo phát hiện muộn có "cửa sổ" là quãng từ lúc bản danh sách được tạo tới lúc dò, không chứa sự kiện nào của
+	// nó (ADR-0062). Nói "trong cửa sổ" ở đó là nói sai; câu nói thẳng nó đến từ đâu.
+	if a.RunKind == RunBackmatch {
+		window = "phát hiện muộn khi dò lại log đã lưu theo danh sách cập nhật lúc " + at(a.WindowStart)
+	}
 	sources := strings.Join(a.SourceIDs, ", ")
 	// Người đọc một cảnh báo "mới" từng được nhận cần biết vì sao nó quay lại (ADR-0047). Nhận lại rồi thì thôi nói.
 	if a.Status == StatusNew && len(a.ReturnedSources) > 0 {

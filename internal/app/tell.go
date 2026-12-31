@@ -56,6 +56,9 @@ func TellAlerts(ctx context.Context, tx pgx.Tx, changed []alert.Alert) error {
 			Events: a.EventCount, First: a.FirstEventTime, Last: a.LastEventTime, Sources: a.SourceIDs,
 			CountIncomplete: a.CountIncomplete,
 		}
+		if a.RunKind == alert.RunBackmatch {
+			out[i].RunKind = notify.Backmatch
+		}
 		if len(a.ReturnedSources) > 0 {
 			out[i].Added, out[i].AcknowledgedBy = a.ReturnedSources, a.AcknowledgedBy
 		}

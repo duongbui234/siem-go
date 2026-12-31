@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/duongbui234/siem-go/internal/alert"
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/platform/localtime"
@@ -79,6 +80,7 @@ type profileData struct {
 // profileAlert là một dòng cảnh báo trên hồ sơ, mọi ô đã thành chữ.
 type profileAlert struct {
 	ID, Severity, At, Rule, Status, Count string
+	Late                                  bool // phát hiện muộn (ADR-0062)
 }
 
 // profilePage là GET /profiles/{kind}?v=…: cảnh báo của thực thể rồi các ô số.
@@ -194,7 +196,7 @@ func (s *Site) profileAlerts(ctx context.Context, who auth.Principal, kind profi
 	for _, a := range alerts {
 		row := profileAlert{
 			ID: a.ID, Severity: severityLabel(a.Severity), At: localtime.Format(a.CreatedAt, zone), Rule: a.RuleName,
-			Count: strconv.FormatInt(a.EventCount, 10),
+			Count: strconv.FormatInt(a.EventCount, 10), Late: a.RunKind == alert.RunBackmatch,
 		}
 		for _, tab := range tabNames {
 			if tab.status == a.Status {

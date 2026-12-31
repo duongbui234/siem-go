@@ -234,7 +234,7 @@ Cột thứ nhất là "tín hiệu mới", cột thứ hai là "vừa chuyển 
 
 Một lượt ghi tín hiệu có hạn 20 giây, chạy khi quyền chạy vẫn đang được gia hạn, và chỉ bắt đầu sau khi hàng đợi `events.norm` đã đo được lần đầu. Hỏng thì mốc đứng yên, `rule_state.last_error` là `kafka-full` (hàng đợi đóng ở 90%) hay `kafka-unavailable`, và lượt kế chạy sau `min(every, 1 phút)`.
 
-Không trả dòng nào nghĩa là không có gì mới. `jobs` xoá dòng có `window_end` quá 8 ngày: cửa sổ cũ hơn 96 giờ không được tính lại.
+Không trả dòng nào nghĩa là không có gì mới. `jobs` xoá dòng có `window_end` và `created_at` đều quá 32 ngày: cửa sổ cũ hơn 96 giờ không được tính lại, nhưng dò lùi (ADR-0062, LLD 14 mục 3.6) nhìn lại 30 ngày và cần biết sự kiện nào đã báo.
 
 **Phạm vi nguồn.** `source_id` của tín hiệu luôn là `findings`, nên người bị giới hạn nguồn được xét theo `origin_source_ids`, trong SQL **và** lúc kiểm lại ở Go (`query.Sources.Allows` nhận thêm tập nguồn gốc):
 
@@ -653,7 +653,7 @@ ClickHouse, migration `0007`: `ALTER TABLE ${db}.events ADD COLUMN IF NOT EXISTS
 | Điều kiện / lý do | 4 KiB / 3–500 ký tự | 400 |
 | Hạn ngoại lệ | 366 ngày | 400 |
 | Thử trên dữ liệu cũ | 30 ngày, 5 phút, 200.000 lần khớp (thực thể × cửa sổ) | 400, `partial` |
-| `rule_signals` | 8 ngày | `jobs` xoá |
+| `rule_signals` | 32 ngày | `jobs` xoá |
 
 Một lần chạy `do-mat-khau` ở 1.000 sự kiện mỗi giây khoảng 1 giây (mục 3.0). Tối đa 4 luật chạy cùng lúc, nên 200 luật cỡ đó chu kỳ 1 phút không kịp: ticket 34 đo lại với bộ luật đi kèm và ghi số; luật trễ đã hiện ở `rule status` và báo động.
 

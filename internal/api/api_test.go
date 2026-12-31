@@ -269,7 +269,7 @@ func goldenAlerts() []alert.Alert {
 			Entity:      []ids.EntityField{{Name: "src_endpoint.ip", Value: "45.9.1.2"}},
 			WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0),
 			EventCount: 31, FirstEventTime: at(16, 1, 0, 0), LastEventTime: at(16, 1, 20, 0),
-			SourceIDs: []string{"bastion"}, Status: alert.StatusNew, CountIncomplete: true,
+			SourceIDs: []string{"bastion"}, Status: alert.StatusNew, CountIncomplete: true, RunKind: alert.RunLive,
 			CreatedAt: at(16, 2, 5, 120), UpdatedAt: at(16, 2, 5, 120),
 		},
 		{
@@ -277,7 +277,7 @@ func goldenAlerts() []alert.Alert {
 			Entity:          []ids.EntityField{{Name: "user.name", Value: "root"}, {Name: "src_endpoint.ip", Value: ""}},
 			EntityTruncated: true, WindowStart: at(16, 0, 0, 0), WindowEnd: at(16, 5, 0, 0), EventCount: 1,
 			FirstEventTime: at(16, 0, 1, 0), LastEventTime: at(16, 0, 1, 0), SourceIDs: []string{"a", "b"},
-			Status: alert.StatusClosed, Verdict: alert.FalsePositive, Note: "máy quét của mình",
+			Status: alert.StatusClosed, Verdict: alert.FalsePositive, Note: "máy quét của mình", RunKind: alert.RunBackmatch,
 			AcknowledgedAt: at(16, 10, 0, 0), ClosedAt: at(16, 20, 0, 0),
 			CreatedAt: at(16, 2, 0, 0), UpdatedAt: at(16, 20, 0, 0),
 		},

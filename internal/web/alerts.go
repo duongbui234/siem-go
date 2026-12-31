@@ -93,6 +93,7 @@ type listRow struct {
 	Severity, At, Rule, Count, Sources string
 	Entity                             []entityRef
 	Truncated                          bool // một giá trị thực thể đã bị cắt lúc lưu
+	Late                               bool // phát hiện muộn: dò lùi tìm ra trên log đã lưu (ADR-0062)
 }
 
 // readList đọc số đếm và một trang cảnh báo trong phạm vi của who. Hỏi dư một dòng để biết còn trang sau mà không cần
@@ -143,7 +144,7 @@ func toRow(a alert.Alert, zone *time.Location, profiles bool) listRow {
 	return listRow{
 		ID: a.ID, Severity: severityLabel(a.Severity), At: localtime.Format(a.CreatedAt, zone), Rule: a.RuleName,
 		Entity: entityRefs(a, profiles), Truncated: a.EntityTruncated,
-		Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "),
+		Count: strconv.FormatInt(a.EventCount, 10), Sources: strings.Join(a.SourceIDs, ", "), Late: a.RunKind == alert.RunBackmatch,
 	}
 }
 

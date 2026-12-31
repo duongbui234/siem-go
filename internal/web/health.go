@@ -49,6 +49,9 @@ type healthData struct {
 	ReconcileAt string
 	Reconcile   []factRow
 
+	RetroAt string
+	Retro   []factRow // rỗng thì không có mục
+
 	DiskAt string
 	Disk   []factRow
 
@@ -178,6 +181,13 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 			{"Đã khớp mọi thứ chốt trước", at(r.Verified)},
 			{"Thiếu không lý do", fmt.Sprint(r.Missing)},
 			{"Thiếu có lý do", fmt.Sprint(r.Excused)},
+		}
+	}
+
+	if len(v.Retro) > 0 {
+		data.RetroAt = asOf(v.RetroJob)
+		for _, r := range v.Retro {
+			data.Retro = append(data.Retro, factRow{r.Table, retroProgress(r)})
 		}
 	}
 
@@ -432,3 +442,25 @@ func dependencyRow(name string, d api.HealthDependency, at func(time.Time) strin
 
 // gigabytes viết n byte theo GB thập phân, cùng đơn vị với sự cố đĩa.
 func gigabytes(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }
+
+// retroWaiting nói vì sao một lượt dò lùi đang đứng, theo api.HealthRetro.Waiting.
+var retroWaiting = map[string]string{
+	"version": "chờ matcher dùng bản mới",
+	"rule":    "chưa luật tức thời nào đang bật tra bảng này",
+	"lane":    "đang nhường luật theo lịch bị trễ",
+}
+
+// retroProgress viết tiến độ một lượt dò lùi thành một câu: "ngày 3/30, luật 1/2", kèm lý do khi đang đứng.
+func retroProgress(r api.HealthRetro) string {
+	var parts []string
+	if r.Rules > 0 {
+		parts = append(parts, fmt.Sprintf("ngày %d/%d, luật %d/%d", r.Day, r.Days, r.Rule, r.Rules))
+	}
+	if why := retroWaiting[r.Waiting]; why != "" {
+		parts = append(parts, why)
+	}
+	if len(parts) == 0 {
+		return "đang làm nốt" // đã hết bước, chờ lượt sau đóng
+	}
+	return strings.Join(parts, "; ")
+}

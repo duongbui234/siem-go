@@ -958,13 +958,16 @@ type alertJSON struct {
 	WindowEnd       string         `json:"window_end"`
 	EventCount      int64          `json:"event_count"`
 	CountIncomplete bool           `json:"count_incomplete"`
-	FirstEventTime  string         `json:"first_event_time"`
-	LastEventTime   string         `json:"last_event_time"`
-	SourceIDs       []string       `json:"source_ids"`
-	CreatedAt       string         `json:"created_at"`
-	UpdatedAt       string         `json:"updated_at"`
-	AcknowledgedAt  *string        `json:"acknowledged_at"` // null khi chưa nhận
-	ClosedAt        *string        `json:"closed_at"`       // null khi chưa đóng
+	// RunKind là đường đã tạo cảnh báo: "live" hay "backmatch" (phát hiện muộn, ADR-0062). Luôn có mặt, để máy đọc không
+	// phải đoán nghĩa của một trường vắng.
+	RunKind        alert.RunKind `json:"run_kind"`
+	FirstEventTime string        `json:"first_event_time"`
+	LastEventTime  string        `json:"last_event_time"`
+	SourceIDs      []string      `json:"source_ids"`
+	CreatedAt      string        `json:"created_at"`
+	UpdatedAt      string        `json:"updated_at"`
+	AcknowledgedAt *string       `json:"acknowledged_at"` // null khi chưa nhận
+	ClosedAt       *string       `json:"closed_at"`       // null khi chưa đóng
 }
 
 // alertDetailJSON là thân của GET /v1/alerts/{id}: mọi trường của danh sách, thêm câu luật và lý
@@ -1004,7 +1007,7 @@ func toJSON(a alert.Alert) alertJSON {
 		Severity: a.Severity.String(), Status: a.Status, Verdict: verdict, Note: a.Note,
 		Entity: entity, EntityTruncated: a.EntityTruncated,
 		WindowStart: at(a.WindowStart), WindowEnd: at(a.WindowEnd),
-		EventCount: a.EventCount, CountIncomplete: a.CountIncomplete, FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
+		EventCount: a.EventCount, CountIncomplete: a.CountIncomplete, RunKind: a.RunKind, FirstEventTime: at(a.FirstEventTime), LastEventTime: at(a.LastEventTime),
 		// append vào slice rỗng: nil thành [] chứ không thành null.
 		SourceIDs: append([]string{}, a.SourceIDs...),
 		CreatedAt: at(a.CreatedAt), UpdatedAt: at(a.UpdatedAt),

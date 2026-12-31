@@ -10,7 +10,7 @@
 <pre class="copy">{{.}}</pre>
 {{- end}}
 <p><a href="{{.List}}">← Danh sách</a></p>
-<p class="summary">{{.Severity}} · <strong>{{.Status}}</strong></p>
+<p class="summary">{{.Severity}} · <strong>{{.Status}}</strong>{{if .Late}} · <strong>phát hiện muộn</strong>{{end}}</p>
 <h2>Vì sao</h2>
 <p class="reason">{{.Reason}}</p>
 {{- with .Guide}}

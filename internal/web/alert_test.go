@@ -651,3 +651,31 @@ func TestReason_ShowsOffset(t *testing.T) {
 		}
 	}
 }
+
+// TestWeb_BackmatchLabel: cảnh báo phát hiện muộn mang nhãn ở danh sách và chi tiết, và chi tiết nói câu "Xem sự kiện"
+// dùng danh sách hiện tại (ADR-0062). Cảnh báo thường không có chữ nào trong đó.
+func TestWeb_BackmatchLabel(t *testing.T) {
+	t.Parallel()
+	for name, kind := range map[string]alert.RunKind{"phát hiện muộn": alert.RunBackmatch, "thường": alert.RunLive} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := bruteForce()
+			a.RunKind = kind
+			late := kind == alert.RunBackmatch
+			h := newDetail(t, a, analyst()).h
+			for _, path := range []string{"/alerts/" + a.ID, "/alerts"} {
+				code, doc, body := page(t, h, path)
+				if code != http.StatusOK {
+					t.Fatalf("%s = %d %s", path, code, body)
+				}
+				if shown := mainText(doc); strings.Contains(shown, "phát hiện muộn") != late {
+					t.Errorf("%s: nhãn hiện = %v, muốn %v: %s", path, !late, late, shown)
+				}
+			}
+			_, doc, _ := page(t, h, "/alerts/"+a.ID)
+			if strings.Contains(mainText(doc), "danh sách hiện tại") != late {
+				t.Errorf("lời ghi về danh sách hiện = %v, muốn %v", !late, late)
+			}
+		})
+	}
+}

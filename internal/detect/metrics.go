@@ -18,6 +18,13 @@ const (
 	resultPanic     = "panic"      // lần chạy panic, đã bắt được
 )
 
+// Các giá trị của nhãn outcome ở siem_retro_steps_total (LLD 14 mục 7).
+const (
+	retroOK      = "ok"
+	retroSkipped = "skipped" // luật bị gỡ, tắt hay không còn chạy được giữa chừng
+	retroLimited = "limit"   // đã chạm trần: phần cũ nhất của ngày thành khoảng hở
+)
+
 // Metrics là các số đo của target jobs. Mọi trường an toàn khi ghi đồng thời.
 type Metrics struct {
 	markAge  *prometheus.GaugeVec
@@ -28,6 +35,11 @@ type Metrics struct {
 	stores   *prometheus.CounterVec
 	disabled *prometheus.GaugeVec
 	signals  *prometheus.CounterVec
+
+	retroSteps   *prometheus.CounterVec
+	retroEvents  prometheus.Counter
+	retroAlerts  prometheus.Counter
+	retroPending prometheus.Gauge
 }
 
 // NewMetrics tạo các số đo và đăng ký vào reg; reg nil thì không đăng ký, cho người không cần đọc
@@ -69,12 +81,31 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "siem_rule_signals_total",
 			Help: "New rule matches written to the event store as findings.",
 		}, []string{"rule", "suppressed"}),
+		retroSteps: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_retro_steps_total",
+			Help: "Retro-match steps (one rule over one day) committed by this process, by outcome.",
+		}, []string{"outcome"}),
+		retroEvents: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_retro_events_total",
+			Help: "Stored events that retro-match found and no earlier run had reported.",
+		}),
+		retroAlerts: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_retro_alerts_total",
+			Help: "Late-detection alerts created by retro-match.",
+		}),
+		retroPending: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "siem_retro_pending_steps",
+			Help: "Retro-match steps still to run for the list versions being scanned.",
+		}),
 	}
 	if reg == nil {
 		return m, nil
 	}
 	var errs []error
-	for _, c := range []prometheus.Collector{m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores, m.disabled, m.signals} {
+	for _, c := range []prometheus.Collector{
+		m.markAge, m.runs, m.duration, m.alerts, m.gaps, m.stores, m.disabled, m.signals,
+		m.retroSteps, m.retroEvents, m.retroAlerts, m.retroPending,
+	} {
 		errs = append(errs, reg.Register(c))
 	}
 	if err := errors.Join(errs...); err != nil {

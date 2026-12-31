@@ -135,3 +135,19 @@ func TestReason_Recount_TD16(t *testing.T) {
 		t.Errorf("số lúc kêu bị đổi: %s", got)
 	}
 }
+
+// TestReason_Backmatch: cảnh báo phát hiện muộn không nói "trong cửa sổ": cửa sổ của nó là quãng từ lúc danh sách đổi
+// tới lúc dò, không chứa sự kiện nào của nó (ADR-0062). Câu nói đúng nó đến từ đâu.
+func TestReason_Backmatch(t *testing.T) {
+	t.Parallel()
+	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC) }
+	a := alert.Alert{
+		RuleName: "r", RuleVersion: 1, RuleQuery: "q", EventCount: 3, SourceIDs: []string{"a"}, RunKind: alert.RunBackmatch,
+		WindowStart: at(31, 2), WindowEnd: at(31, 3), FirstEventTime: at(28, 9), LastEventTime: at(28, 9),
+	}
+	got := a.Reason()
+	want := "phát hiện muộn khi dò lại log đã lưu theo danh sách cập nhật lúc 2026-12-31T02:00:00Z, từ nguồn a."
+	if !strings.Contains(got, want) || strings.Contains(got, "trong cửa sổ") {
+		t.Errorf("Reason: %s", got)
+	}
+}

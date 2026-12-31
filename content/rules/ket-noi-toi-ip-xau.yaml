@@ -1,0 +1,40 @@
+# Một kết nối đi tới địa chỉ nằm trong bảng ip_xau, tức danh sách tải đang bật. Đây là nửa còn lại của
+# ket-noi-ip-xau (chỉ xét địa chỉ nguồn): máy bên trong tự gọi ra một dải bị chiếm hay do tội phạm thuê là dấu hiệu
+# đáng ngại hơn một lần bị dò từ ngoài vào. Cũng là luật để dò lùi tìm theo địa chỉ đích khi danh sách có mục mới
+# (ADR-0062). Chưa bật danh sách nào thì luật không khớp gì. Chế độ thử: chưa đo mức kêu nhầm ở bản cài thật.
+# Thực thể là máy gọi đi: người trực cần biết máy nào phải xem, còn đích thì có trong sự kiện.
+id: ket-noi-toi-ip-xau
+version: 1
+name: Kết nối tới địa chỉ nằm trong danh sách xấu
+author: siem-go
+license: MIT
+severity: high
+mode: record
+kind: realtime
+entity: [src_endpoint.ip]
+requires: [src_endpoint.ip, dst_endpoint.ip]
+cooldown: 60m
+technique: [T1071, T1041]
+ignore_when: 'Kết nối đã bị tường lửa chặn và máy gọi đi là máy quét hay máy phân tích mã độc của mình.'
+suspicious_when: 'Kết nối được cho qua, lặp lại đều đặn, hay gửi ra nhiều hơn nhận về.'
+query: |
+  dst_endpoint.ip=* | lookup ip_xau dst_endpoint.ip as xau | where xau.nguon=*
+test_tables:
+  ip_xau: |
+    dia_chi,nguon,ngay_them
+    45.9.1.0/24,spamhaus_drop,2026-12-30
+tests:
+  - match:
+      parser: cef
+      raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000000 src=10.0.0.5 spt=51515 dst=45.9.1.2 dpt=443 proto=TCP act=allow'
+  - match:
+      parser: cef
+      raw: 'CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=1798600000100 src=10.0.0.6 spt=51516 dst=45.9.1.7 dpt=4444 proto=TCP act=deny'
+  # Địa chỉ xấu ở phía nguồn là việc của ket-noi-ip-xau.
+  - no_match:
+      parser: cef
+      raw: 'CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=1798600000200 src=45.9.1.2 spt=51517 dst=10.0.0.5 dpt=23 proto=TCP act=deny'
+  # Ngay ngoài dải /24.
+  - no_match:
+      parser: cef
+      raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000300 src=10.0.0.5 spt=51518 dst=45.9.2.1 dpt=443 proto=TCP act=allow'

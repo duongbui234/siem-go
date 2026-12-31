@@ -215,7 +215,7 @@ func TestRule_SignalsBlocked_INV06(t *testing.T) {
 }
 
 // Một cửa sổ đang mở được tính nhiều lần nhưng tín hiệu chỉ được ghi lại khi số đếm gấp đôi lần ghi trước; dòng nhớ của
-// cửa sổ quá 8 ngày được dọn.
+// cửa sổ quá 32 ngày được dọn, còn dòng trong 30 ngày mà dò lùi nhìn lại thì giữ nguyên (ADR-0062).
 func TestSignals_RewriteWhenDoubled(t *testing.T) {
 	t.Parallel()
 	admin, cfg := database(t)
@@ -267,11 +267,15 @@ func TestSignals_RewriteWhenDoubled(t *testing.T) {
 	}
 	// Khoảng đã cũ mà dấu mới ghi là sự kiện tới muộn của luật tức thời: dấu còn phải giữ, để đọc lại lô đó không cộng
 	// thêm vào cảnh báo (INV-05).
-	exec(t, admin, `UPDATE siem.rule_signals SET window_end = now() - interval '9 days'`)
+	exec(t, admin, `UPDATE siem.rule_signals SET window_end = now() - interval '33 days'`)
 	if rows := clean(); rows == 0 {
 		t.Error("dấu vừa ghi bị dọn chỉ vì khoảng của nó đã cũ")
 	}
-	exec(t, admin, `UPDATE siem.rule_signals SET created_at = now() - interval '9 days'`)
+	exec(t, admin, `UPDATE siem.rule_signals SET created_at = now() - interval '31 days'`)
+	if rows := clean(); rows == 0 {
+		t.Error("dấu còn trong tầm dò lùi đã bị dọn: sự kiện đã báo sẽ bị báo muộn lần nữa")
+	}
+	exec(t, admin, `UPDATE siem.rule_signals SET created_at = now() - interval '33 days'`)
 	if rows := clean(); rows != 0 {
 		t.Errorf("còn %d dòng rule_signals quá hạn", rows)
 	}

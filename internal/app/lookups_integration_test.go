@@ -24,6 +24,7 @@ import (
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/match"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -44,14 +45,16 @@ type lookupWorld struct {
 	store     *lookup.Store
 	tables    func(context.Context, []string) (query.Tables, error)
 	warehouse lookupWarehouse
-	base      time.Time // giờ của sự kiện mới nhất
+	base      time.Time        // giờ của sự kiện mới nhất
+	pg        logging.Secret   // DSN quản trị của database PostgreSQL, cho bài cần đăng nhập bằng role dịch vụ
+	identity  install.Identity // danh tính bản cài đã ghi vào database
 }
 
 // newLookupWorld dựng hai database trống cùng kết nối ghi bản bảng tra; mọi thứ được đóng khi bài xong.
 func newLookupWorld(t *testing.T) *lookupWorld {
 	t.Helper()
 	pg := testkit.MigratedPostgres(t)
-	testkit.InstallPostgres(t, pg)
+	identity := testkit.InstallPostgres(t, pg)
 	conn, err := pgx.Connect(t.Context(), pg.Reveal())
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +70,7 @@ func newLookupWorld(t *testing.T) *lookupWorld {
 	}
 	w := &lookupWorld{
 		conn: conn, database: chtest.Database(t), store: lookup.NewStore(conn, shipped), tables: tables,
-		base: time.Now().UTC().Truncate(time.Second).Add(-time.Hour),
+		base: time.Now().UTC().Truncate(time.Second).Add(-time.Hour), pg: pg, identity: identity,
 	}
 	w.warehouse = w.openWarehouse(t, chtest.Config(w.database, "siem_lookup_writer"), chtest.Password)
 	return w
@@ -166,7 +169,8 @@ func (w *lookupWorld) insert(t *testing.T, events []*eventv1.NormalizedEvent) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ins.Close() }()
-	if err := ins.Insert(t.Context(), row.Table, "lookups", row.Columns(rows)); err != nil {
+	// Token gộp trùng theo sự kiện đầu của đợt: bài ghi nhiều đợt thì token chung làm ClickHouse bỏ mọi đợt sau đợt đầu.
+	if err := ins.Insert(t.Context(), row.Table, fmt.Sprintf("lookups-%x", events[0].GetEventId()), row.Columns(rows)); err != nil {
 		t.Fatal(err)
 	}
 }

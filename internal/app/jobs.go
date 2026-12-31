@@ -191,6 +191,12 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 		return fail(err)
 	}
 	s.closer.add(func() error { return s.rules.Close(context.WithoutCancel(ctx)) })
+	// Dò lùi đọc kho bằng một luồng, để một lượt quét nhiều ngày không lấy nhân của luật theo lịch và câu tìm.
+	retroTables, err := newRetroLists(pool)
+	if err != nil {
+		return fail(err)
+	}
+	background = append(background, s.rules.Retro(events.Background(), retroTables).Job())
 	s.alerts, err = newAlertReader(alertReaderConfig{
 		Kafka: d.Kafka("jobs"), Group: d.Group(alertGroup), Topic: d.Topics.Alert, Gate: d.Gate("jobs"),
 		Apply: s.rules.Realtime(), Inspector: insp, Metrics: d.Metrics, Log: d.Logger,
@@ -252,8 +258,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	}
 	issues, err := monitor.New(monitor.Config{
 		DB: pool, Jobs: jobNames(background), Log: d.Logger,
-		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName, coverage.JobName},
-		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName},
+		OnStore: []string{retention.CheckJob, reconcile.JobName, reconcile.DuplicateJobName, archive.JobName, monitor.DiskJobName, monitor.SourceJobName, monitor.FormatJobName, coverage.JobName, detect.RetroJobName},
+		OnKafka: []string{reconcile.JobName, monitor.StoreJobName, monitor.SourceJobName, rawDLQCheckName, detect.MatcherCheckName, detect.RetroJobName},
 		Tell:    TellIssues,
 		// Khai hay không khai bản lưu thì con số cũng vô hại: không có archive-late thì không có gì để che.
 		ArchiveEvery: cmp.Or(d.Config.Archive.Every, archive.DefaultEvery),

@@ -166,7 +166,7 @@ Consumer group `alerts`; lô tới 500 bản ghi; nhiều bản `jobs` chia part
 4. Một giao dịch PostgreSQL cho mỗi luật: khoá dòng `rule_state` của luật (tạo nếu chưa có) để hai bản `jobs` không ghi chen nhau; ghi `rule_signals` (biết cái nào **mới**); với từng (thực thể, khoảng gộp) cộng **số tín hiệu mới** vào cảnh báo (khác luật theo lịch, vốn đếm lại cả cửa sổ trong kho: ở đây kho có thể chưa nhận sự kiện); thời gian nguội và chế độ như luật theo lịch (khoảng kết thúc trước `mode_since` không kêu); đưa tin vào hộp thư chờ cùng giao dịch. Lần khớp chỉ bị coi là chặn khi mọi tín hiệu **mới trong lô** của nó bị chặn; luật theo lịch xét cả cửa sổ.
 5. Commit offset, chỉ khi mọi luật trong lô đã ghi xong. Chết giữa 3 và 5 thì đọc lại: tín hiệu ghi lại cùng mã, cùng phiên bản (kho giữ một), cảnh báo không cộng thêm vì tín hiệu không còn mới.
 
-Vì dấu trong `rule_signals` là thứ chặn đếm đôi, việc dọn chỉ xoá dòng mà **cả** `window_end` lẫn `created_at` đã cũ hơn 8 ngày: sự kiện của luật tức thời có thể mang giờ rất cũ, xoá theo `window_end` thôi thì đọc lại sẽ cộng thêm lần nữa.
+Vì dấu trong `rule_signals` là thứ chặn đếm đôi, việc dọn chỉ xoá dòng mà **cả** `window_end` lẫn `created_at` đã cũ hơn 32 ngày (8 ngày trước ADR-0062; dò lùi ở LLD 14 mục 3.6 cần 30): sự kiện của luật tức thời có thể mang giờ rất cũ, xoá theo `window_end` thôi thì đọc lại sẽ cộng thêm lần nữa.
 
 Một lỗi lặp lại mãi của một luật (không phải hạ tầng) giữ cả lô không commit: không mất gì, nhưng tín hiệu của luật khác ở cùng partition cũng chờ (TD-89). Sự cố `alerts-stuck` (mục 3.8) là chỗ thấy việc đó.
 

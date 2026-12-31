@@ -21,7 +21,7 @@
 <thead><tr><th>Mức</th><th>Lúc</th><th>Luật</th><th>Trạng thái</th><th>Số</th></tr></thead>
 <tbody>
 {{- range .Alerts}}
-<tr><td>{{.Severity}}</td><td>{{.At}}</td><td><a href="/alerts/{{.ID}}">{{.Rule}}</a></td><td>{{.Status}}</td><td>{{.Count}}</td></tr>
+<tr><td>{{.Severity}}</td><td>{{.At}}</td><td><a href="/alerts/{{.ID}}">{{.Rule}}</a>{{if .Late}} <span class="asof">phát hiện muộn</span>{{end}}</td><td>{{.Status}}</td><td>{{.Count}}</td></tr>
 {{- end}}
 </tbody>
 </table>

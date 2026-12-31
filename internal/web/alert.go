@@ -66,6 +66,7 @@ type detailData struct {
 	Entity                   []entityRef
 	Truncated                bool
 	Incomplete               bool // số sự kiện có thể thiếu vì luật chạm trần tín hiệu (ADR-0055)
+	Late                     bool // phát hiện muộn: dò lùi tìm ra trên log đã lưu (ADR-0062)
 	First, Last, Created     string
 	Acknowledged             string // rỗng khi chưa nhận
 	Closed, Verdict, Note    string // Closed rỗng khi chưa đóng
@@ -88,6 +89,9 @@ type ruleGuide struct {
 	Version                    int32  // phiên bản hai câu được đọc ra, khi nó khác phiên bản đã dựng cảnh báo; 0 là trùng
 	Unknown                    string // vì sao không đọc được luật
 }
+
+// lateSearch là câu đi cùng nút "Xem sự kiện" của một cảnh báo phát hiện muộn.
+const lateSearch = "Câu tìm dùng danh sách hiện tại, không phải bản lúc dò: mục đã rời danh sách thì sự kiện của nó không còn hiện."
 
 // guideNotRead là câu hiện khi không đọc được luật để lấy lời dặn.
 const guideNotRead = "Không đọc được luật để hiện lời dặn."
@@ -188,7 +192,7 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 		Severity: severityLabel(a.Severity), Reason: a.ReasonIn(zone),
 		Rule: a.RuleName, Version: a.RuleVersion, Sources: strings.Join(a.SourceIDs, ", "),
 		Author: a.RuleAuthor, Reference: a.RuleReference,
-		Count: strconv.FormatInt(a.EventCount, 10), Entity: entityRefs(a, who.Allows(auth.EventsSearch)), Truncated: a.EntityTruncated, Incomplete: a.CountIncomplete,
+		Count: strconv.FormatInt(a.EventCount, 10), Entity: entityRefs(a, who.Allows(auth.EventsSearch)), Truncated: a.EntityTruncated, Incomplete: a.CountIncomplete, Late: a.RunKind == alert.RunBackmatch,
 		First: at(a.FirstEventTime), Last: at(a.LastEventTime), Created: at(a.CreatedAt),
 		Acknowledged: at(a.AcknowledgedAt), Closed: at(a.ClosedAt), Note: a.Note, ClosedBy: closedBy,
 		Query: a.RuleQuery,
@@ -201,6 +205,11 @@ func detail(a alert.Alert, closedBy string, who auth.Principal, tried attempt) d
 			d.EventNotes = []string{noQuery}
 		} else {
 			d.CanSearch, d.EventNotes = true, notes
+			// Câu tìm bind danh sách lúc bấm, còn cảnh báo được dựng theo bản lúc dò: mục đã rời danh sách thì câu không
+			// còn ra sự kiện nữa. Nói trước để người trực không tưởng log đã mất.
+			if d.Late {
+				d.EventNotes = append(d.EventNotes, lateSearch)
+			}
 		}
 	}
 	for _, t := range tabNames {

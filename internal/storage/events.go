@@ -26,6 +26,25 @@ type Events struct {
 	marks   Marks // nil: câu gom luôn bỏ trùng cả khoảng
 	// noEvidence: bằng chứng của mỗi nhóm chỉ còn số sự kiện. Xem ForSearch.
 	noEvidence bool
+	// oneThread: câu quét chạy bằng một luồng của kho. Xem Background.
+	oneThread bool
+}
+
+// Trần thời gian của một câu quét nền, ở máy chủ và ở phía gọi. Một luồng quét một ngày lâu hơn câu tương tác nhiều, và
+// chạm trần ở đây nghĩa là dò lùi bỏ ngày đó thành khoảng hở; 60 là mức cao nhất tài khoản đọc được xin
+// (migrations/clickhouse/accounts.sql). Phía gọi chờ lâu hơn một chút để nhận được lỗi có tên của máy chủ.
+const (
+	backgroundSeconds = 60
+	backgroundTimeout = (backgroundSeconds + 10) * time.Second
+)
+
+// Background trả một Events dùng chung client cho việc chạy nền (dò lùi, ADR-0062): mỗi câu quét chỉ dùng một luồng của
+// kho, nên một lượt quét nhiều ngày không chiếm hết nhân của máy mà luật theo lịch và câu tìm đang cần. Chậm hơn là cái
+// giá đã nhận, nên câu được trần thời gian dài hơn. Chỉ đổi Scan; dùng được từ nhiều goroutine như e.
+func (e *Events) Background() *Events {
+	out := *e
+	out.oneThread, out.timeout = true, backgroundTimeout
+	return &out
 }
 
 // NewEvents dùng client đã mở; người gọi giữ quyền đóng nó.
@@ -250,12 +269,12 @@ func (r *rowReader) row() query.Row {
 func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row, error] {
 	return func(yield func(query.Row, error) bool) {
 		ctx, cancel := context.WithTimeout(ctx, e.timeout)
-		sql, params := scanSQL(p)
+		sql, params := e.scanStatement(p)
 		rows, err := e.client.Query(ctx, sql, params)
 		if len(p.Lookups) > 0 && chquery.MissingDictionary(err) {
 			// Kho chưa có bản của bảng (vừa nâng cấp, khôi phục): đọc rộng hơn, Go tra bằng bản đã gắn.
 			p.Lookups, p.Where = nil, nil
-			sql, params = scanSQL(p)
+			sql, params = e.scanStatement(p)
 			rows, err = e.client.Query(ctx, sql, params)
 		}
 		if err != nil {
@@ -293,6 +312,16 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 			yield(query.Row{}, readError(err))
 		}
 	}
+}
+
+// scanStatement là scanSQL cộng phần riêng của e. scanSQL kết thúc bằng mệnh đề SETTINGS, nên cài đặt thêm vào chỉ việc
+// nối sau dấu phẩy.
+func (e *Events) scanStatement(p query.ScanPlan) (string, *chquery.Params) {
+	sql, params := scanSQL(p)
+	if e.oneThread {
+		sql += ", max_threads = 1, max_execution_time = " + strconv.Itoa(backgroundSeconds)
+	}
+	return sql, params
 }
 
 // readError đổi lỗi chạm trần của máy chủ thành *query.LimitError, để người gọi chỉ phải biết một

@@ -58,7 +58,7 @@ func TestCopyOf(t *testing.T) {
 func TestShipped(t *testing.T) {
 	t.Parallel()
 	shipped, err := detect.Shipped(content.Rules, "rules")
-	if err != nil || len(shipped) != 32 {
+	if err != nil || len(shipped) != 33 {
 		t.Fatalf("Shipped = %d luật, %v", len(shipped), err)
 	}
 	for id, source := range shipped {

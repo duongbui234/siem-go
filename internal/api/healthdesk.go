@@ -82,6 +82,14 @@ type HealthReconcile struct {
 	Verified time.Time
 }
 
+// HealthRetro là lượt dò lùi đang làm trên một bảng danh sách tải (ADR-0062). Không mang khoá hay địa chỉ nào.
+type HealthRetro struct {
+	Table string
+	// Rule trên Rules, ngày Day trên Days là bước đang làm, đánh số từ 1; cả bốn là 0 khi lượt chưa bắt đầu.
+	Rule, Rules, Day, Days int
+	Waiting                string // "version", "rule" hay "lane" khi đang đứng, rỗng khi đang chạy
+}
+
 // HealthSource là một nguồn, theo những gì jobs đã ghi về việc nó gửi.
 type HealthSource struct {
 	ID          string
@@ -114,6 +122,9 @@ type HealthSnapshot struct {
 	// Watch là việc canh sự cố, Store là việc hỏi kho sự kiện, Broker là việc hỏi Kafka, Queue là việc đo hàng đợi.
 	// AuditExport là việc chép nhật ký kiểm toán ra khỏi PostgreSQL.
 	Watch, Store, Broker, Queue, Reconcile, AuditExport HealthJob
+	// RetroJob là việc dò lùi, Retro là những lượt nó đang làm; rỗng khi không có gì để dò.
+	RetroJob HealthJob
+	Retro    []HealthRetro
 
 	Issues     []HealthIssue // đang mở, gấp trước
 	Queues     []HealthQueue

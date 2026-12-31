@@ -20,6 +20,10 @@ import (
 // cửa sổ đầu tiên bị trần cắt mất và cảnh báo được dựng ở cửa sổ sau. Chỉ so cửa sổ tạo cảnh báo thì sót mọi cửa sổ đã
 // gộp. first_event_time và last_event_time nới thêm cho cảnh báo đã nhận sự kiện ngoài quãng tính được (luật bị sửa cửa
 // sổ hay thời gian nguội). Dấu chỉ bật, không có câu nào tắt nó.
+//
+// Cảnh báo phát hiện muộn (run_kind = 'backmatch') không bao giờ mang dấu này: dò lùi đọc thẳng kho sự kiện, không qua
+// matcher, nên trần tín hiệu của matcher không bỏ mất gì của nó. Quãng phủ của nó dài hàng chục ngày, không loại ra thì
+// một lần chạm trần hôm nào đó trong quãng ấy cũng đánh dấu nó.
 const (
 	// extension là e ở trên. quiet_until trống là dòng tạo trước khi có cột đó, coi như không nguội. window_end >
 	// window_start là ràng buộc của bảng, nên phép chia không chia cho 0.
@@ -31,7 +35,7 @@ const (
 
 	// Quãng bị bỏ [$2, $3] kín hai đầu. Câu xét mọi cảnh báo chưa mang dấu của luật, đo được khoảng 3 micro giây mỗi dòng.
 	markRange = `UPDATE siem.alerts AS a SET count_incomplete = true, updated_at = now()
-WHERE a.rule_id = $1 AND NOT a.count_incomplete AND tstzrange($2::timestamptz, $3::timestamptz, '[]') && ` + reach + `
+WHERE a.rule_id = $1 AND a.run_kind = 'live' AND NOT a.count_incomplete AND tstzrange($2::timestamptz, $3::timestamptz, '[]') && ` + reach + `
 RETURNING a.alert_id`
 
 	// Mọi quãng bị bỏ của một luật gộp thành một multirange một lần cho cả câu, rồi mỗi cảnh báo so một lần. So từng
@@ -42,7 +46,7 @@ RETURNING a.alert_id`
     WHERE g.event_from IS NOT NULL AND g.rule_id IN (SELECT rule_id FROM siem.alerts WHERE alert_id = ANY ($1))
     GROUP BY g.rule_id)
 UPDATE siem.alerts AS a SET count_incomplete = true, updated_at = now() FROM gaps
-WHERE a.alert_id = ANY ($1) AND a.rule_id = gaps.rule_id AND NOT a.count_incomplete AND gaps.dropped && ` + reach + `
+WHERE a.alert_id = ANY ($1) AND a.run_kind = 'live' AND a.rule_id = gaps.rule_id AND NOT a.count_incomplete AND gaps.dropped && ` + reach + `
 RETURNING a.alert_id`
 )
 

@@ -172,7 +172,8 @@ func (s *Store) running(ctx context.Context, tx pgx.Tx, t *Table) ([]string, err
 }
 
 // insert ghi một dòng lookup_versions "loading" cho t và dọn bản cũ; điền số bản và giờ ghi vào out. Bản "loading" cũ
-// hơn bị loại ngay, nên một bảng có nhiều nhất một bản đang chờ.
+// hơn bị loại ngay, nên một bảng có nhiều nhất một bản đang chờ. Bản mà việc dò lùi còn đọc (siem.retro_state) không bị
+// xoá dù đã bị thay lâu (ADR-0062); hàm siem.lookup_load_feed làm đúng như vậy cho danh sách tải.
 func (s *Store) insert(ctx context.Context, tx pgx.Tx, out *Published, t *Table, body []byte) error {
 	sum := t.Sum()
 	err := tx.QueryRow(ctx, `INSERT INTO siem.lookup_versions (name, version, state, rows, columns, sha256, body)
@@ -189,9 +190,14 @@ func (s *Store) insert(ctx context.Context, tx pgx.Tx, out *Published, t *Table,
 	// Bản đang chạy không bao giờ bị xoá, dù nó được nạp từ lâu.
 	_, err = tx.Exec(ctx, `DELETE FROM siem.lookup_versions AS v USING siem.lookups AS l
 		WHERE v.name = $1 AND l.name = v.name AND v.version IS DISTINCT FROM l.version
-		AND v.superseded_at < now() - $2::interval`, t.name, keepVersions)
+		AND v.superseded_at < now() - $2::interval AND NOT `+heldByRetro, t.name, keepVersions)
 	return err
 }
+
+// heldByRetro đúng khi bản v của siem.lookup_versions là bản đã dò hay đang dò của một lượt dò lùi: hai bản đó còn được
+// đọc lại nhiều giờ, có khi nhiều ngày, sau khi bị thay.
+const heldByRetro = `EXISTS (SELECT 1 FROM siem.retro_state AS r
+	WHERE r.table_name = v.name AND v.version IN (r.scanned_version, r.target_version))`
 
 // List trả mọi bảng, xếp theo tên: bảng đã nạp, và bảng đi kèm chưa có dữ liệu.
 func (s *Store) List(ctx context.Context) ([]Info, error) {
@@ -275,7 +281,8 @@ func (s *Store) Ready(ctx context.Context, name string, version int64) (bool, er
 	return ready, nil
 }
 
-// copyOf là một bản mà kho sự kiện phải giữ: bản đang chờ, bản đang chạy, hay bản bị thay chưa quá keepVersions.
+// copyOf là một bản mà kho sự kiện phải giữ: bản đang chờ, bản đang chạy, bản bị thay chưa quá keepVersions, hay bản mà
+// việc dò lùi còn đọc.
 type copyOf struct {
 	name             string
 	version          int64
@@ -294,6 +301,7 @@ func (s *Store) wanted(ctx context.Context) ([]copyOf, error) {
 		FROM siem.lookup_versions AS v JOIN siem.lookups AS l ON l.name = v.name
 		WHERE v.state = 'loading' OR v.version IS NOT DISTINCT FROM l.version
 			OR (v.state = 'ready' AND v.superseded_at > now() - $1::interval)
+			OR `+heldByRetro+`
 		ORDER BY v.name, v.version`, keepVersions)
 	if err != nil {
 		return nil, fmt.Errorf("read the lookup versions to keep: %w", err)

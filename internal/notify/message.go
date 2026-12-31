@@ -142,6 +142,12 @@ func alertText(a Alert, clk clock) (subject, body string) {
 	var who []string
 	var b strings.Builder
 	head := "Cảnh báo " + level
+	// Người nhận phải biết ngay từ dòng đầu rằng đây là chuyện đã qua: giờ sự kiện có thể cách đây hàng tuần, và việc cần
+	// làm là xem máy đó đã làm gì từ đó tới nay chứ không phải chặn một kết nối đang mở.
+	if a.RunKind == Backmatch {
+		head = "Phát hiện muộn, cảnh báo " + level
+		b.WriteString("Phát hiện muộn: tìm thấy khi dò lại log đã lưu theo danh sách mới.\n")
+	}
 	fmt.Fprintf(&b, "%s\n\n", a.Rule)
 	if len(a.Added) > 0 {
 		head += " quay về mới"

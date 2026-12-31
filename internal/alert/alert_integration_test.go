@@ -132,6 +132,7 @@ func TestAlert_CountOnlyGrows_INV05(t *testing.T) {
 		FirstEventTime: window.Add(time.Minute), LastEventTime: window.Add(80 * time.Second),
 		SourceIDs: []string{"bastion", "web01"},
 		Status:    alert.StatusNew,
+		RunKind:   alert.RunLive,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("cảnh báo (-muốn +nhận):\n%s", diff)

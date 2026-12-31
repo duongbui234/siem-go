@@ -109,6 +109,10 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 	}
 	out.Reconcile = healthJob(reconcile.JobName, jobs)
 	out.AuditExport = healthJob(audit.ExportJobName, jobs)
+	out.RetroJob = healthJob(detect.RetroJobName, jobs)
+	if report, ok := lease.ReportOf[detect.RetroReport](jobs[detect.RetroJobName]); ok {
+		out.Retro = healthRetro(report)
+	}
 	if c, ok := lease.ReportOf[audit.ExportReport](jobs[audit.ExportJobName]); ok {
 		out.AuditCopy = &api.HealthAuditCopy{Seq: c.Seq, Waiting: c.Waiting, Oldest: c.Oldest, Stopped: c.Stopped, Place: string(c.Place)}
 	}
@@ -218,6 +222,18 @@ func healthCerts(rows []monitor.CertState) []api.HealthCert {
 				c.Problem += "; "
 			}
 			c.Problem += r.Instance + ": " + r.Problem
+		}
+	}
+	return out
+}
+
+// healthRetro đổi báo cáo của việc dò lùi thành kiểu của api.
+func healthRetro(report detect.RetroReport) []api.HealthRetro {
+	out := make([]api.HealthRetro, len(report.Lists))
+	for i, p := range report.Lists {
+		out[i] = api.HealthRetro{Table: p.Table, Waiting: p.Waiting}
+		if rule, day, ok := p.At(); ok {
+			out[i].Rule, out[i].Rules, out[i].Day, out[i].Days = rule, p.Rules, day, detect.RetroDays
 		}
 	}
 	return out

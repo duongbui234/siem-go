@@ -238,6 +238,28 @@ func aggPlan(t *testing.T, src string) query.AggPlan {
 	return out
 }
 
+// TestEvents_Background: kho cho việc nền quét bằng một luồng với trần thời gian dài hơn, ở cả máy chủ lẫn phía gọi;
+// kho gốc không đổi.
+func TestEvents_Background(t *testing.T) {
+	t.Parallel()
+	from := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	plan := query.ScanPlan{
+		Range: query.TimeRange{From: from, To: from.Add(time.Hour)}, Sources: query.AllSources(),
+		Fields: []query.Field{query.FieldEventID},
+	}
+	base := NewEvents(nil)
+	background := base.Background()
+	if sql, _ := background.scanStatement(plan); !strings.HasSuffix(sql, ", max_threads = 1, max_execution_time = 60") {
+		t.Errorf("câu nền: %s", sql)
+	}
+	if sql, _ := base.scanStatement(plan); strings.Contains(sql, "max_threads") || strings.Contains(sql, "max_execution_time") {
+		t.Errorf("câu thường bị đổi: %s", sql)
+	}
+	if background.timeout <= backgroundSeconds*time.Second || base.timeout != clientTimeout {
+		t.Errorf("hạn phía gọi: nền %s, thường %s", background.timeout, base.timeout)
+	}
+}
+
 // Thứ tự trước LIMIT quyết định nhóm nào được giữ khi quá trần: theo khoá cho câu tìm, theo số đếm cho luật.
 func TestAggregateSQL_Order(t *testing.T) {
 	t.Parallel()

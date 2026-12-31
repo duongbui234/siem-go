@@ -225,3 +225,19 @@ func TestCompose_RuleCredit(t *testing.T) {
 		t.Errorf("luật không ghi tác giả:\n%s", plain.Body)
 	}
 }
+
+// TestCompose_Backmatch: tin của cảnh báo phát hiện muộn mở đầu bằng cùng chữ, ở cả tiêu đề lẫn thân (ADR-0062), và
+// thân webhook mang run_kind. Cảnh báo thường không đổi một byte (TestWebhook_BodyUnchanged giữ phần đó).
+func TestCompose_Backmatch(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 28, 2, 6, 0, 0, time.UTC)
+	m := compose(uuid.New(), "alert", mustJSON(t, Alert{
+		ID: "ab12", Rule: "r", Severity: 4, Events: 3, First: at, Last: at, Sources: []string{"fw"}, RunKind: Backmatch,
+	}), at, wireClock)
+	if !strings.HasPrefix(m.Subject, "[siem-go] Phát hiện muộn, cảnh báo CAO: r") || !strings.HasPrefix(m.Body, "Phát hiện muộn: ") {
+		t.Errorf("tiêu đề %q, thân:\n%s", m.Subject, m.Body)
+	}
+	if !strings.Contains(string(m.Payload), `"run_kind":"backmatch"`) {
+		t.Errorf("payload: %s", m.Payload)
+	}
+}

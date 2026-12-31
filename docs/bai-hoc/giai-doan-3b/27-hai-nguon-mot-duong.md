@@ -128,5 +128,5 @@ Chế độ lấy lúc xử lý, nên cả 100 vẫn được ghi thành dòng p
 
 <details><summary>Đáp án</summary>
 
-Sự kiện của luật tức thời có thể mang giờ rất cũ (máy gửi bù log). Khoảng của nó đã quá 8 ngày ngay lúc ghi, nên xoá theo `window_end` là xoá dấu ở lượt dọn kế tiếp, và đọc lại lô đó sẽ cộng thêm lần nữa.
+Sự kiện của luật tức thời có thể mang giờ rất cũ (máy gửi bù log). Khoảng của nó có thể đã quá hạn giữ (32 ngày) ngay lúc ghi, nên xoá theo `window_end` là xoá dấu ở lượt dọn kế tiếp, và đọc lại lô đó sẽ cộng thêm lần nữa.
 </details>

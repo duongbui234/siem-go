@@ -72,6 +72,19 @@
 <p>chưa có dữ liệu</p>
 {{- end}}
 </section>
+{{- if .Retro}}
+<section id="retro">
+<h2>Dò lùi: tìm mục mới của danh sách trên log đã lưu</h2>
+{{- with .RetroAt}}
+<p>{{.}}</p>
+{{- end}}
+<dl class="facts">
+{{- range .Retro}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+</section>
+{{- end}}
 <section id="disk">
 <h2>Đĩa</h2>
 {{- with .DiskAt}}

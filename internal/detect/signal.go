@@ -110,11 +110,12 @@ ON CONFLICT (signal_id) DO UPDATE SET written = EXCLUDED.written, revision = EXC
 WHERE s.revision < EXCLUDED.revision
 RETURNING old.signal_id IS NULL, old.exception_id IS NULL AND new.exception_id IS NOT NULL`
 	countHit = `UPDATE siem.exceptions SET hits = hits + $2, last_hit_at = now() WHERE exception_id = $1`
-	// Cửa sổ cũ hơn maxEventAge (96 giờ) không được tính lại, nên dòng của nó không còn ai hỏi. Điều kiện created_at là
-	// cho luật tức thời: sự kiện tới muộn cả tuần vẫn được xét, và dòng của nó phải còn đó khi Kafka đưa lại đúng lô ấy,
-	// nếu không thì số sự kiện của cảnh báo được cộng hai lần.
+	// Giữ 32 ngày vì dò lùi (ADR-0062) nhìn lại 30 ngày và bỏ những sự kiện đã có tín hiệu: xoá sớm hơn thì một sự kiện
+	// đã báo lúc nó tới lại thành "phát hiện muộn". Đường theo lịch không tính lại cửa sổ cũ hơn maxEventAge (96 giờ) nên
+	// không cần lâu vậy. Điều kiện created_at là cho luật tức thời: sự kiện tới muộn cả tuần vẫn được xét, và dòng của nó
+	// phải còn đó khi Kafka đưa lại đúng lô ấy, nếu không thì số sự kiện của cảnh báo được cộng hai lần.
 	oldSignals = `DELETE FROM siem.rule_signals
-WHERE window_end < now() - interval '8 days' AND created_at < now() - interval '8 days'`
+WHERE window_end < now() - interval '32 days' AND created_at < now() - interval '32 days'`
 )
 
 // PendingSignals trả những tín hiệu cần ghi trong số: một tín hiệu cho mỗi lần khớp ở firings (luật có stats), và
@@ -182,28 +183,39 @@ func (s *PostgresState) PendingSignals(ctx context.Context, firings []alert.Firi
 func saveSignals(ctx context.Context, tx pgx.Tx, signals []Signal) (created map[ids.SignalID]bool, suppressed int, err error) {
 	created = map[ids.SignalID]bool{}
 	hits := map[uuid.UUID]int64{}
+	if len(signals) == 0 {
+		return created, 0, nil
+	}
+	// Một lượt đi về cho cả tập: một bước dò lùi ghi tới hàng trăm nghìn dấu trong một giao dịch đang khoá dòng việc.
+	batch := &pgx.Batch{}
 	for _, sig := range signals {
 		var exception *uuid.UUID
 		if sig.Exception != uuid.Nil {
 			exception = &sig.Exception
 		}
-		var fresh, blocked bool
-		err := tx.QueryRow(ctx, saveSignal, sig.ID[:], sig.RuleID, sig.WindowEnd, sig.Count, sig.Revision, exception).Scan(&fresh, &blocked)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows): // đã có bản mới hơn: không có gì để nhớ
-			continue
-		case err != nil:
-			return nil, 0, fmt.Errorf("record rule signal: %w", err)
-		}
-		if fresh {
-			created[sig.ID] = true
-			if blocked {
-				suppressed++
+		batch.Queue(saveSignal, sig.ID[:], sig.RuleID, sig.WindowEnd, sig.Count, sig.Revision, exception).QueryRow(func(row pgx.Row) error {
+			var fresh, blocked bool
+			err := row.Scan(&fresh, &blocked)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows): // đã có bản mới hơn: không có gì để nhớ
+				return nil
+			case err != nil:
+				return err
 			}
-		}
-		if blocked {
-			hits[sig.Exception]++
-		}
+			if fresh {
+				created[sig.ID] = true
+				if blocked {
+					suppressed++
+				}
+			}
+			if blocked {
+				hits[sig.Exception]++
+			}
+			return nil
+		})
+	}
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return nil, 0, fmt.Errorf("record rule signals: %w", err)
 	}
 	// Theo thứ tự mã: hai luật cùng chạm hai ngoại lệ cho mọi luật thì khoá chúng theo cùng một thứ tự, không khoá chéo.
 	for _, id := range slices.SortedFunc(maps.Keys(hits), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }) {
