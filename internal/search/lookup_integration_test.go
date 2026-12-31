@@ -103,3 +103,31 @@ func TestSearch_Lookup_T82(t *testing.T) {
 		t.Errorf("câu gần đây sau khi mất quyền = %v, %v", recent, err)
 	}
 }
+
+// TestSearch_Seen_T89: câu đọc lịch sử lần đầu thấy chỉ nhận từ người được đọc mọi nguồn, vì bảng first_seen gom từ mọi
+// nguồn: lần từ chối vào kiểm toán và không câu nào được cất. Phạm vi hẹp đi sau khi đặt thì câu hỏng "access-lost" thay
+// vì chạy.
+func TestSearch_Seen_T89(t *testing.T) {
+	t.Parallel()
+	const q = "* | lookup first_seen_domain query.hostname as fs | where fs.known=yes"
+	refused := &denied{}
+	w := newWorld(t, func(cfg *search.Config) { cfg.Denials = refused })
+	limited := w.user(t, "gioi-han", "", []string{"web-01"})
+	if _, err := w.svc.Create(t.Context(), limited, search.Request{Query: q}, search.Origin{}); !errors.Is(err, query.ErrNeedAllSources) {
+		t.Errorf("người đọc vài nguồn đặt được: %v, muốn ErrNeedAllSources", err)
+	}
+	if len(refused.actors) != 1 || w.count(t, "SELECT count(*) FROM siem.searches") != 0 {
+		t.Errorf("ghi từ chối %v, số câu đã cất %d", refused.actors, w.count(t, "SELECT count(*) FROM siem.searches"))
+	}
+
+	analyst := w.user(t, "truc", "analyst", nil)
+	s := w.create(t, analyst, q)
+	w.exec(t, "INSERT INTO siem.roles (role_id, permissions, source_ids) VALUES ('hep', '{events.search}', '{web-01}')")
+	w.exec(t, "UPDATE siem.users SET role_id = 'hep' WHERE user_id = $1", analyst.UserID)
+	w.start(t)
+	narrowed := w.who(t, analyst.UserID)
+	got := w.wait(t, narrowed, s.ID)
+	if got.State != search.Failed || got.ErrorCode != search.CodeAccessLost {
+		t.Errorf("câu của người bị hẹp phạm vi = %s %s %q, muốn failed access-lost", got.State, got.ErrorCode, got.ErrorText)
+	}
+}

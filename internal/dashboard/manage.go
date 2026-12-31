@@ -217,7 +217,7 @@ func storedPage(st Stored) Page {
 	file, err := decode([]byte(st.Source), false)
 	var p Page
 	if err == nil {
-		p, err = build(file, true)
+		p, err = build(file, true, false)
 	}
 	if err != nil {
 		p = Page{Panels: []PanelSpec{{Title: st.Name, Viz: VizTable, Width: gridWidth, Height: 2, Broken: err.Error()}}}

@@ -85,6 +85,19 @@ type windowEvaluator struct {
 	// sources là các nguồn mà bên chạy luật được đọc: mọi nguồn với jobs, phạm vi của người bấm khi thử luật. Mỗi luật đọc
 	// phần readable của nó.
 	sources query.Sources
+	// gathered đọc giờ vào kho mà việc gom lần đầu thấy đã đi tới; nil thì bộ tính không chạy được luật đọc first_seen_*.
+	gathered func(context.Context) (time.Time, error)
+}
+
+// EvaluatorOption chỉnh một bộ tính cửa sổ của NewEvaluator.
+type EvaluatorOption func(*windowEvaluator)
+
+// WithGatheredUpTo cho bộ tính biết việc gom lần đầu thấy đã đi tới giờ vào kho nào (GatheredUpTo). Luật đọc first_seen_*
+// chỉ xét sự kiện vào kho trước mốc đó (ADR-0061, LLD 14 mục 3.5): xét sớm hơn thì khoá chưa gom trông như mới. upTo trả
+// giờ zero khi việc gom chưa chạy lần nào. Bộ tính không có lựa chọn này trả lỗi cho luật đọc first_seen_*, để một dây nối
+// thiếu lộ ra ngay chứ không thành kết quả sai lặng lẽ.
+func WithGatheredUpTo(upTo func(context.Context) (time.Time, error)) EvaluatorOption {
+	return func(w *windowEvaluator) { w.gathered = upTo }
 }
 
 // readable trả phần của sources mà luật r được đọc. Hai nguồn do chính siem-go ghi được đối xử riêng:
@@ -102,8 +115,12 @@ func readable(r Rule, sources query.Sources) query.Sources {
 }
 
 // NewEvaluator trả bộ tính cửa sổ đọc từ events.
-func NewEvaluator(events EventStore) Evaluator {
-	return windowEvaluator{events: events, sources: query.AllSources()}
+func NewEvaluator(events EventStore, opts ...EvaluatorOption) Evaluator {
+	w := windowEvaluator{events: events, sources: query.AllSources()}
+	for _, o := range opts {
+		o(&w)
+	}
+	return w
 }
 
 // Evaluate xét các sự kiện kho nhận trong [mark − 2 phút, giờ kho), tìm những cửa sổ theo giờ sự
@@ -117,6 +134,9 @@ func NewEvaluator(events EventStore) Evaluator {
 // Trễ quá 1 giờ thì chỉ xét 2 phút gần nhất và một khúc 1 giờ kể từ mốc, đặt More để được chạy tiếp
 // ngay. Trễ quá 72 giờ thì phần cũ nhất thành khoảng hở.
 //
+// Luật đọc first_seen_* chỉ đọc sự kiện mà việc gom đã đi qua: "giờ kho" ở trên thay bằng mốc gom khi mốc đó cũ hơn, và
+// câu tính của từng cửa sổ cũng bỏ sự kiện vào kho sau mốc đó. Mốc gom còn chưa tới mốc của luật (chưa gom lần nào, luật vừa tạo hay vừa bật lại) thì lần này không xét gì và mốc đứng.
+//
 // Trả ErrClockSkew khi đồng hồ kho lệch now quá 5 giây, *query.LimitError khi kho hết giờ hay hết bộ
 // nhớ (thử lại có thể được, nên mốc đứng), hay lỗi của kho. Có lỗi thì Result rỗng: không ghi một nửa
 // lần chạy. Chặn tới khi xong hay ctx bị huỷ.
@@ -128,12 +148,28 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 	if skew := clock.Sub(now); skew.Abs() > maxClockSkew {
 		return Result{}, fmt.Errorf("%w: difference %s", ErrClockSkew, skew.Round(time.Millisecond))
 	}
-	res := Result{CoveredUntil: clock}
 	if mark.Sub(clock) > maxClockSkew {
 		// Mốc ở tương lai: đồng hồ máy vừa bị chỉnh lùi, và cả hai kho cùng lùi nên phép so ở trên không thấy gì. Mốc không bao giờ lùi theo (LLD 04 mục 3.9), nên tới khi đồng hồ đuổi kịp nó thì mỗi lần chạy xét một chu kỳ gần nhất. Bám đúng mốc thì khoảng phải xét là
 		// một khoảng ngược, và luật mù mà vẫn báo là chạy tốt.
 		mark = clock.Add(-r.Every)
 	}
+	if r.Plan.ReadsSeen() {
+		// Sau bước trên, để "mốc ở tương lai" vẫn nói về đồng hồ kho chứ không về việc gom đang chậm.
+		upTo, wait, err := w.seenBound(ctx, mark)
+		if err != nil {
+			return Result{}, err
+		}
+		if wait {
+			return Result{CoveredUntil: mark}, nil
+		}
+		if upTo.Before(clock) {
+			clock = upTo
+		}
+		// Cửa sổ bị chạm được tính lại trọn theo giờ sự kiện, nên chặn cả câu tính: sự kiện vào kho sau mốc gom có thể mang
+		// khoá chưa gom, tuổi tính ra nhỏ hơn thật (LLD 14 mục 3.2). r là bản chép, luật của người gọi không đổi.
+		r.Plan = r.Plan.IngestedBefore(clock)
+	}
+	res := Result{CoveredUntil: clock}
 	if clock.Sub(mark) > maxCatchUp {
 		skipped := clock.Add(-maxCatchUp)
 		res.Gaps = append(res.Gaps, Gap{RuleID: r.ID, Kind: gapIngestRange, Reason: reasonCatchUp, From: mark, To: skipped})
@@ -160,6 +196,18 @@ func (w windowEvaluator) Evaluate(ctx context.Context, r Rule, mark, now time.Ti
 		return Result{}, err
 	}
 	return res, nil
+}
+
+// seenBound trả giờ vào kho mà luật đọc first_seen_* được xét tới. wait = true khi việc gom chưa đi tới mốc mark của luật:
+// xét lúc này là xét những sự kiện mà khoá của chúng có thể chưa gom, hay lùi về trước một mốc bật lại (INV-06).
+func (w windowEvaluator) seenBound(ctx context.Context, mark time.Time) (upTo time.Time, wait bool, err error) {
+	if w.gathered == nil {
+		return time.Time{}, false, errors.New("this process cannot read how far the first-seen history goes")
+	}
+	if upTo, err = w.gathered(ctx); err != nil {
+		return time.Time{}, false, err
+	}
+	return upTo, upTo.IsZero() || mark.After(upTo), nil
 }
 
 // Recount cài Evaluator: chạy câu của luật bỏ "where" trên từng quãng, rồi lấy dòng của đúng thực thể. Cùng bộ lọc,
@@ -229,7 +277,8 @@ func countedSources(r Rule, only []string) query.Sources {
 	if only == nil {
 		return readable(r, query.AllSources())
 	}
-	return readable(r, query.OnlySources(only))
+	// Phạm vi đếm, không phải quyền: luật đọc first_seen_* vẫn đếm lại được cảnh báo đã đóng.
+	return readable(r, query.CountingSources(only))
 }
 
 // covering trả mọi cửa sổ của r chứa sự kiện của các bước steps, mỗi cửa sổ một lần, xếp tăng dần: sự kiện của bước b

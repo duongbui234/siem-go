@@ -172,6 +172,7 @@ func TestSearchAPI_Create(t *testing.T) {
 		{name: "câu sai", body: ok, err: &query.SyntaxError{Pos: 12, Msg: "unknown command", Hint: "use stats"}, status: http.StatusBadRequest, kind: "invalid-query", called: true},
 		{name: "khoảng ngược", body: ok, err: search.ErrBadRange, status: http.StatusBadRequest, kind: "invalid-parameter", called: true},
 		{name: "mốc sai", body: ok, err: &search.TimeError{Param: "earliest"}, status: http.StatusBadRequest, kind: "invalid-parameter", called: true},
+		{name: "thiếu quyền mọi nguồn", body: ok, err: query.ErrNeedAllSources, status: http.StatusForbidden, kind: "forbidden", called: true},
 		{name: "hàng đầy", body: ok, err: search.ErrQueueFull, status: http.StatusTooManyRequests, kind: "too-many-requests", called: true},
 		{name: "PostgreSQL chết", body: ok, err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("refused")}, status: http.StatusServiceUnavailable, kind: "unavailable", called: true},
 	} {

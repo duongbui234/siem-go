@@ -4,6 +4,7 @@ package web_test
 // bộ nhớ và kho cảnh báo giả. Câu truy vấn chạy thật, nên giá trị trên địa chỉ có đổi được câu hay không thì lộ ở đây.
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -28,16 +29,32 @@ import (
 	"github.com/duongbui234/siem-go/internal/web"
 )
 
+// fakeSeen trả một lịch sử cố định cho ô "seen": một địa chỉ nguồn cho người, một dòng cho địa chỉ đích.
+type fakeSeen struct{}
+
+// SeenHistory trả một dòng có từ ngày 20/12/2026 trên lịch sử gom từ ngày 01/12/2026.
+func (fakeSeen) SeenHistory(_ context.Context, kind query.SeenKind, value string, _ int) (query.SeenHistory, error) {
+	entry := query.SeenEntry{First: time.Date(2026, 12, 20, 2, 0, 0, 0, time.UTC), Last: time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)}
+	if kind == query.SeenUserIP {
+		entry.Value = "203.0.113.77"
+		if value != "alice" {
+			return query.SeenHistory{}, nil
+		}
+	}
+	return query.SeenHistory{Entries: []query.SeenEntry{entry}, Since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}, nil
+}
+
 // newProfiles dựng cổng có ba trang hồ sơ đi kèm, với một phiên "token-cu" của who.
 func newProfiles(t *testing.T, store query.Scanner, records *auditLog, alerts *fakeAlerts, who auth.Principal) *api.Handler {
 	t.Helper()
-	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	profiles, err := dashboard.LoadProfiles(content.Profiles, "profiles")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	log := slog.New(slog.DiscardHandler)
 	svc, err := dashboard.New(dashboard.Config{
 		Profiles: profiles,
+		Seen:     fakeSeen{},
 		Reader:   search.Reader{Store: query.Store{Scanner: store}, Limits: search.DefaultLimits(platforminstall.Single)},
 		Audit:    records, Lane: 1, Log: log, Metrics: prometheus.NewRegistry(),
 	})
@@ -175,6 +192,37 @@ func TestProfile_ViewerScope(t *testing.T) {
 	}
 	if slices.Contains(got, "/profiles/nguoi?v=bob") || slices.Contains(got, "/alerts/"+strings.Repeat("bb", 32)) {
 		t.Errorf("lộ phần của nguồn không được xem: %q", got)
+	}
+	// Lịch sử lần đầu thấy gom từ mọi nguồn (T-89), nên hai ô đọc nó nói cần quyền và không hiện gì.
+	body := open(t, h, "/profiles/nguoi?v=alice", http.StatusOK)
+	if !strings.Contains(body, "Cần quyền mọi nguồn") || strings.Contains(body, "203.0.113.77") {
+		t.Error("người chỉ đọc vài nguồn thấy lịch sử, hay trang không nói vì sao ô trống")
+	}
+}
+
+// TestProfile_Seen: ô "seen" hiện lần đầu và lần cuối theo múi người xem, địa chỉ nguồn dẫn sang hồ sơ của nó, và dòng
+// dưới ô nói lịch sử có từ ngày nào. Ô câu thường dùng lookup first_seen_* (trang máy) chạy được với người đọc mọi nguồn.
+func TestProfile_Seen(t *testing.T) {
+	t.Parallel()
+	h := newProfiles(t, profileStore(t), &auditLog{}, &fakeAlerts{}, principal("truc-1", auth.RoleAnalyst))
+	body := open(t, h, "/profiles/nguoi?v=alice", http.StatusOK)
+	if !slices.Contains(links(t, body), "/profiles/ip?v=203.0.113.77") {
+		t.Error("địa chỉ trong lịch sử không dẫn sang hồ sơ của nó")
+	}
+	for _, want := range []string{"Lịch sử từ 01/12/2026.", "Lần đầu", "Lần cuối", "Địa chỉ nguồn"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("trang người thiếu %q", want)
+		}
+	}
+	if empty := open(t, h, "/profiles/nguoi?v=khong-ai", http.StatusOK); !strings.Contains(empty, "Chưa thấy lần nào trong lịch sử.") {
+		t.Error("người chưa thấy bao giờ: ô không nói chưa thấy")
+	}
+	if ip := open(t, h, "/profiles/ip?v=10.0.0.1", http.StatusOK); !strings.Contains(ip, "Địa chỉ này là đích") ||
+		strings.Contains(ip, "Cần quyền mọi nguồn") {
+		t.Error("trang địa chỉ thiếu ô lịch sử")
+	}
+	if may := open(t, h, "/profiles/may?v=web1", http.StatusOK); !strings.Contains(may, "Tên miền mới máy này hỏi") {
+		t.Error("trang máy thiếu ô tên miền mới")
 	}
 }
 

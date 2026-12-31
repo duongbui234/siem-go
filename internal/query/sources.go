@@ -15,6 +15,8 @@ type Sources struct {
 	all    bool
 	only   []string // chỉ dùng khi !all
 	except []string // nguồn bị loại khỏi "mọi nguồn"; với tập theo tên chỉ Without ghi vào, để nhớ đã bỏ tín hiệu
+	// counting: only là phạm vi ĐẾM của hệ thống, không phải giới hạn quyền (xem CountingSources).
+	counting bool
 }
 
 // AllSources là mọi nguồn, kể cả nguồn tạo sau này, trừ các nguồn except.
@@ -23,10 +25,16 @@ func AllSources(except ...string) Sources { return Sources{all: true, except: sl
 // OnlySources là đúng các nguồn ids. ids rỗng hay nil thì không nguồn nào.
 func OnlySources(ids []string) Sources { return Sources{only: slices.Clone(ids)} }
 
+// CountingSources là đúng các nguồn ids, do chính siem-go đếm: phạm vi đếm, không phải giới hạn quyền. Khác OnlySources ở
+// một điểm: câu đọc first_seen_* chạy được với nó. Đếm lại cảnh báo đã đóng cần điều đó, vì luật chạy bằng quyền mọi nguồn
+// và chỉ việc ĐẾM bị thu về các nguồn của cảnh báo; câu trả lời của first_seen vẫn tính trên mọi nguồn như lần đầu. Không
+// dùng cho câu của người: quyền của người đến từ AllSources hay OnlySources.
+func CountingSources(ids []string) Sources { return Sources{only: slices.Clone(ids), counting: true} }
+
 // Without trả tập s bớt đi các nguồn ids, cho người đọc phải bỏ thêm nguồn trên phạm vi đã có. Bớt FindingsSource là
 // không đọc tín hiệu nào, kể cả tín hiệu làm từ nguồn còn trong tập: luật đếm sự kiện, không đếm lần khớp. Không đổi s.
 func (s Sources) Without(ids ...string) Sources {
-	out := Sources{all: s.all, except: append(slices.Clone(s.except), ids...)}
+	out := Sources{all: s.all, except: append(slices.Clone(s.except), ids...), counting: s.counting}
 	if !s.all {
 		out.only = slices.DeleteFunc(slices.Clone(s.only), func(id string) bool { return slices.Contains(ids, id) })
 	}
@@ -71,6 +79,14 @@ func (s Sources) reads(id string) bool {
 		return !slices.Contains(s.except, id)
 	}
 	return slices.Contains(s.only, id)
+}
+
+// CoversEverySource báo tập đọc được mọi nguồn log: không giới hạn theo tên, và nếu có loại thì chỉ loại dữ liệu của
+// chính siem-go (findings, audit). Bảng first_seen gom đúng từ tập đó, nên chỉ người đọc được cả tập mới được hỏi nó. Tập
+// của CountingSources cũng được: bên chạy có quyền mọi nguồn, chỉ đang đếm một phần.
+func (s Sources) CoversEverySource() bool {
+	return s.counting ||
+		s.all && !slices.ContainsFunc(s.except, func(id string) bool { return id != FindingsSource && id != AuditSource })
 }
 
 // Restricted cho biết tập có chừa lại nguồn nào không. Kho dùng nó để quyết có cần đọc nguồn gốc của tín hiệu.

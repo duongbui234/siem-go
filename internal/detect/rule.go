@@ -699,15 +699,18 @@ func checkShape(plan *query.Plan, realtime bool) error {
 		return errors.New(`a rule reads events: "inputlookup" reads a lookup table instead`)
 	}
 	if realtime {
+		if plan.ReadsSeen() {
+			return errors.New(`a "realtime" rule cannot use "lookup first_seen_…": it needs history; write kind: scheduled`)
+		}
 		if !plan.PerRow() {
 			return errors.New(`a "realtime" rule runs on each event: it supports only filters, "where", "eval" and ` +
 				`"lookup"; write kind: scheduled to use "stats" or another command`)
 		}
 		return nil
 	}
-	if len(plan.Pre) > 0 || len(plan.Post) > 0 {
+	if !seenOnly(plan.Pre) || len(plan.Post) > 0 {
 		return errors.New(`a rule supports only filters, "where" and "stats": other commands are not available in rules yet` +
-			` (a "realtime" rule also supports "eval" and "lookup")`)
+			` (a "realtime" rule also supports "eval" and "lookup"; a scheduled rule also supports "lookup first_seen_…")`)
 	}
 	if plan.Stats == nil { // luật khớp từng sự kiện: thực thể lấy từ khoá entity
 		return nil
@@ -721,6 +724,21 @@ func checkShape(plan *query.Plan, realtime bool) error {
 		return errors.New("a rule cannot group by unmapped fields yet")
 	}
 	return nil
+}
+
+// seenOnly báo các lệnh trước stats của một luật theo lịch chỉ gồm "lookup first_seen_…" và các "where" đứng sau nó: thứ
+// duy nhất trong đó mà kho trả lời được. "where" đứng đầu chuỗi đã gộp vào bộ lọc, nên "where" ở đây luôn đọc một cột
+// seen.
+func seenOnly(stages []query.Stage) bool {
+	return !slices.ContainsFunc(stages, func(s query.Stage) bool {
+		switch s := s.(type) {
+		case *query.Lookup:
+			return s.Seen == 0
+		case *query.Where:
+			return false
+		}
+		return true
+	})
 }
 
 // str trả chữ của một giá trị YAML kiểu chuỗi.

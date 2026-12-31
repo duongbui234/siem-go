@@ -124,6 +124,38 @@ func TestRules_TestRefused(t *testing.T) {
 	}
 }
 
+// TestRules_TestSeenNeedsAllSources_T89: luật đọc lịch sử lần đầu thấy không thử được bằng tài khoản chỉ đọc vài nguồn: trả
+// 403 kèm lý do, ghi kiểm toán, và không đặt câu nào. Người đọc được mọi nguồn thì thử được.
+func TestRules_TestSeenNeedsAllSources_T89(t *testing.T) {
+	t.Parallel()
+	const seen = `id: moi
+version: 1
+name: Tên miền mới
+severity: low
+mode: draft
+every: 1m
+window: 10m
+entity: [query.hostname]
+query: class_uid=4003 | lookup first_seen_domain query.hostname as fs | where fs.age < 86400 | stats count() by query.hostname
+`
+	body := `{"days":7,"source":` + quoted(t, seen) + `}`
+	limited := auth.UserPrincipal(auth.User{Login: "gioi-han"},
+		auth.NewRole("vai-web", []string{"events.search", "rules.draft", "rules.read"}, []string{"web-01"}, false))
+	s, denials := &fakeSearches{}, &fakeDenials{}
+	h := testHandler(t, &fakeRules{}, s, limited, denials)
+	wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/rules/moi/test", body), http.StatusForbidden, "forbidden")
+	if len(s.calls) != 0 {
+		t.Errorf("hàng chờ bị gọi: %v", s.calls)
+	}
+	wantDenied(t, denials, "gioi-han events.search moi")
+
+	s = &fakeSearches{}
+	h = testHandler(t, &fakeRules{}, s, builtin("truc-1", auth.RoleAnalyst), &fakeDenials{})
+	if w := ruleRequest(t, h, http.MethodPost, "/v1/rules/moi/test", body); w.Code != http.StatusAccepted {
+		t.Errorf("người đọc mọi nguồn: %d %s", w.Code, w.Body)
+	}
+}
+
 // TestRules_TestNeedsSearch_T56: viết được nháp mà không được xem sự kiện thì không thử được: kết quả thử là số đếm trên
 // sự kiện. Từ chối để lại dấu trong kiểm toán.
 func TestRules_TestNeedsSearch_T56(t *testing.T) {

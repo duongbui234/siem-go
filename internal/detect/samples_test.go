@@ -126,3 +126,40 @@ func TestRule_StoredSourceStillRuns(t *testing.T) {
 		}
 	}
 }
+
+// TestRunSamples_SeenLookup: mẫu của luật đọc first_seen_* không có bảng nào, nên khoá có giá trị được coi là đã biết,
+// tuổi 0, còn sự kiện thiếu khoá thì không khớp; khai bảng first_seen_* trong test_tables là lỗi.
+func TestRunSamples_SeenLookup(t *testing.T) {
+	t.Parallel()
+	const head = `id: moi
+version: 1
+name: Tên mới
+severity: low
+mode: record
+every: 1m
+window: 10m
+entity: [query.hostname]
+query: class_uid=4003 | lookup first_seen_domain query.hostname as fs | where fs.age < 86400 | stats count() by query.hostname
+tests:
+  - match: {class_uid: 4003, query.hostname: a.example}
+  - no_match: {class_uid: 4003}
+  - no_match: {class_uid: 3002, query.hostname: a.example}
+`
+	r, err := detect.Parse("x.yaml", []byte(head))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got, err := detect.RunSamples(r, detect.Runner{})
+	if err != nil {
+		t.Fatalf("RunSamples: %v", err)
+	}
+	for i, s := range got {
+		if s.Err != nil {
+			t.Errorf("mục %d: %v", i+1, s.Err)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("RunSamples trả %d mục, muốn 3", len(got))
+	}
+	rejects(t, head+"test_tables:\n  first_seen_domain: {kind: domain, csv: \"ten\\n\"}\n", "test_tables")
+}

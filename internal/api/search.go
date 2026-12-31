@@ -144,7 +144,7 @@ func searchProblem(err error) *apiError {
 			status: http.StatusBadRequest, kind: contract.ProblemInvalidQuery, title: "Invalid query",
 			detail: syntax.Msg, position: &pos, hint: syntax.Hint,
 		}
-	case errors.Is(err, search.ErrLookupAccess):
+	case errors.Is(err, search.ErrLookupAccess), errors.Is(err, query.ErrNeedAllSources):
 		return notAllowed(err.Error())
 	case errors.As(err, &badTime) || errors.Is(err, search.ErrBadRange) || errors.Is(err, search.ErrSavedName) || errors.Is(err, search.ErrBadDays):
 		return badParameter(err.Error())

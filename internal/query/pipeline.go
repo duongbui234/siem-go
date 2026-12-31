@@ -146,6 +146,11 @@ func reads(s Stage, mark func(Field)) {
 		mark(s.Source)
 	case *Lookup:
 		mark(s.Source)
+		if s.Seen != 0 {
+			for _, f := range s.Seen.Fields() {
+				mark(f)
+			}
+		}
 	}
 }
 
@@ -326,7 +331,14 @@ func writeStages(b *strings.Builder, stages []Stage, n *namer) {
 		case *Bin:
 			b.WriteString("bin span=" + s.Text + " " + n.name(s.Source))
 		case *Lookup:
-			b.WriteString("lookup " + s.Table + " " + n.name(s.Source) + " as " + s.As)
+			b.WriteString("lookup " + s.Table + " " + n.name(s.Source))
+			if s.Seen != 0 {
+				// Loại có hai trường khoá thì in đủ, để câu in ra đọc lại được.
+				for _, f := range s.Seen.Fields()[1:] {
+					b.WriteString(", " + n.name(f))
+				}
+			}
+			b.WriteString(" as " + s.As)
 		}
 	}
 }

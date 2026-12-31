@@ -33,11 +33,13 @@ func seenTable(t *testing.T, db string) *storage.SeenTable {
 // seenRow là một dòng events tối thiểu cho các bài của lần đầu thấy: chỉ những cột việc gom đọc, cùng cột bắt buộc.
 type seenRow struct {
 	received                       time.Time // zero: bây giờ
+	ingested                       time.Time // giờ vào kho; zero: ClickHouse đóng dấu như đường thật
 	source, user, src, dst, domain string
 	file                           string
 }
 
-// insertSeen ghi các dòng vào events bằng tài khoản quản trị. ingest_time do ClickHouse đóng dấu, như đường thật.
+// insertSeen ghi các dòng vào events bằng tài khoản quản trị. ingest_time do ClickHouse đóng dấu, như đường thật, trừ dòng
+// đặt ingested: bài thử chặn theo giờ vào kho cần mốc chọn trước chứ không dựa vào tốc độ ghi.
 func insertSeen(t *testing.T, db string, rows ...seenRow) {
 	t.Helper()
 	values := make([]string, len(rows))
@@ -57,11 +59,15 @@ func insertSeen(t *testing.T, db string, rows ...seenRow) {
 		if source == "" {
 			source = "web"
 		}
+		ingested := "now64(3)"
+		if !r.ingested.IsZero() {
+			ingested = "'" + r.ingested.UTC().Format("2006-01-02 15:04:05.000") + "'"
+		}
 		id := uuid.New()
-		values[i] = "(unhex('" + hex.EncodeToString(id[:]) + "'), '" + source + "', " + received + ", " + received +
+		values[i] = "(unhex('" + hex.EncodeToString(id[:]) + "'), '" + source + "', " + received + ", " + received + ", " + ingested +
 			", now() + INTERVAL 3 DAY, '" + r.user + "', toIPv6('" + src + "'), toIPv6('" + dst + "'), '" + r.domain + "', '" + r.file + "')"
 	}
-	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, expires_at, user_name, "+
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (event_id, source_id, time, received_at, ingest_time, expires_at, user_name, "+
 		"src_ip, dst_ip, dns_query, file_sha256) VALUES "+strings.Join(values, ", "))
 }
 

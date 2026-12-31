@@ -72,6 +72,16 @@ func timeBefore(param string) string {
 	return "time < " + p + " AND toStartOfHour(time) <= toStartOfHour(" + p + ")"
 }
 
+// ingestBefore trả phần nối " AND …" chỉ giữ sự kiện kho nhận trước at (query.Plan.IngestedBefore), cùng tham số của nó;
+// rỗng khi at zero. Câu danh sách và câu gom cùng dùng, để hai đường đọc đúng một tập sự kiện.
+func (t *translator) ingestBefore(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	t.params.Time("ingest_before", at)
+	return " AND ingest_time < {ingest_before:DateTime64(3, 'UTC')}"
+}
+
 // scanSQL dựng câu quét của một ScanPlan cùng tham số của nó. Cột đầu là time, rồi origin_source_ids khi tập nguồn có
 // giới hạn (Run lọc lại cần nó), sau đó đúng các trường của plan.Fields theo thứ tự.
 //
@@ -81,9 +91,26 @@ func timeBefore(param string) string {
 //
 // Khi thứ tự là giờ, khoá toStartOfHour(time) đứng trước time. Nó không đổi thứ tự (không giảm khi time tăng) nhưng trùng
 // đầu khoá sắp xếp của bảng, nên ClickHouse đọc theo khoá và dừng khi đủ LIMIT thay vì xếp cả khoảng. Xem listSettings.
+//
+// Câu có lệnh first_seen_* (plan.Seen) nối thêm bảng first_seen (seenJoins) và chọn thêm, sau các trường, hai cột known và
+// age cho mỗi lệnh; age là -1 khi chưa biết.
 func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 	var t translator
 	cond, _ := t.condition(p.Filter)
+	where := " WHERE " + timeFrom("from") + " AND " + timeBefore("to")
+	t.params.Time("from", p.Range.From)
+	t.params.Time("to", p.Range.To)
+	if s := t.sources(p.Sources); s != "" {
+		where += " AND " + s
+	}
+	where += t.ingestBefore(p.IngestBefore)
+	if cond != "" {
+		where += " AND " + cond
+	}
+	// Sau bộ lọc của câu (không gọi được cột nào của lệnh lookup), trước mọi điều kiện đọc hai cột seen.
+	for _, l := range p.Seen {
+		t.addSeen(l)
+	}
 	var b strings.Builder
 	b.WriteString("SELECT time")
 	if p.Sources.Restricted() {
@@ -93,17 +120,10 @@ func scanSQL(p query.ScanPlan) (string, *chquery.Params) {
 		b.WriteString(", ")
 		b.WriteString(selectExpr(f))
 	}
-	b.WriteString(" FROM events WHERE " + timeFrom("from") + " AND " + timeBefore("to"))
-	t.params.Time("from", p.Range.From)
-	t.params.Time("to", p.Range.To)
-	if s := t.sources(p.Sources); s != "" {
-		b.WriteString(" AND ")
-		b.WriteString(s)
+	for _, l := range p.Seen {
+		b.WriteString(", " + t.slots[l.Known] + ", toInt64(ifNull(" + t.numbers[l.Age] + ", -1))")
 	}
-	if cond != "" {
-		b.WriteString(" AND ")
-		b.WriteString(cond)
-	}
+	b.WriteString(" FROM events" + t.seenJoins(where) + where)
 	// Lệnh lookup và where đầu chuỗi chỉ để đọc ít dòng hơn: điều kiện dịch được thì thu hẹp, không thì bỏ. Go chạy lại.
 	t.lookups(p.Lookups)
 	for _, w := range p.Where {
@@ -297,6 +317,10 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 			dest = append(dest, &origin)
 		}
 		dest = append(dest, reader.cells...)
+		known, age := make([]string, len(p.Seen)), make([]int64, len(p.Seen))
+		for i := range p.Seen {
+			dest = append(dest, &known[i], &age[i])
+		}
 		for rows.Next() {
 			if err := rows.Scan(dest...); err != nil {
 				yield(query.Row{}, readError(err))
@@ -304,6 +328,15 @@ func (e *Events) Scan(ctx context.Context, p query.ScanPlan) iter.Seq2[query.Row
 			}
 			row := reader.row()
 			row.Time, row.Origin = at.UTC(), origin
+			if len(p.Seen) > 0 {
+				row.Seen = make([]query.SeenValue, len(p.Seen))
+				for i := range row.Seen {
+					row.Seen[i] = query.SeenValue{Known: known[i]}
+					if age[i] >= 0 {
+						row.Seen[i].Age, row.Seen[i].HasAge = age[i], true
+					}
+				}
+			}
 			if !yield(row, nil) {
 				return
 			}

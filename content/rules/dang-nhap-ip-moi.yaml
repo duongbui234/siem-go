@@ -1,0 +1,31 @@
+# Một tài khoản đăng nhập thành công từ một địa chỉ mà tài khoản đó chưa dùng quá một ngày: mật khẩu bị lộ thường được
+# dùng từ máy của người khác. "Mới" là cặp (người, địa chỉ) mà siem-go mới THẤY lần đầu (ADR-0061); tên người so không
+# phân biệt hoa thường. Luật chỉ bắt đầu kêu khi đã gom đủ 14 ngày lịch sử. Áp cho mọi đăng nhập (SSH, Windows). Chế độ
+# thử: chưa đo mức kêu nhầm ở bản cài thật; người đi công tác hay địa chỉ nhà đổi đều làm nó kêu.
+# Cặp được tính là đã thấy từ mọi sự kiện mang đủ hai trường, cả lần đăng nhập hỏng: kẻ thử sai một lần rồi đợi hơn một
+# ngày mới vào thì luật này im. Dò mật khẩu là luật riêng.
+id: dang-nhap-ip-moi
+version: 1
+name: Đăng nhập được từ địa chỉ tài khoản chưa dùng
+author: siem-go
+license: MIT
+severity: medium
+mode: record
+kind: scheduled
+every: 1m
+window: 10m
+entity: [user.name, src_endpoint.ip]
+requires: [user.name, src_endpoint.ip]
+technique: [T1078]
+ignore_when: 'Người dùng mạng di động hay VPN đổi địa chỉ liên tục; tài khoản máy chạy từ cụm nhiều địa chỉ.'
+suspicious_when: 'Tài khoản quản trị, địa chỉ ở ngoài tổ chức, giờ lạ, hay trước đó có nhiều lần đăng nhập hỏng.'
+query: |
+  class_uid=3002 status_id=1 user.name=* src_endpoint.ip=* | lookup first_seen_user_ip user.name, src_endpoint.ip as fs
+  | where fs.age < 86400 | stats count() by user.name, src_endpoint.ip
+tests:
+  - match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for root from 45.9.1.2 port 51234 ssh2'}
+  - match: {parser: linux-auth, raw: '<86>Dec  3 10:11:12 db-01 sshd[9]: Accepted publickey for deploy from 203.0.113.7 port 40000 ssh2: ED25519 SHA256:abc'}
+  # Gần giống: cùng tài khoản, cùng địa chỉ nhưng đăng nhập hỏng.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Failed password for root from 45.9.1.2 port 51234 ssh2'}
+  # Đăng nhập được tại chỗ: không có địa chỉ nguồn.
+  - no_match: {parser: linux-auth, raw: '<85>Dec  3 10:20:00 web-01 sudo[4100]:       an : TTY=pts/0 ; PWD=/home/an ; USER=root ; COMMAND=/bin/su'}

@@ -15,6 +15,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb"
+	"github.com/duongbui234/siem-go/internal/query"
 	"github.com/duongbui234/siem-go/internal/search"
 )
 
@@ -452,6 +453,11 @@ func (d *RuleDesk) Test(ctx context.Context, by Caller, id string, days int, sou
 	rule, tried, apiErr := triedRule(id, stored, source)
 	if apiErr != nil {
 		return search.Search{}, refused(apiErr)
+	}
+	// Lần thử đọc đúng những nguồn người đặt được đọc, mà lịch sử lần đầu thấy gom từ mọi nguồn (T-89): người không đọc được
+	// mọi nguồn thì từ chối ngay, thay vì đặt một câu chắc chắn hỏng.
+	if rule.Plan.ReadsSeen() && !search.SourcesOf(by.Principal).CoversEverySource() {
+		return search.Search{}, d.forbid(ctx, by, search.Action, id, query.ErrNeedAllSources.Error())
 	}
 	var warnings []string
 	if rule.WaitsForClose() {

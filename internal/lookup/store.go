@@ -20,6 +20,8 @@ var (
 	ErrUnknown = errors.New("unknown lookup table")
 	// ErrUnchanged: nội dung y hệt bản đang chạy.
 	ErrUnchanged = errors.New("the file is the same as the running version")
+	// ErrReservedName: tên bảng mang tiền tố dành cho lịch sử lần đầu thấy (ReservedName).
+	ErrReservedName = errors.New(`a table name that starts with "first_seen_" is reserved for the first-seen history`)
 	// ErrShape: loại khoá hay cột khoá không đúng với bảng đã có.
 	ErrShape = errors.New("the file does not fit this table")
 	// ErrTooMany: đã đủ MaxTables.
@@ -96,9 +98,13 @@ func (s *Store) Shape(ctx context.Context, name string) (kind Kind, key string, 
 
 // Publish ghi t thành bản mới của bảng t.Name ở trạng thái "loading", tạo bảng khi chưa có. Bản đang chạy không đổi:
 // jobs đưa bản mới xuống kho sự kiện rồi mới cho nó chạy (Publisher, Ready). Cả việc nằm trong một giao dịch, cùng với
-// việc loại bản "loading" cũ hơn và xoá bản đã bị thay quá keepVersions. Lỗi: ErrShape, ErrUnchanged (so với bản mới
-// nhất chưa bị loại), ErrTooMany. Có lỗi thì không gì đổi.
+// việc loại bản "loading" cũ hơn và xoá bản đã bị thay quá keepVersions. Lỗi: ErrReservedName (kiểm trước khi chạm cơ sở
+// dữ liệu: đây là cửa ghi duy nhất, nên mọi đường nạp đều bị chặn), ErrShape, ErrUnchanged (so với bản mới nhất chưa bị
+// loại), ErrTooMany. Có lỗi thì không gì đổi.
 func (s *Store) Publish(ctx context.Context, t *Table) (Published, error) {
+	if ReservedName(t.name) {
+		return Published{}, fmt.Errorf("publish lookup %q: %w", t.name, ErrReservedName)
+	}
 	if d, ok := s.definition(t.name); ok && (d.Kind != t.kind || d.Key != t.columns[0]) {
 		return Published{}, fmt.Errorf("%w: %s holds %s keys in a column named %q", ErrShape, d.Name, d.Kind, d.Key)
 	}

@@ -63,6 +63,18 @@ type translator struct {
 	utf8 []query.Field
 	// slots là biểu thức của những cột tra bảng dịch được (lookups), theo ô của chúng trên dòng.
 	slots map[query.Field]string
+	// numbers là biểu thức số (NULL khi thiếu) của những cột trong slots mà bản chất là số: cột age của first_seen_*.
+	numbers map[query.Field]string
+	// seen là các lệnh first_seen_* đã addSeen, theo thứ tự đánh số của phần nối.
+	seen []query.SeenLookup
+}
+
+// slot đặt biểu thức của cột ở ô f, cho các điều kiện và khoá gom gọi tới nó.
+func (t *translator) slot(f query.Field, expr string) {
+	if t.slots == nil {
+		t.slots = map[query.Field]string{}
+	}
+	t.slots[f] = expr
 }
 
 // str thêm một tham số chuỗi và trả chỗ giữ của nó trong SQL. Mọi hằng của người dùng đi qua đây hay
@@ -426,9 +438,21 @@ func (t *translator) compare(c *query.Compare) (string, precision) {
 }
 
 // compareSlot dịch "=" và "!=" trên một cột tra với hằng chữ. Ô thiếu là "", nên 'cột = ""' đúng khi không khớp, như Go.
-// Hằng là số thì Go so theo giá trị ("007" bằng "7") và phép so thứ tự cần số ở cả hai vế: hai thứ đó để Go. Trường động
-// khác (unmapped, eval) không có biểu thức nên cũng không đẩy.
+// Hằng là số thì Go so theo giá trị ("007" bằng "7") và phép so thứ tự cần số ở cả hai vế: hai thứ đó để Go, trừ cột kho
+// biết là số (numbers). Trường động khác (unmapped, eval) không có biểu thức nên cũng không đẩy.
 func (t *translator) compareSlot(c *query.Compare) (string, precision) {
+	if number, ok := t.numbers[c.Field]; ok && c.Value.IsNumber {
+		// Thiếu (NULL) thì "=" và phép so thứ tự sai, "!=" đúng, như Go so một ô trống với một số.
+		op := c.Op.String()
+		if c.Op == query.OpNe {
+			op = "="
+		}
+		sql := "ifNull(" + number + " " + op + " " + t.num(c.Value.Number) + ", 0)"
+		if c.Op == query.OpNe {
+			sql = "NOT " + sql
+		}
+		return sql, exact
+	}
 	expr, ok := t.slots[c.Field]
 	if !ok || c.Value.IsNumber || (c.Op != query.OpEq && c.Op != query.OpNe) {
 		return "", wider

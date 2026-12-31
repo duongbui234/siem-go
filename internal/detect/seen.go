@@ -69,6 +69,22 @@ ON CONFLICT (only_row) DO UPDATE SET started_at = $1, live_mark = $1, backfill_b
 	seenStalled  = `SELECT live_mark FROM siem.seen_state WHERE live_mark < now() - $1::interval`
 )
 
+// GatheredUpTo trả hàm đọc giờ vào kho mà việc gom đã đi tới (live_mark của siem.seen_state), cho WithGatheredUpTo. Hàm trả
+// giờ zero khi việc gom chưa chạy lần nào; gọi đồng thời được, và chặn tới khi PostgreSQL trả lời hay ctx bị huỷ.
+func GatheredUpTo(db DB) func(context.Context) (time.Time, error) {
+	return func(ctx context.Context) (time.Time, error) {
+		var at time.Time
+		err := db.QueryRow(ctx, "SELECT live_mark FROM siem.seen_state").Scan(&at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return time.Time{}, nil
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("read how far the first-seen history goes: %w", err)
+		}
+		return at.UTC(), nil
+	}
+}
+
 // SeenStore là bảng first_seen nhìn từ việc gom; storage.SeenTable cài nó. Mọi lời gọi chặn tới khi kho trả lời hay ctx
 // huỷ. Lỗi của một câu chạm trần thời gian hay bộ nhớ của kho là *query.LimitError.
 type SeenStore interface {

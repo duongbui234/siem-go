@@ -102,7 +102,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 	p.SetReady(true)
 	store := NewPostgresState(s.pool, s.install.ID, s.tell)
-	evaluator := NewEvaluator(s.events)
+	evaluator := NewEvaluator(s.events, WithGatheredUpTo(GatheredUpTo(s.pool)))
 	if s.wrap != nil {
 		evaluator = s.wrap(evaluator)
 	}

@@ -181,7 +181,7 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 				marks = reconcile.Marks{DB: db, Log: d.Logger}
 			}
 			return api.EventStore{
-				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept,
+				Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(marks)}, Lookup: kept, Seen: kept,
 				Progress: chquery.WithProgress, Close: client.Close,
 				// Trang nguồn đếm sự kiện hỏng bằng tài khoản của câu tìm, rồi api lọc theo phạm vi người xem.
 				SourceErrors: func(ctx context.Context, within time.Duration) (map[string]api.SourceErrorCount, error) {

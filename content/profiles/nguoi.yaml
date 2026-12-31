@@ -12,6 +12,10 @@ panels:
     viz: line
     query: 'user.name=$v | timechart count() by parser limit=7'
     size: {w: 12, h: 3}
+  - title: Địa chỉ đi cùng tên này, cả lần đăng nhập hỏng
+    viz: table
+    seen: {kind: user_ip, var: v}
+    size: {w: 12, h: 3}
   - title: Đăng nhập theo máy
     viz: table
     query: 'user.name=$v class_uid=3002 | stats count(eval(status_id=1)) as duoc, count(eval(status_id=2)) as hong by device.hostname | sort -hong | head 20'

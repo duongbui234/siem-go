@@ -23,15 +23,14 @@ var (
 // thứ tự của câu.
 func (t *translator) lookups(ls []query.StoreLookup) {
 	for _, l := range ls {
+		if l.Seen != nil {
+			t.addSeen(*l.Seen)
+			continue
+		}
 		for _, c := range l.Columns {
-			expr, ok := t.lookupExpr(l, c.Name)
-			if !ok {
-				continue
+			if expr, ok := t.lookupExpr(l, c.Name); ok {
+				t.slot(c.Field, expr)
 			}
-			if t.slots == nil {
-				t.slots = map[query.Field]string{}
-			}
-			t.slots[c.Field] = expr
 		}
 	}
 }

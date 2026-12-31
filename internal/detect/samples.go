@@ -244,6 +244,11 @@ func samplesOf(tests, tables *yaml.Node, tablesLine int, r Rule, run *Runner) ([
 	if tests.Kind != yaml.SequenceNode || len(tests.Content) > maxSamples {
 		return nil, problems, fmt.Errorf("must be a list of at most %d sample events, each {match: {…}} or {no_match: {…}}", maxSamples)
 	}
+	// Mẫu không có bảng first_seen: khoá có giá trị được coi là đã biết, tuổi 0 (xem query.Plan.StubSeen). r là bản chép,
+	// nên luật trả về không đổi.
+	if r.Plan != nil {
+		r.Plan = r.Plan.StubSeen()
+	}
 	// runnable là các mẫu chạy được ngay: luật không tra bảng, hay luật tra bảng đã gắn được vào bảng của tệp.
 	runnable := r.Plan != nil && (!reads || run != nil && len(problems) == 0)
 	if runnable && reads {

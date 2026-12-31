@@ -21,6 +21,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/localtime"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/query"
@@ -56,7 +57,12 @@ const (
 	CodeBusy        = "busy"         // quá nhiều ô đang chờ tính
 	CodeBadVariable = "bad-variable" // giá trị biến không hợp với trường mà ô này so
 	CodeBadPanel    = "bad-panel"    // ô của một trang đã lưu mà bản này không còn biên dịch được
+	// CodeNeedsAllSources: ô đọc lịch sử lần đầu thấy, gom từ mọi nguồn, mà người xem chỉ được đọc vài nguồn (T-89).
+	CodeNeedsAllSources = "needs-all-sources"
 )
+
+// maxSeenRows là số địa chỉ nhiều nhất mà ô "seen" của một người hiện (LLD 14 mục 3.5).
+const maxSeenRows = 50
 
 var (
 	// ErrNoPage là không có trang đó.
@@ -78,6 +84,12 @@ type Reader interface {
 	Read(ctx context.Context, by auth.Principal, plan *query.Plan, r query.TimeRange) (query.Table, error)
 }
 
+// SeenReader tra lịch sử lần đầu thấy (ADR-0061) cho ô "seen" của trang hồ sơ; storage.Events cài nó. Không đi qua Reader
+// vì đây là tra khoá trên bảng first_seen, không đọc sự kiện.
+type SeenReader interface {
+	SeenHistory(ctx context.Context, kind query.SeenKind, value string, limit int) (query.SeenHistory, error)
+}
+
 // Recorder ghi một dòng kiểm toán, bền rồi mới trả nil.
 type Recorder interface {
 	Record(ctx context.Context, e audit.Entry) error
@@ -89,7 +101,8 @@ type Denials interface {
 	Denied(ctx context.Context, typed string, e audit.Entry)
 }
 
-// Config là thứ Service cần; mọi trường bắt buộc trừ Pages, Profiles và Users. Có Users thì phải có Denials.
+// Config là thứ Service cần; mọi trường bắt buộc trừ Pages, Profiles, Users, và Seen khi không trang hồ sơ nào có ô
+// "seen". Có Users thì phải có Denials.
 type Config struct {
 	Pages []Page
 	// Profiles là trang hồ sơ (máy, người, IP): chạy y như trang thường nhưng không nằm trong danh sách trang, và chỉ
@@ -99,6 +112,7 @@ type Config struct {
 	Users   UserPages
 	Denials Denials
 	Reader  Reader
+	Seen    SeenReader
 	Audit   Recorder
 	// Lane là số câu của dashboard chạy trên kho cùng lúc ở tiến trình này: làn nền, để trang không chiếm hết số câu
 	// của tài khoản tìm (NFR-17).
@@ -148,7 +162,8 @@ type result struct {
 	done     time.Time // lúc tính xong, mốc cho freshFor
 	from, to time.Time
 	table    query.Table
-	code     string // rỗng là được
+	seen     *SeenInfo // khác nil ở kết quả của một ô "seen"
+	code     string    // rỗng là được
 	detail   string
 	size     int // cỡ ước lượng của table
 }
@@ -168,6 +183,12 @@ func New(cfg Config) (*Service, error) {
 	}
 	if s.profiles, err = byID(cfg.Profiles); err != nil {
 		return nil, err
+	}
+	// Thiếu kho đọc lịch sử thì mọi ô "seen" hỏng lúc xem: nói ngay lúc dựng, như mọi phần thiếu khác.
+	if cfg.Seen == nil && slices.ContainsFunc(cfg.Profiles, func(p Page) bool {
+		return slices.ContainsFunc(p.Panels, func(spec PanelSpec) bool { return spec.Seen != nil })
+	}) {
+		return nil, errors.New("dashboard: Seen is required by the profile pages")
 	}
 	if err := s.m.register(cfg.Metrics); err != nil {
 		return nil, err
@@ -251,6 +272,15 @@ type Panel struct {
 	Partial  []string  // các cờ query.Flag…
 
 	ErrorCode, ErrorText string
+	// Seen khác nil ở ô "seen" đã có số: những điều phải nói cạnh bảng.
+	Seen *SeenInfo
+}
+
+// SeenInfo là phần chữ dưới ô "seen": lịch sử có từ lúc nào, và bảng có đủ không.
+type SeenInfo struct {
+	Since time.Time // zero: đang gom lịch sử
+	More  bool      // còn địa chỉ ngoài những dòng đang hiện
+	Gap   bool      // bảng từng đầy, lần đầu của vài khoá có thể muộn hơn thật
 }
 
 // Origin là nơi yêu cầu đến, cho kiểm toán.
@@ -325,15 +355,27 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 			out.Panels[i].State = StateDone
 			continue
 		}
-		plan, err := query.CompileWith(spec.Query, vars, page.RequiredVars()...)
-		if err != nil {
-			// Tệp đã qua Load với biến trống, nên chỉ còn giá trị không hợp với trường mà ô này so.
-			out.Panels[i].State, out.Panels[i].ErrorCode = StateFailed, CodeBadVariable
-			out.Panels[i].ErrorText = "A variable value does not fit a field this panel compares"
-			continue
+		if spec.Seen != nil {
+			// Ô này không chạy câu: kiểm toán ghi loại tra, còn giá trị đã nằm trong Vars.
+			queries[i] = "seen " + spec.Seen.Kind.String()
+		} else {
+			plan, err := query.CompileWith(spec.Query, vars, page.RequiredVars()...)
+			if err != nil {
+				// Tệp đã qua Load với biến trống, nên chỉ còn giá trị không hợp với trường mà ô này so.
+				out.Panels[i].State, out.Panels[i].ErrorCode = StateFailed, CodeBadVariable
+				out.Panels[i].ErrorText = "A variable value does not fit a field this panel compares"
+				continue
+			}
+			out.Panels[i].Plan, out.Panels[i].Query = plan, plan.String()
+			queries[i] = out.Panels[i].Query
 		}
-		out.Panels[i].Plan, out.Panels[i].Query = plan, plan.String()
-		queries[i] = out.Panels[i].Query
+		// Lịch sử lần đầu thấy gom từ mọi nguồn, nên người chỉ đọc vài nguồn không được hỏi nó (T-89). Kiểm ở đây thay vì
+		// để câu hỏng, để ô nói đúng lý do.
+		plan := out.Panels[i].Plan
+		if (spec.Seen != nil || plan.ReadsSeen()) && !search.SourcesOf(by).CoversEverySource() {
+			out.Panels[i].State, out.Panels[i].ErrorCode = StateFailed, CodeNeedsAllSources
+			out.Panels[i].ErrorText = "This panel needs permission to read every log source"
+		}
 	}
 
 	if err := s.record(ctx, by, object, req, earliest, latest, vars, queries, from); err != nil {
@@ -345,12 +387,18 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 	olds := make([]*result, len(out.Panels))
 	for i := range out.Panels {
 		p := &out.Panels[i]
-		if p.Plan == nil {
+		if p.State == StateFailed || p.Plan == nil && p.Spec.Seen == nil {
 			continue
 		}
 		// Khoá gồm mọi thứ làm đổi kết quả: câu, khoảng như người xem viết, múi giờ (bin, hour()), và quyền.
 		key := strings.Join([]string{p.Query, earliest, latest, zone.String(), scope}, "\x00")
-		fresh, fl, old := s.ask(key, computation{by: by, plan: p.Plan, bounds: bounds, zone: zone, page: page.ID, panel: i})
+		c := computation{by: by, plan: p.Plan, bounds: bounds, zone: zone, page: page.ID, panel: i}
+		if seen := p.Spec.Seen; seen != nil {
+			// Lịch sử không phụ thuộc khoảng giờ hay múi giờ của người xem.
+			c.seen, c.value = seen, vars[seen.Var]
+			key = strings.Join([]string{"seen", seen.Kind.String(), c.value, scope}, "\x00")
+		}
+		fresh, fl, old := s.ask(key, c)
 		if fresh != nil {
 			fill(p, fresh, old)
 			continue
@@ -489,6 +537,9 @@ type computation struct {
 	zone   *time.Location
 	page   string
 	panel  int
+	// seen khác nil là ô tra lịch sử lần đầu thấy của value, không chạy plan.
+	seen  *SeenSpec
+	value string
 }
 
 // ask trả kết quả còn mới của khoá, hoặc chuyến tính mà người gọi phải chờ (đã có người tính, hay vừa khởi động ở
@@ -574,6 +625,25 @@ func (s *Service) run(ctx context.Context, c computation) (res *result) {
 	defer func() { <-s.lane }()
 
 	start := time.Now()
+	if c.seen != nil {
+		history, err := s.cfg.Seen.SeenHistory(ctx, c.seen.Kind, c.value, maxSeenRows)
+		s.m.seconds.Observe(time.Since(start).Seconds())
+		switch {
+		case err == nil:
+			s.m.runs.WithLabelValues("done").Inc()
+			table := seenTable(c.seen.Kind, history)
+			info := &SeenInfo{Since: history.Since, More: history.More, Gap: history.Gap}
+			return &result{at: start, done: time.Now(), table: table, seen: info, size: sizeOf(table)}
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return failed(search.CodeLimitTime, "The panel took longer than allowed")
+		case errclass.Of(err) == errclass.Transient:
+			return failed(search.CodeStoreUnavailable, "The event store could not be reached: reload the page")
+		}
+		if s.base.Err() == nil {
+			log.ErrorContext(ctx, "dashboard panel failed", logging.KeyError, err)
+		}
+		return failed(search.CodeInternal, "The panel failed: tell the operator")
+	}
 	plan := c.plan.At(start, c.zone)
 	r := plan.Range(query.TimeRange{From: c.bounds.earliest.Resolve(start), To: c.bounds.latest.Resolve(start)}, start)
 	if !r.From.Before(r.To) {
@@ -601,6 +671,23 @@ func (s *Service) run(ctx context.Context, c computation) (res *result) {
 	s.m.runs.WithLabelValues("done").Inc()
 	table.Evidence = nil // trang chưa dùng, và nó giữ mã sự kiện của từng nhóm trong RAM
 	return &result{at: start, done: time.Now(), from: r.From, to: r.To, table: table, size: sizeOf(table)}
+}
+
+// seenTable đổi lịch sử thành bảng của ô "seen": cột đầu là địa chỉ nguồn (chỉ với cặp người và địa chỉ), rồi giờ lần
+// đầu và lần cuối viết UTC theo RFC 3339, để nơi hiển thị đổi sang múi của người xem.
+func seenTable(kind query.SeenKind, history query.SeenHistory) query.Table {
+	out := query.Table{Columns: []string{"first_seen", "last_seen"}}
+	if kind == query.SeenUserIP {
+		out.Columns = []string{query.FieldSrcIP.String(), "first_seen", "last_seen"}
+	}
+	for _, e := range history.Entries {
+		row := []string{e.First.UTC().Format(time.RFC3339Nano), e.Last.UTC().Format(time.RFC3339Nano)}
+		if kind == query.SeenUserIP {
+			row = append([]string{e.Value}, row...)
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	return out
 }
 
 // keep cắt một bảng còn maxRows dòng. timechart không lệnh sau xếp theo giờ tăng dần, nên giữ đuôi: cắt đầu danh sách
@@ -686,5 +773,5 @@ func fillPending(p *Panel, old *result) {
 // show chép số của res vào ô.
 func (p *Panel) show(res *result) {
 	p.Columns, p.Rows, p.Partial = res.table.Columns, res.table.Rows, res.table.Flags
-	p.At, p.From, p.To = res.at, res.from, res.to
+	p.At, p.From, p.To, p.Seen = res.at, res.from, res.to, res.seen
 }

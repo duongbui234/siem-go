@@ -7,6 +7,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,6 +61,8 @@ type Row struct {
 	// Origin là các nguồn đã làm nên một tín hiệu; rỗng ở mọi sự kiện khác. Không phải một trường hỏi được: nó chỉ để
 	// xét quyền, và kho chỉ cần điền khi ScanPlan.Sources có giới hạn.
 	Origin []string
+	// Seen là câu trả lời của kho cho ScanPlan.Seen, cùng thứ tự; nil khi câu không đọc bảng first_seen_*.
+	Seen []SeenValue
 	// extra[i] là các giá trị của trường động FieldExtra+i: Run điền "unmapped.*" từ Values[FieldUnmapped], eval điền
 	// cột của nó.
 	extra [][]string
@@ -102,6 +105,12 @@ type ScanPlan struct {
 	// Filter: rộng hơn thì được, hẹp hơn thì không. Run chạy lại mọi lệnh trên từng dòng.
 	Lookups []StoreLookup
 	Where   []Expr
+	// Seen là các lệnh first_seen_* của câu. Khác Lookups, kho PHẢI làm chúng: mỗi dòng đưa lên mang Row.Seen cùng thứ tự,
+	// vì Run không có bảng first_seen để tự tra.
+	Seen []SeenLookup
+	// IngestBefore khác zero: chỉ đưa sự kiện kho nhận trước giờ này (Plan.IngestedBefore). Kho PHẢI lọc đúng: dòng không
+	// mang giờ vào kho nên Run không lọc lại được.
+	IngestBefore time.Time
 	// Order: xếp theo các khoá này trước, đúng như "sort" của Run, rồi mới theo thứ tự mặc định. Chỉ đặt khi kho cài
 	// Sorter và nhận các khoá.
 	//
@@ -118,6 +127,8 @@ type AggPlan struct {
 	Filter  Expr
 	Range   TimeRange
 	Sources Sources // tập nguồn được đọc; kho phải lọc đúng hẳn theo nó
+	// IngestBefore như ở ScanPlan: khác zero thì chỉ gom sự kiện kho nhận trước giờ này, lọc đúng hẳn.
+	IngestBefore time.Time
 	// Stats là lệnh gom. Bins là các lệnh bin đứng trước nó, theo thứ tự. Lookups và Where là các lệnh lookup và where
 	// trước stats; kho phải lọc đúng hẳn theo Where, sau khi mỗi sự kiện còn một dòng. Ngoài chúng, trước stats không còn
 	// lệnh nào đổi dòng.
@@ -296,6 +307,9 @@ func Run(ctx context.Context, s Store, p *Plan, r TimeRange, src Sources, l Limi
 	if p.unbound {
 		return Table{}, errUnbound
 	}
+	if p.ReadsSeen() && !src.CoversEverySource() {
+		return Table{}, ErrNeedAllSources
+	}
 	r = r.millis()
 	if p.Input != nil {
 		// Bảng tra không nằm trong kho: đọc nó thay cho kho, không gom ở kho, và không lọc theo nguồn vì dòng của bảng
@@ -379,7 +393,7 @@ func stats(ctx context.Context, s Store, p *Plan, e *env, r TimeRange, src Sourc
 		groups, ok, err := s.Aggregator.Aggregate(ctx, AggPlan{
 			Filter: p.Filter, Range: r, Sources: src, Stats: gather, Bins: push.bins, Lookups: push.lookups,
 			Where: push.where, Span: span, Zone: zone,
-			MaxGroups: l.Groups, Largest: l.LargestGroups, MaxBytes: gatherFactor * l.ListBytes,
+			MaxGroups: l.Groups, Largest: l.LargestGroups, MaxBytes: gatherFactor * l.ListBytes, IngestBefore: p.ingestBefore,
 		})
 		if err != nil {
 			return Table{}, err
@@ -484,6 +498,16 @@ func scan(ctx context.Context, s Scanner, plan ScanPlan, e *env, maxRows int, ke
 		if len(plan.Extra) > 0 && row.extra == nil {
 			row.extra = unmappedValues(row.Values[FieldUnmapped], plan.Extra)
 		}
+		// Cột của lệnh first_seen_* do kho điền; lệnh trong chuỗi không làm gì với chúng.
+		for i, v := range row.Seen {
+			if i == len(plan.Seen) {
+				break
+			}
+			row.set(plan.Seen[i].Known, v.Known)
+			if v.HasAge {
+				row.set(plan.Seen[i].Age, strconv.FormatInt(v.Age, 10))
+			}
+		}
 		// Điều kiện nguồn xét riêng: mọi plan đều đọc trường source_id (listFields và aggregate).
 		if !plan.Range.Contains(row.Time) || !plan.Sources.Allows(row.Values[FieldSourceID], row.Origin) || !match(plan.Filter, &row) {
 			continue
@@ -560,7 +584,7 @@ func list(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src Sour
 	push, _ := pushdown(p.Pre)
 	plan := ScanPlan{
 		Filter: p.Filter, Range: r, Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Order: how.order,
-		Lookups: push.lookups, Where: push.where,
+		Lookups: tableLookups(push.lookups), Where: push.where, Seen: p.seenLookups(), IngestBefore: p.ingestBefore,
 	}
 	all := l.ScanRows + 1 // thêm một để biết còn nữa
 	k := all

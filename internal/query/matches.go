@@ -17,6 +17,9 @@ func Matches(ctx context.Context, s Scanner, p *Plan, r TimeRange, src Sources, 
 	if err := p.matchable(); err != nil {
 		return false, err
 	}
+	if p.ReadsSeen() && !src.CoversEverySource() {
+		return false, ErrNeedAllSources
+	}
 	source := p.matchFeed(ctx, s, r, src, want, maxRows)
 	source.rows(func(row *Row) bool {
 		if keeps(p.Pre, row, nil) {
@@ -45,9 +48,13 @@ func MatchesExcept(ctx context.Context, s Scanner, planV, planW *Plan, r TimeRan
 	if err := errors.Join(planV.matchable(), planW.matchable()); err != nil {
 		return false, err
 	}
+	// planW chạy trên bản chép của dòng, nơi cột seen của kho đã được điền theo planV: hai câu không chung cách điền đó.
+	if planV.ReadsSeen() || planW.ReadsSeen() {
+		return false, errors.New("query: MatchesExcept cannot run a plan that reads first_seen_…")
+	}
 	source := planV.matchFeed(ctx, s, r, src, slices.Concat(want, fieldsOf(planW, nil)), maxRows)
 	push, _ := pushdown(planV.Pre)
-	source.plan.Lookups, source.plan.Where = push.lookups, push.where
+	source.plan.Lookups, source.plan.Where = tableLookups(push.lookups), push.where
 	source.rows(func(row *Row) bool {
 		before := *row
 		if !keeps(planV.Pre, row, nil) {
@@ -78,6 +85,9 @@ func (p *Plan) matchable() error {
 // một lần.
 func (p *Plan) matchFeed(ctx context.Context, s Scanner, r TimeRange, src Sources, want []Field, maxRows int) *feed {
 	base := append([]Field{FieldEventID, FieldSourceID}, want...)
-	plan := ScanPlan{Filter: p.Filter, Range: r.millis(), Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Max: maxRows + 1}
+	plan := ScanPlan{
+		Filter: p.Filter, Range: r.millis(), Sources: src, Fields: fieldsOf(p, base), Extra: p.Extra, Seen: p.seenLookups(),
+		Max: maxRows + 1, IngestBefore: p.ingestBefore,
+	}
 	return &feed{ctx: ctx, s: s, plan: plan, e: &env{}, max: maxRows, unique: true}
 }

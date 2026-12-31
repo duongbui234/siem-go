@@ -534,7 +534,10 @@ func aggregate(ctx context.Context, s Scanner, p *Plan, e *env, r TimeRange, src
 			base = append(base, a.Field)
 		}
 	}
-	plan := ScanPlan{Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra, Fields: fieldsOf(p, base)}
+	plan := ScanPlan{
+		Filter: p.Filter, Range: r, Sources: src, Max: l.ScanRows + 1, Extra: p.Extra, Fields: fieldsOf(p, base),
+		Seen: p.seenLookups(), IngestBefore: p.ingestBefore,
+	}
 	held := &buffer{budget: bufferFactor * l.ListBytes}
 	c := newCollector(gather, e, l)
 	c.zone, c.span = e.zone, span

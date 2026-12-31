@@ -47,6 +47,8 @@ type Plan struct {
 	clock clock
 	// unbound: câu đọc bảng tra mà chưa Bind, nên không chạy được.
 	unbound bool
+	// ingestBefore khác zero: câu chỉ đọc sự kiện kho nhận trước giờ này (IngestedBefore).
+	ingestBefore time.Time
 }
 
 // clock là giờ và múi giờ mà now(), hour(), weekday() và strftime() dùng. Zero: now() thiếu, múi giờ UTC.

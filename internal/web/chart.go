@@ -159,6 +159,50 @@ type mapChart struct {
 // shape là một nước đã tô bậc Class (l0 không có số, l1 tới l4 nhiều dần).
 type shape struct{ D, Class, Title, Href string }
 
+// seenHeads là tên cột của bảng ô "seen" trên web, theo tên cột của dashboard.
+var seenHeads = map[string]string{"src_endpoint.ip": "Địa chỉ nguồn", "first_seen": "Lần đầu", "last_seen": "Lần cuối"}
+
+// drawSeen vẽ bảng của một ô "seen": hai mốc giờ in theo múi người xem, địa chỉ nguồn dẫn tới hồ sơ của nó. Không có liên
+// kết sang ô tìm kiếm vì ô này không chạy câu nào (p.Plan nil). Bảng rỗng nói "chưa thấy", còn vì sao (chưa thấy bao giờ
+// hay đang gom) thì dòng ghi chú của ô nói (seenNote).
+func drawSeen(p api.DashboardPanel, zone *time.Location) chart {
+	if len(p.Rows) == 0 {
+		return chart{Empty: "Chưa thấy lần nào trong lịch sử."}
+	}
+	t := &tableChart{}
+	for _, c := range p.Columns {
+		t.Columns = append(t.Columns, seenHeads[c])
+	}
+	for _, row := range p.Rows {
+		cells := make([]tableCell, len(row))
+		for i, v := range row {
+			cells[i] = tableCell{Text: v}
+			if when, err := time.Parse(time.RFC3339Nano, v); err == nil {
+				cells[i].Text = when.In(zone).Format(eventTime)
+			} else if profile := profileLink(p.Columns[i], v); profile != "" {
+				cells[i].Href = profile
+			}
+		}
+		t.Rows = append(t.Rows, cells)
+	}
+	return chart{Table: t}
+}
+
+// seenNote là các câu dưới ô "seen": lịch sử có từ ngày nào hay đang gom, còn địa chỉ chưa hiện, và bảng từng đầy.
+func seenNote(info *api.DashboardSeenInfo, zone *time.Location) string {
+	note := "Đang gom lịch sử."
+	if !info.Since.IsZero() {
+		note = "Lịch sử từ " + info.Since.In(zone).Format("02/01/2006") + "."
+	}
+	if info.More {
+		note += " Chỉ hiện 50 địa chỉ mới nhất."
+	}
+	if info.Gap {
+		note += " Bảng từng đầy, nên lần đầu của vài giá trị có thể muộn hơn thật."
+	}
+	return note
+}
+
 // drawPanel dựng hình của ô p theo kiểu vẽ tệp trang khai. zone là múi giờ người xem, cho nhãn giờ và cho hai mốc của
 // liên kết. Bảng không hợp kiểu vẽ thì Problem nói thiếu gì, không đoán.
 func drawPanel(p api.DashboardPanel, zone *time.Location) chart {
@@ -170,6 +214,9 @@ func drawPanel(p api.DashboardPanel, zone *time.Location) chart {
 	case api.DashboardLine:
 		return drawLine(p, zone)
 	case api.DashboardTable:
+		if p.Spec.Seen != nil {
+			return drawSeen(p, zone)
+		}
 		return drawTable(p, zone)
 	case api.DashboardMap:
 		return drawMap(p, zone)

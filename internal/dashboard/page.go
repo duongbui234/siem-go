@@ -38,8 +38,9 @@ const (
 // Viz là cách vẽ một ô.
 type Viz string
 
-// Sáu cách vẽ. Năm cách đầu vẽ kết quả của câu trong ô. VizAttack thì không có câu: ô là lưới độ phủ ATT&CK
-// (ADR-0059), số của nó tính từ luật đang chạy và trường đã thấy, do nơi hiển thị hỏi bàn đọc độ phủ.
+// Sáu cách vẽ. Năm cách đầu vẽ kết quả của câu trong ô; riêng ô "seen" của trang hồ sơ (PanelSpec.Seen) là bảng không có
+// câu. VizAttack thì không có câu: ô là lưới độ phủ ATT&CK (ADR-0059), số của nó tính từ luật đang chạy và trường đã thấy,
+// do nơi hiển thị hỏi bàn đọc độ phủ.
 const (
 	VizNumber Viz = "number"
 	VizLine   Viz = "line"
@@ -85,6 +86,14 @@ type PanelSpec struct {
 	// Broken khác rỗng ở ô của một trang đã lưu mà bản siem-go này không còn biên dịch được: lý do, tiếng Anh. Ô đó hiện
 	// lỗi, các ô khác vẫn chạy (LLD 14 mục 6). Trang đi kèm không bao giờ có: tệp sai làm Load lỗi.
 	Broken string
+	// Seen khác nil là ô đọc lịch sử lần đầu thấy của một biến thay vì chạy câu (LLD 14 mục 3.5); chỉ trang hồ sơ có.
+	Seen *SeenSpec
+}
+
+// SeenSpec là ô "seen" như tệp khai: tra loại nào, bằng giá trị của biến nào.
+type SeenSpec struct {
+	Kind query.SeenKind
+	Var  string
 }
 
 // pageFile là hình của tệp YAML. "omitempty" chỉ làm tệp do form ghi ra gọn; lúc đọc không đổi gì.
@@ -108,11 +117,18 @@ type varFile struct {
 
 // panelFile là một mục của panels.
 type panelFile struct {
-	Title string   `yaml:"title"`
-	Viz   string   `yaml:"viz"`
-	Query string   `yaml:"query,omitempty"`
-	Of    string   `yaml:"of,omitempty"`
-	Size  sizeFile `yaml:"size"`
+	Title string    `yaml:"title"`
+	Viz   string    `yaml:"viz"`
+	Query string    `yaml:"query,omitempty"`
+	Of    string    `yaml:"of,omitempty"`
+	Seen  *seenFile `yaml:"seen,omitempty"`
+	Size  sizeFile  `yaml:"size"`
+}
+
+// seenFile là khoá "seen" của một ô trang hồ sơ: loại lịch sử (dst_ip, user_ip) và biến mang giá trị cần tra.
+type seenFile struct {
+	Kind string `yaml:"kind"`
+	Var  string `yaml:"var"`
 }
 
 // sizeFile là cỡ của một ô trên lưới 12 cột.
@@ -121,7 +137,7 @@ type sizeFile struct {
 	H int `yaml:"h"`
 }
 
-// PanelError là một ô bị từ chối. Index đếm từ 0, Field là khoá của tệp đang sai ("title", "viz", "size", "query", "of"),
+// PanelError là một ô bị từ chối. Index đếm từ 0, Field là khoá của tệp đang sai ("title", "viz", "size", "query", "of", "seen"),
 // để trang sửa đặt câu báo đúng cạnh ô nhập đó.
 type PanelError struct {
 	Index int
@@ -155,8 +171,15 @@ var (
 
 // Load đọc mọi tệp *.yaml ngay dưới dir của fsys, sắp theo mã trang. Tệp khác (README) được bỏ qua. Một tệp sai làm
 // cả Load lỗi: trang đi cùng binary, nên tệp sai là lỗi của bản phát hành và phải lộ lúc khởi động, không phải thành
-// một trang lặng lẽ biến mất.
-func Load(fsys fs.FS, dir string) ([]Page, error) {
+// một trang lặng lẽ biến mất. Ô "seen" bị từ chối; trang hồ sơ đọc bằng LoadProfiles.
+func Load(fsys fs.FS, dir string) ([]Page, error) { return load(fsys, dir, false) }
+
+// LoadProfiles là Load cho thư mục trang hồ sơ: nhận thêm ô "seen" (LLD 14 mục 3.5). Tách thành hàm riêng thay vì một cờ
+// trong tệp trang, để mọi đường đọc trang khác, kể cả trang người dùng viết, không thể mở ô này.
+func LoadProfiles(fsys fs.FS, dir string) ([]Page, error) { return load(fsys, dir, true) }
+
+// load là phần chung của Load và LoadProfiles; profile cho phép ô "seen".
+func load(fsys fs.FS, dir string, profile bool) ([]Page, error) {
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, fmt.Errorf("read dashboard pages: %w", err)
@@ -167,7 +190,7 @@ func Load(fsys fs.FS, dir string) ([]Page, error) {
 			continue
 		}
 		name := path.Join(dir, e.Name())
-		page, err := loadFile(fsys, name)
+		page, err := loadFile(fsys, name, profile)
 		if err != nil {
 			return nil, fmt.Errorf("dashboard page %s: %w", name, err)
 		}
@@ -183,8 +206,8 @@ func Load(fsys fs.FS, dir string) ([]Page, error) {
 	return pages, nil
 }
 
-// loadFile đọc tối đa maxSource byte của một tệp rồi Parse nó.
-func loadFile(fsys fs.FS, name string) (Page, error) {
+// loadFile đọc tối đa maxSource byte của một tệp rồi parse nó.
+func loadFile(fsys fs.FS, name string, profile bool) (Page, error) {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return Page{}, err
@@ -194,18 +217,22 @@ func loadFile(fsys fs.FS, name string) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	return Parse(data)
+	return parse(data, profile)
 }
 
 // Parse đọc và kiểm một tệp trang. Đọc chặt: khoá lạ, alias (vài dòng alias lồng nhau nở thành hàng tỉ nút), hay hai
-// tài liệu trong một tệp đều bị từ chối, vì một khoá gõ sai mà bị bỏ qua là một trang khác với điều người viết muốn.
-// Trang sai trả câu nói được sai ở đâu; một ô sai là *PanelError, một biến sai là *VarError. Dùng đồng thời được.
-func Parse(data []byte) (Page, error) {
+// tài liệu trong một tệp đều bị từ chối, vì một khoá gõ sai mà bị bỏ qua là một trang khác với điều người viết muốn. Ô
+// "seen" bị từ chối: chỉ trang hồ sơ đi kèm được có nó (LoadProfiles). Trang sai trả câu nói được sai ở đâu; một ô sai
+// là *PanelError, một biến sai là *VarError. Dùng đồng thời được.
+func Parse(data []byte) (Page, error) { return parse(data, false) }
+
+// parse là Parse với profile nói tệp có phải trang hồ sơ không: đọc chặt, kiểm chặt, và giữ nguyên văn tệp ở Source.
+func parse(data []byte, profile bool) (Page, error) {
 	file, err := decode(data, true)
 	if err != nil {
 		return Page{}, err
 	}
-	p, err := build(file, false)
+	p, err := build(file, false, profile)
 	if err != nil {
 		return Page{}, err
 	}
@@ -248,12 +275,12 @@ func hasAlias(n *yaml.Node) bool {
 }
 
 // build kiểm từng phần của tệp và dựng Page. Mỗi câu được biên dịch với mọi biến trống, nên câu sai, "$" đặt sai chỗ
-// hay biến không khai lộ ra lúc khởi động chứ không lúc người trực mở trang.
+// hay biến không khai lộ ra lúc khởi động chứ không lúc người trực mở trang. profile cho phép ô "seen".
 //
 // lenient dùng cho trang đã lưu trong PostgreSQL: trang đó đã qua build đúng nghĩa lúc ghi, nên thứ hỏng bây giờ là do
 // bản siem-go khác, và hỏng phải ở đúng một ô (LLD 14 mục 6): biến sai bị bỏ (câu nhắc tới nó thì ô đó hỏng), ô sai mang
 // Broken, mọi thứ quá trần bị cắt. Không dùng lenient cho thứ người dùng sắp ghi.
-func build(f pageFile, lenient bool) (Page, error) {
+func build(f pageFile, lenient, profile bool) (Page, error) {
 	p := Page{ID: f.ID, FileID: f.ID, Name: f.Name}
 	if !pageID.MatchString(p.ID) && !lenient {
 		return Page{}, fmt.Errorf("id %q must be lowercase letters, digits and -", p.ID)
@@ -301,7 +328,17 @@ func build(f pageFile, lenient bool) (Page, error) {
 	}
 	required := p.RequiredVars()
 	for i, pf := range f.Panels {
-		spec, field, err := buildPanel(pf, empty, required)
+		var (
+			spec  PanelSpec
+			field string
+			err   error
+		)
+		if pf.Seen != nil {
+			field = "seen"
+			spec, err = buildSeenPanel(pf, p.Vars, profile)
+		} else {
+			spec, field, err = buildPanel(pf, empty, required)
+		}
 		if err != nil {
 			if !lenient {
 				return Page{}, &PanelError{Index: i, Field: field, Err: err}
@@ -384,6 +421,46 @@ func buildPanel(f panelFile, vars map[string]string, required []string) (PanelSp
 		}
 	}
 	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Of: f.Of, Width: f.Size.W, Height: f.Size.H}, "", nil
+}
+
+// seenVarFields là những trường mà biến của ô "seen" loại đó được khai, để giá trị người xem gõ đã được kiểm đúng kiểu.
+var seenVarFields = map[query.SeenKind][]query.Field{
+	query.SeenDstIP:  {query.FieldSrcIP, query.FieldDstIP},
+	query.SeenUserIP: {query.FieldUserName},
+}
+
+// buildSeenPanel kiểm một ô "seen": chỉ ở trang hồ sơ, vẽ bảng, không có câu, loại là dst_ip hay user_ip, và biến đã khai
+// bắt buộc (biến trống thì không có gì để tra) mang trường hợp với loại. Cỡ và tên kiểm như mọi ô.
+func buildSeenPanel(f panelFile, vars []Var, profile bool) (PanelSpec, error) {
+	if !profile {
+		return PanelSpec{}, errors.New(`"seen" is only for the profile pages that ship with siem-go`)
+	}
+	if err := label("title", f.Title); err != nil {
+		return PanelSpec{}, err
+	}
+	if Viz(f.Viz) != VizTable || strings.TrimSpace(f.Query) != "" || f.Of != "" {
+		return PanelSpec{}, errors.New(`a "seen" panel has viz "table" and takes no "query" and no "of"`)
+	}
+	if f.Size.W < 1 || f.Size.W > gridWidth || f.Size.H < 1 || f.Size.H > maxHeight {
+		return PanelSpec{}, fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
+	}
+	var kind query.SeenKind
+	for k := range seenVarFields {
+		if k.String() == f.Seen.Kind {
+			kind = k
+		}
+	}
+	if kind == 0 {
+		return PanelSpec{}, fmt.Errorf(`seen: kind %q must be dst_ip or user_ip`, f.Seen.Kind)
+	}
+	i := slices.IndexFunc(vars, func(v Var) bool { return v.Name == f.Seen.Var })
+	if i < 0 || !vars[i].Required || !slices.Contains(seenVarFields[kind], vars[i].Field) {
+		return PanelSpec{}, fmt.Errorf("seen: var %q must be a required variable whose field fits %s", f.Seen.Var, kind)
+	}
+	return PanelSpec{
+		Title: f.Title, Viz: VizTable, Width: f.Size.W, Height: f.Size.H,
+		Seen: &SeenSpec{Kind: kind, Var: f.Seen.Var},
+	}, nil
 }
 
 // checkRatio kiểm một ô tỉ lệ: là ô số, câu ra một dòng (stats không "by"), và có cột of khác cột đầu. Câu được chạy

@@ -290,6 +290,9 @@ func panelsOf(res api.DashboardResult, zone *time.Location) panelsData {
 	out := panelsData{Next: int(res.Page.Refresh / time.Second)}
 	for _, p := range res.Panels {
 		v := panelView{Title: p.Spec.Title, Width: p.Spec.Width, Height: p.Spec.Height, Note: panelNote(p, zone)}
+		if p.Seen != nil {
+			v.Note = seenNote(p.Seen, zone) + " " + v.Note
+		}
 		switch p.State {
 		case api.DashboardDone, api.DashboardStale:
 			// Ô attack không có bảng để vẽ hình; lưới của nó do attackPanels điền.
@@ -322,6 +325,8 @@ func panelFailure(code string) string {
 		return "Giá trị biến không hợp với một trường mà ô này so."
 	case api.DashboardCodeBadPanel:
 		return "Ô này được lưu bằng một bản siem-go khác và bản này không chạy được nó. Chủ trang sửa lại ô hay xoá ô."
+	case api.DashboardCodeNeedsAllSources:
+		return "Cần quyền mọi nguồn: ô này đọc lịch sử lần đầu thấy, gom từ tất cả các nguồn."
 	}
 	if text, ok := failures[code]; ok {
 		return text

@@ -12,6 +12,10 @@ panels:
     viz: line
     query: 'device.hostname=$v | timechart count() by parser limit=7'
     size: {w: 12, h: 3}
+  - title: Tên miền mới máy này hỏi
+    viz: table
+    query: 'class_uid=4003 device.hostname=$v | lookup first_seen_domain query.hostname as fs | where fs.age < 86400 | stats count() by query.hostname | sort -count | head 10'
+    size: {w: 12, h: 3}
   - title: Người hay đi cùng
     viz: table
     query: 'device.hostname=$v user.name=* | stats count() by user.name | sort -count | head 10'

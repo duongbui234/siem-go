@@ -202,6 +202,25 @@ func hasNumbers(p dashboard.Panel) bool {
 	return false
 }
 
+// seedSeen đặt bảng first_seen như đã gom bù xong từ 30 ngày trước now, để các ô đọc lịch sử lần đầu thấy của trang hồ
+// sơ có số: địa chỉ dst là đích từ 20 ngày trước, hai người có địa chỉ đã dùng. Tên miền không có dòng nào, nên mọi tên
+// trong dữ liệu là "mới thấy".
+func seedSeen(t *testing.T, db string, now time.Time, dst string) {
+	t.Helper()
+	at := func(days int) string {
+		return "'" + now.AddDate(0, 0, -days).Format("2006-01-02 15:04:05.000") + "'"
+	}
+	values := []string{
+		"('_since', '_init', " + at(40) + ", " + at(40) + ")", "('_since', '_ready', " + at(40) + ", " + at(40) + ")",
+		"('_since', 'domain', " + at(30) + ", " + at(1) + ")", "('_since', 'dst_ip', " + at(30) + ", " + at(1) + ")",
+		"('_since', 'user_ip', " + at(30) + ", " + at(1) + ")",
+		"('dst_ip', toString(toIPv6('" + dst + "')), " + at(20) + ", " + at(1) + ")",
+		"('user_ip', 'root\x1f::ffff:10.0.1.5', " + at(20) + ", " + at(1) + ")",
+		"('user_ip', 'linh\x1f::ffff:10.0.1.6', " + at(2) + ", " + at(1) + ")",
+	}
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".first_seen VALUES "+strings.Join(values, ", "))
+}
+
 // connection trả địa chỉ nguồn và địa chỉ đích của dòng đầu tiên có đủ cả hai. loggen rút địa chỉ ngẫu nhiên, nên lấy
 // từ chính dữ liệu thay vì ghi cứng: nguồn thì chắc chắn "nối tới" một nơi, đích thì chắc chắn được một nơi "nối tới".
 func connection(t *testing.T, rows []row.Row) (src, dst string) {
@@ -263,13 +282,14 @@ func TestBuiltinDashboards(t *testing.T) {
 	if want := []string{"dang-nhap", "mang", "may-chu-web", "nguon-log", "tong-quan", "windows"}; !slices.Equal(ids, want) {
 		t.Fatalf("trang đi kèm = %v, muốn %v", ids, want)
 	}
-	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	profiles, err := dashboard.LoadProfiles(content.Profiles, "profiles")
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc, err := dashboard.New(dashboard.Config{
 		Pages: pages, Profiles: profiles,
 		Reader: search.Reader{Store: query.Store{Scanner: kept, Aggregator: kept.ForSearch(nil)}, Limits: limits},
+		Seen:   kept,
 		Audit:  noAudit{}, Lane: max(1, limits.Running-1),
 		Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
@@ -339,6 +359,7 @@ func TestBuiltinDashboards(t *testing.T) {
 	}
 
 	src, dst := connection(t, rows)
+	seedSeen(t, db, now, dst)
 	entities := map[string][]string{
 		"may":   {bastion, web, win},
 		"nguoi": {"root", "linh"},

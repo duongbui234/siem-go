@@ -408,6 +408,9 @@ func classify(ctx context.Context, err error) (code, detail string) {
 		return CodeLimitTime, "The search took longer than allowed: narrow the time range or add filters"
 	}
 	switch {
+	case errors.Is(err, query.ErrNeedAllSources):
+		// Lúc đặt đã kiểm (checkSeen), nên tới đây là phạm vi của người đặt vừa hẹp lại.
+		return CodeAccessLost, "lookup first_seen_… needs permission to read every log source"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return CodeLimitTime, "The search took longer than allowed: narrow the time range or add filters"
 	case errclass.Of(err) == errclass.Transient || errors.Is(err, query.ErrBusy):

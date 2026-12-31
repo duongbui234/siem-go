@@ -59,6 +59,8 @@ type (
 	DashboardPanelSpec = dashboard.PanelSpec
 	// DashboardPanel là một ô kèm số của nó.
 	DashboardPanel = dashboard.Panel
+	// DashboardSeenInfo là phần chữ cạnh bảng của ô "seen".
+	DashboardSeenInfo = dashboard.SeenInfo
 	// DashboardOrigin là nơi yêu cầu tới, đi vào dòng kiểm toán.
 	DashboardOrigin = dashboard.Origin
 	// DashboardInputError là tham số người xem đưa sai.
@@ -96,9 +98,10 @@ const (
 	// ActionDashboardShare là tên của đường bật và tắt chia sẻ; dòng kiểm toán của lượt tắt mang "dashboard.unshare".
 	ActionDashboardShare = dashboard.ActionShare
 
-	DashboardCodeBusy        = dashboard.CodeBusy
-	DashboardCodeBadVariable = dashboard.CodeBadVariable
-	DashboardCodeBadPanel    = dashboard.CodeBadPanel
+	DashboardCodeBusy            = dashboard.CodeBusy
+	DashboardCodeBadVariable     = dashboard.CodeBadVariable
+	DashboardCodeBadPanel        = dashboard.CodeBadPanel
+	DashboardCodeNeedsAllSources = dashboard.CodeNeedsAllSources
 
 	DashboardDone    = dashboard.StateDone
 	DashboardStale   = dashboard.StateStale

@@ -280,6 +280,9 @@ func (s *Site) searchCreate(w http.ResponseWriter, r *http.Request, who auth.Pri
 	case errors.Is(err, search.ErrLookupAccess):
 		s.refusedSearch(w, r, who, in, http.StatusForbidden,
 			searchData{Notice: "Cần quyền xem luật để dùng lookup hay inputlookup."})
+	case errors.Is(err, query.ErrNeedAllSources):
+		s.refusedSearch(w, r, who, in, http.StatusForbidden,
+			searchData{Notice: "Cần quyền đọc mọi nguồn log để dùng lookup first_seen_…: lịch sử đó gom từ tất cả các nguồn."})
 	case errors.As(err, &syntax):
 		e := markError(in.query, syntax)
 		s.refusedSearch(w, r, who, in, http.StatusBadRequest, searchData{Error: &e})

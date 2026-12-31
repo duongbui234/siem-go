@@ -58,6 +58,14 @@ var nameForm = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 // ValidName báo s dùng được làm tên bảng hay tên cột.
 func ValidName(s string) bool { return nameForm.MatchString(s) }
 
+// reservedPrefix là đầu tên của các bảng first_seen trong câu truy vấn (ADR-0061). lookup không được import query
+// (depguard), nên tiền tố khai lại ở đây; test của internal/app so nó với query.SeenPrefix.
+const reservedPrefix = "first_seen_"
+
+// ReservedName báo s không đặt được cho bảng của người dùng vì "lookup first_seen_…" đọc lịch sử lần đầu thấy chứ không
+// đọc bảng tra: bảng mang tên đó nạp được mà không câu nào đọc tới. Chỉ áp cho tên bảng, không áp cho tên cột. Hàm thuần.
+func ReservedName(s string) bool { return strings.HasPrefix(s, reservedPrefix) }
+
 // mapped là khối IPv6 chứa mọi địa chỉ IPv4 ở dạng bọc (::ffff:0:0/96).
 var mapped = netip.MustParsePrefix("::ffff:0.0.0.0/96")
 

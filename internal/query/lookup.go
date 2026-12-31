@@ -76,6 +76,9 @@ type StoreLookup struct {
 	Form       KeyForm
 	Dictionary string         // "": bản không có dòng nào, mọi cột đều thiếu
 	Columns    []LookupColumn // cột câu dùng: tên trong bảng và ô của nó trên dòng
+	// Seen khác nil là lệnh đọc một bảng first_seen_*: ba trường trên không có nghĩa, Columns là known rồi age, và kho phải
+	// tự tính chúng từ bảng first_seen. Chỉ có trong AggPlan; ScanPlan chở chúng ở ScanPlan.Seen.
+	Seen *SeenLookup
 }
 
 // TableUse là bản của một bảng mà một câu đã gắn: thứ ghi cạnh kết quả và tín hiệu để biết chúng tính bằng bản nào.
@@ -113,6 +116,11 @@ type Lookup struct {
 	TableRef
 	Source Field
 	As     string
+	// Seen khác 0 là lệnh đọc một bảng first_seen_* (ADR-0061): bảng không có bản để Bind, Source là trường đầu trong
+	// Seen.Fields(), Cols là đúng hai cột known rồi age, và giá trị do kho điền lúc đọc; trên dòng, lệnh không làm gì.
+	Seen SeenKind
+	// stub là bản sao của StubSeen: lệnh tự điền cột seen thay cho kho.
+	stub bool
 }
 
 // TableInput là "| inputlookup <bảng>" đứng đầu câu: mỗi dòng của bảng là một dòng của câu, cột mang đúng tên cột bảng.
@@ -130,6 +138,9 @@ func (p *parser) lookupCommand() (*Lookup, error) {
 	if len(p.lookups) == MaxLookups {
 		return nil, errorf(t.pos, "a query takes at most %d lookup commands", MaxLookups)
 	}
+	if strings.HasPrefix(t.text, SeenPrefix) {
+		return p.seenCommand(t)
+	}
 	src, f, err := p.readField("lookup " + t.text)
 	if err != nil {
 		return nil, err
@@ -137,17 +148,73 @@ func (p *parser) lookupCommand() (*Lookup, error) {
 	if f == FieldTime {
 		return nil, errorf(src.pos, "lookup cannot match on time")
 	}
-	if as := p.next(); !isWord(as, "as") {
-		return nil, errorf(as.pos, "expected as").withHint("lookup " + t.text + " " + src.text + " as name")
-	}
-	name, err := p.word("as", "a name for the columns")
+	name, err := p.asName("lookup " + t.text + " " + src.text)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.namespace(name); err != nil {
+	s := &Lookup{Table: t.text, pos: t.pos, Source: f, As: name.text}
+	p.lookups = append(p.lookups, s)
+	return s, nil
+}
+
+// asName đọc "as <tên>" đứng cuối lệnh lookup và kiểm tên đó dùng được làm đầu các cột. before là phần lệnh đã đọc, để
+// câu lỗi gợi ý cách viết đủ.
+func (p *parser) asName(before string) (token, error) {
+	if as := p.next(); !isWord(as, "as") {
+		return as, errorf(as.pos, "expected as").withHint(before + " as name")
+	}
+	name, err := p.word("as", "a name for the columns")
+	if err != nil {
+		return name, err
+	}
+	return name, p.namespace(name)
+}
+
+// seenCommand đọc phần sau tên một bảng first_seen_*: đúng các trường mà loại đó đòi, rồi "as <tên>". Hai cột
+// "<tên>.known" và "<tên>.age" được tạo ngay ở đây, không chờ Bind như bảng tra: bảng này không có bản, và cột của nó cố
+// định. t là tên bảng đã đọc.
+func (p *parser) seenCommand(t token) (*Lookup, error) {
+	kind, ok := seenKindOf(t.text)
+	if !ok {
+		var names []string
+		for _, k := range SeenKinds() {
+			names = append(names, k.SeenTableName())
+		}
+		return nil, errorf(t.pos, "unknown first-seen table %q", t.text).withHint("the first-seen tables are " + strings.Join(names, ", "))
+	}
+	if p.stats != nil {
+		return nil, errorf(t.pos, "lookup %s must come before %s", t.text, p.closedBy).withHint("move it in front of the grouping command")
+	}
+	want := kind.Fields()
+	names := make([]string, len(want))
+	for i, f := range want {
+		names[i] = f.String()
+	}
+	example := "lookup " + t.text + " " + strings.Join(names, ", ")
+	for i, f := range want {
+		if i > 0 && !p.more() {
+			return nil, errorf(p.peek().pos, "lookup %s needs %s", t.text, strings.Join(names, " and ")).withHint(example + " as name")
+		}
+		src, got, err := p.readField("lookup " + t.text)
+		if err != nil {
+			return nil, err
+		}
+		if got != f {
+			return nil, errorf(src.pos, "lookup %s reads %s, not %s", t.text, f, src.text).withHint(example + " as name")
+		}
+	}
+	name, err := p.asName(example)
+	if err != nil {
 		return nil, err
 	}
-	s := &Lookup{Table: t.text, pos: t.pos, Source: f, As: name.text}
+	s := &Lookup{Table: t.text, pos: t.pos, Source: want[0], As: name.text, Seen: kind}
+	for _, col := range []string{seenKnownColumn, seenAgeColumn} {
+		f, err := p.defineColumn(name.text+"."+col, name.pos)
+		if err != nil {
+			return nil, err
+		}
+		s.Cols = append(s.Cols, LookupColumn{Name: col, Field: f})
+	}
 	p.lookups = append(p.lookups, s)
 	return s, nil
 }
@@ -187,6 +254,10 @@ func (p *parser) inputCommand(plan *Plan) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(t.text, SeenPrefix) {
+		return errorf(t.pos, "%s is not a table that inputlookup can read", t.text).
+			withHint("ask about events: " + t.text + " is used with lookup")
+	}
 	plan.Input = &TableInput{TableRef{Table: t.text, pos: t.pos}}
 	p.input, p.cols = plan.Input, nil
 	return nil
@@ -200,9 +271,15 @@ func (p *parser) tableColumn(t token) (f Field, ok bool, err error) {
 	switch alias, rest, dotted := strings.Cut(t.text, "."); {
 	case dotted:
 		for _, l := range p.lookups[p.openFrom:] {
-			if l.As == alias {
-				ref, col = &l.TableRef, rest
+			if l.As != alias {
+				continue
 			}
+			// Hai cột của bảng first_seen đã được tạo lúc đọc lệnh, nên tên nào còn tới đây là tên không có.
+			if l.Seen != 0 {
+				return 0, false, errorf(t.pos, "%s is not a column of %s", t.text, l.Table).
+					withHint("its columns are " + alias + "." + seenKnownColumn + " and " + alias + "." + seenAgeColumn)
+			}
+			ref, col = &l.TableRef, rest
 		}
 		switch {
 		case ref != nil:
@@ -248,17 +325,19 @@ func (p *parser) finishTables(plan *Plan) {
 	if p.input != nil && p.closedBy == "" {
 		p.input.show, p.input.hidden = true, removed("")
 	}
-	plan.unbound = p.input != nil || len(p.lookups) > 0
+	// Lệnh first_seen_* không có bảng nào để gắn, nên một câu chỉ có chúng chạy được ngay.
+	plan.unbound = p.input != nil || slices.ContainsFunc(p.lookups, func(l *Lookup) bool { return l.Seen == 0 })
 }
 
-// tableRefs trả phần chung của mọi lệnh bảng tra của p, theo thứ tự chạy.
+// tableRefs trả phần chung của mọi lệnh bảng tra của p, theo thứ tự chạy. Lệnh first_seen_* không đọc bảng tra nào nên
+// không có trong đó: nó không có bản để gắn, ghi cạnh kết quả hay nạp.
 func (p *Plan) tableRefs() []*TableRef {
 	var out []*TableRef
 	if p.Input != nil {
 		out = append(out, &p.Input.TableRef)
 	}
 	for _, s := range slices.Concat(p.Pre, p.Post) {
-		if l, ok := s.(*Lookup); ok {
+		if l, ok := s.(*Lookup); ok && l.Seen == 0 {
 			out = append(out, &l.TableRef)
 		}
 	}
@@ -308,7 +387,7 @@ func (p *Plan) Bind(t Tables) (*Plan, error) {
 	}
 	for _, stages := range [][]Stage{out.Pre, out.Post} {
 		for i, s := range stages {
-			if l, ok := s.(*Lookup); ok {
+			if l, ok := s.(*Lookup); ok && l.Seen == 0 {
 				bound := *l
 				if err := out.bindLookup(&bound, t); err != nil {
 					return nil, err
@@ -418,7 +497,16 @@ func (p *Plan) bindInput(in *TableInput, t Tables) error {
 
 // apply ghi các cột của lệnh lên dòng r: ô của dòng khớp, hay thiếu khi không khớp. Ô rỗng của bảng cũng là thiếu. r
 // phải có đủ ô extra của câu đã gắn.
+//
+// Lệnh first_seen_* không làm gì: kho đã điền hai cột lúc đưa dòng lên (scan), vì câu trả lời nằm ở bảng first_seen chứ
+// không ở bộ nhớ. Chỉ bản sao của StubSeen tự điền.
 func (l *Lookup) apply(r *Row) {
+	if l.Seen != 0 {
+		if l.stub {
+			l.applyStub(r)
+		}
+		return
+	}
 	cells := l.find(r)
 	for i, c := range l.Cols {
 		v := ""
@@ -484,6 +572,10 @@ func (s tableScanner) Scan(ctx context.Context, plan ScanPlan) iter.Seq2[Row, er
 
 // pushed trả l ở dạng kho dịch được. l phải đã gắn.
 func (l *Lookup) pushed() StoreLookup {
+	if l.Seen != 0 {
+		seen := l.seenLookup()
+		return StoreLookup{Source: l.Source, Columns: l.Cols, Seen: &seen}
+	}
 	return StoreLookup{Source: l.Source, Form: l.data.Form(), Dictionary: l.data.Dictionary(), Columns: l.Cols}
 }
 

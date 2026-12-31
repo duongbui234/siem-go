@@ -72,6 +72,9 @@ func parseLoad(args []string) (loadRequest, error) {
 	if !lookup.ValidName(req.name) {
 		return req, &UsageError{Err: fmt.Errorf("table name %q: start with a-z and use only a-z, 0-9 and _", req.name)}
 	}
+	if lookup.ReservedName(req.name) {
+		return req, &UsageError{Err: fmt.Errorf("table name %q: %w", req.name, lookup.ErrReservedName)}
+	}
 	if *kind != "" {
 		k, err := lookup.ParseKind(*kind)
 		if err != nil {

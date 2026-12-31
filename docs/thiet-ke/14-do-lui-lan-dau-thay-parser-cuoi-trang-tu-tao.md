@@ -146,7 +146,7 @@ Một lần gom một lát là **hai câu** `INSERT … SELECT` (mục 4.2): kho
 - **Bỏ qua** `source_id` `findings`, `audit`.
 - **Trần:** mỗi giờ đếm dòng theo loại (số đếm nằm trong `job_state.detail` cho lượt sau và bản `jobs` khác). Loại nào quá 100 triệu thì thôi ghi khoá **của loại đó**, ghi `_gap`, mở mục báo `first-seen-full`. Hết đầy (TTL bỏ phần cũ, hay người vận hành `ALTER TABLE … DROP PARTITION`) thì gom tiếp; sự kiện nhận trong quãng đầy, cộng 14 ngày, vẫn là "chưa biết".
 
-**Luật theo lịch chờ việc gom.** Luật có `lookup first_seen_*` chỉ xét sự kiện có `ingest_time < live_mark` (bộ chạy lấy đầu trên là `min(đầu trên thường, live_mark)`). Nhờ vậy `age` không phụ thuộc việc gom nhanh hay chậm, kể cả khi `jobs` chạy bù sau lúc chết. Cái giá: trễ thêm tới khoảng hai phút (G3B-8 đã nhận "tới khoảng ba phút"). Việc gom đứng thì luật loại này đứng theo; quá 15 phút thì mở mục báo `first-seen-stalled`, quá `maxCatchUp` thì thành khoảng hở như mọi luật. Mục đó do việc `rule-check` mở, từ `seen_state.live_mark`: chính việc gom lỗi liên tục thì không ghi được sự cố nào của mình, còn câu này chỉ cần PostgreSQL. (Phần luật chờ mốc thuộc ticket 55.)
+**Luật theo lịch chờ việc gom.** Luật có `lookup first_seen_*` chỉ đọc sự kiện có `ingest_time < live_mark`: bộ chạy lấy đầu trên là `min(đầu trên thường, live_mark)`, **và** câu tính lại từng cửa sổ cũng mang mốc đó (`query.Plan.IngestedBefore`, thành `ScanPlan.IngestBefore`, `AggPlan.IngestBefore`; kho phải lọc đúng). Không có nửa sau thì một cửa sổ bị chạm đếm cả sự kiện chưa gom, tuổi của chúng tính ra nhỏ hơn thật tới bằng độ rộng cửa sổ. Sự kiện bị bỏ được đếm ở lượt sau, khi mốc gom đã qua nó. Mốc luật mới hơn `live_mark`, hay chưa có `seen_state`, thì lượt đó không xét gì và mốc đứng. Đếm lại cảnh báo đã đóng không chặn: nó đếm mọi sự kiện kho đang có. Nhờ vậy `age` không phụ thuộc việc gom nhanh hay chậm, kể cả khi `jobs` chạy bù sau lúc chết. Cái giá: trễ thêm tới khoảng hai phút (G3B-8 đã nhận "tới khoảng ba phút"). Việc gom đứng thì luật loại này đứng theo; quá 15 phút thì mở mục báo `first-seen-stalled`, quá `maxCatchUp` thì thành khoảng hở như mọi luật. Mục đó do việc `rule-check` mở, từ `seen_state.live_mark`: chính việc gom lỗi liên tục thì không ghi được sự cố nào của mình, còn câu này chỉ cần PostgreSQL. (Phần luật chờ mốc là ticket 55.)
 
 ### 3.3 Cột băm tệp (ticket 54)
 
@@ -169,7 +169,7 @@ lookup first_seen_file_hash file.hashes.sha256       as fs
 lookup first_seen_user_ip   user.name, src_endpoint.ip as fs
 ```
 
-Chỉ đúng những trường đó. Ra `fs.known` và `fs.age` (nghĩa ở ADR-0061).
+Chỉ đúng những trường đó, đúng thứ tự đó: khoá của bảng gom từ các cột này, nên tra bằng trường khác luôn ra "mới". Ra `fs.known` và `fs.age` (nghĩa ở ADR-0061).
 
 ```text
 # Lịch sử tên miền có từ 01/12. Sự kiện nhận lúc 30/12 10:00:00:
@@ -182,12 +182,12 @@ moi.example      (chưa có dòng)             yes       0
 
 **`internal/query`:**
 
-- `Lookup` thêm `Seen SeenKind` (0 là bảng thường). `TableNames()` không kể, `Bind` bỏ qua, `Lookup.apply` **không làm gì** (giá trị do kho điền). `MaxLookups` (4) đếm cả chúng.
-- Chỉ đứng trước `stats`. `inputlookup first_seen_*` là lỗi. `internal/lookup` từ chối tên bảng người dùng bắt đầu bằng `first_seen_`.
-- `Run` và `Matches` trả `ErrNeedAllSources` khi câu có lệnh này mà `Sources` không phủ mọi nguồn (`only` rỗng, `except` chỉ gồm `findings`, `audit`). API và web trả 403 kèm câu đó; ô dashboard hiện "cần quyền mọi nguồn".
-- `ScanPlan` thêm `Seen []SeenLookup`, `Row` thêm `Seen []SeenValue{Known string; Age int64; HasAge bool}`; `scan()` chép vào cột của câu. `AggPlan` chở cùng thông tin trong danh sách lookup.
+- `Lookup` thêm `Seen SeenKind` (0 là bảng thường). `TableNames()` không kể, `Bind` bỏ qua, `Lookup.apply` **không làm gì** (giá trị do kho điền; chỉ bản sao của `StubSeen` tự điền). `MaxLookups` (4) đếm cả chúng.
+- Chỉ đứng trước `stats`. `inputlookup first_seen_*` là lỗi. `lookup.Store.Publish` (cửa ghi duy nhất) và `siemctl content import`, `siemctl lookup load` từ chối tên bảng bắt đầu bằng `first_seen_`.
+- `Run` và `Matches` trả `ErrNeedAllSources` khi câu có lệnh này mà `Sources` không phủ mọi nguồn (`only` rỗng, `except` chỉ gồm `findings`, `audit`). API và web trả 403 kèm câu đó ngay lúc đặt câu (`search.Create`) và lúc thử lùi một luật (`RuleDesk.Test`), cả hai ghi kiểm toán là bị từ chối; ô dashboard hiện "cần quyền mọi nguồn" (`needs-all-sources`). Phạm vi của người đặt hẹp lại sau khi đặt thì câu hỏng với `access-lost`. Đếm lại cảnh báo đã đóng chỉ đọc các nguồn của cảnh báo, qua `query.CountingSources`: đó là phạm vi đếm của hệ thống, không phải quyền của một người.
+- `ScanPlan` thêm `Seen []SeenLookup` (kho **phải** làm, khác `Lookups` chỉ để đọc ít hơn), `Row` thêm `Seen []SeenValue{Known string; Age int64; HasAge bool}`; `scan()` chép vào cột của câu. `AggPlan` chở cùng thông tin trong danh sách lookup. Cả hai thêm `IngestBefore` (mục 3.2).
 
-**`internal/storage`:** mỗi lệnh thêm một `LEFT JOIN` và hai biểu thức (câu đầy đủ ở mục 4.2). Đẩy được phép gộp thì dùng slot như `lookupsql.go`; không thì đường Go đọc `Row.Seen`. Hai đường ra cùng kết quả (test so).
+**`internal/storage`:** mỗi lệnh thêm một `LEFT JOIN` và hai biểu thức (câu đầy đủ ở mục 4.2). `age` có thêm dạng số, nên `fs.age < 86400` lọc ngay ở kho. Đẩy được phép gộp thì dùng slot như `lookupsql.go`; không thì đường Go đọc `Row.Seen` (ví dụ `count(eval(fs.age < 86400))`: kho không chứng được hai đường giống nhau). Hai đường ra cùng kết quả (test so).
 
 **Mẫu của luật (F-21, ADR-0060).** `first_seen_*` không phải bảng tra: không khai trong `test_tables` (khai thì lỗi như bảng câu không tra). `Lookup.apply` không điền gì, nên `detect.RunSamples` chạy mẫu trên `plan.StubSeen()`, bản sao của kế hoạch mà lệnh seen trả `known="yes"`, `age=0` khi mọi trường khoá khác rỗng, để trống khi thiếu khoá. Kho giả trong bộ nhớ của test khác dùng cùng bản sao đó. Vì vậy mẫu chỉ chứng bộ lọc và khoá; ngưỡng `fs.age` do test tích hợp của kho chứng.
 
@@ -206,31 +206,35 @@ query: >-
   | where fs.age < 86400 | stats count() by device.hostname, query.hostname
 ```
 
-Ba luật đi kèm thêm ở ticket 55, cả ba `mode: record` (chưa có số liệu kêu nhầm, G3B-11); cửa sổ, chu kỳ, mức và mẫu theo đúng khuôn luật theo lịch của ticket 33:
+Ba luật đi kèm thêm ở ticket 55, cả ba `mode: record` (chưa có số liệu kêu nhầm, G3B-11); cửa sổ 10 phút, chu kỳ 1 phút và mẫu theo khuôn luật theo lịch của ticket 33:
 
 | Tệp | Câu |
 |---|---|
 | `ten-mien-moi.yaml` | như trên |
-| `ip-dich-moi.yaml` | `class_uid=4001 dst_endpoint.location.country=* \| lookup first_seen_dst_ip dst_endpoint.ip as fs \| where fs.age < 86400 \| stats count() by src_endpoint.ip, dst_endpoint.ip` (chỉ địa chỉ công khai có nước; cần GeoIP) |
+| `ip-dich-moi.yaml` | `class_uid=4001 dst_endpoint.ip=* NOT (<dải riêng, loopback, link-local, CGNAT, multicast, IPv4 và IPv6>) \| lookup first_seen_dst_ip dst_endpoint.ip as fs \| where fs.age < 86400 \| stats count() by src_endpoint.ip, dst_endpoint.ip` |
 | `dang-nhap-ip-moi.yaml` | `class_uid=3002 status_id=1 user.name=* src_endpoint.ip=* \| lookup first_seen_user_ip user.name, src_endpoint.ip as fs \| where fs.age < 86400 \| stats count() by user.name, src_endpoint.ip` |
 
-Mỗi luật có một mẫu `match` và một mẫu `no_match` (ADR-0034): `ten-mien-moi` dùng sự kiện lớp khác để không khớp, `dang-nhap-ip-moi` dùng một lần đăng nhập hỏng. Mẫu của `ip-dich-moi` viết dạng bảng trường, vì bộ chạy mẫu dòng thô không thêm GeoIP.
+**`ip-dich-moi` lọc bằng dải địa chỉ, không bằng `dst_endpoint.location.country=*`** (bản trước của mục này). Nước chỉ có khi bản cài bật GeoIP và địa chỉ có trong bộ dữ liệu; thiếu một trong hai thì luật im mà không báo gì, và mẫu dòng thô của F-21 không chạy được vì bộ chạy mẫu không thêm GeoIP. Không dùng `is_private_ip()`: hàm trong `where` không đẩy xuống kho.
 
-Lab có "đồng hồ giả" bằng một dòng `_since` lùi 15 ngày, ghi trong README của lab:
+**Đăng nhập hỏng cũng làm một cặp thành cũ.** Khoá `user_ip` gom từ mọi sự kiện mang đủ hai trường (ADR-0061 nói "cặp (người dùng, IP)", không nói đăng nhập được), nên `dang-nhap-ip-moi` im khi địa chỉ đó đã thử sai từ hơn một ngày trước; `ip-dich-moi` cũng vậy với một kết nối từng bị chặn (T-99). Muốn chỉ tính đăng nhập được thì phải thêm loại khoá, tức đổi hợp đồng bằng một ADR mới. Ô hồ sơ người vì vậy gọi là "địa chỉ đi cùng tên này".
+
+Mỗi luật có ít nhất hai mẫu `match` và hai mẫu `no_match` là dòng log thô (ADR-0034, ADR-0060), trong đó một `no_match` cùng parser, cùng lớp sự kiện với một `match`.
+
+Lab có "đồng hồ giả" bằng một dòng `_since` lùi 15 ngày, câu lệnh ở [deploy/lab/README.md](../../deploy/lab/README.md):
 
 ```sql
 INSERT INTO siem.first_seen VALUES ('_since', 'dst_ip', now64(3) - INTERVAL 15 DAY, now64(3));
 ```
 
-**Hồ sơ.** Định dạng trang thêm ô `seen: {kind: dst_ip|user_ip, var: <tên biến required>}` thay cho `query`; `viz: table`; chỉ nhận trong `content/profiles/`. `dashboard.Service` đọc qua interface `SeenReader` do `storage` cài, **không** qua `search.Reader`: đây là tra khoá, không đọc sự kiện. Đòi quyền mọi nguồn.
+**Hồ sơ.** Định dạng trang thêm ô `seen: {kind: dst_ip|user_ip, var: <tên biến required>}` thay cho `query`; `viz: table`. Chỉ `dashboard.LoadProfiles` nhận ô này, và chỉ `content/profiles/` đọc bằng nó; `Load`, `Parse` (trang bảng số, sau này trang tự tạo) từ chối. `dashboard.Service` đọc qua interface `SeenReader` do `storage` cài, **không** qua `search.Reader`: đây là tra khoá, không đọc sự kiện; `query.SeenHistory` là kiểu chung của hai gói. Đòi quyền mọi nguồn, kiểm trước khi đọc.
 
 | Hồ sơ | Ô | Nội dung |
 |---|---|---|
-| IP | `seen: {kind: dst_ip, var: ip}` | lần đầu, lần cuối **là đích** (`key = toString(toIPv6(ip))`) |
-| Người | `seen: {kind: user_ip, var: nguoi}` | 50 IP của người đó, mới nhất trước (`startsWith(key, lower(người) \|\| '\x1f')`) |
-| Máy | ô câu thường | "Tên miền mới máy này hỏi": `class_uid=4003 device.hostname=$may \| lookup first_seen_domain query.hostname as fs \| where fs.age < 86400 \| stats count() by query.hostname \| sort -count \| head 10` |
+| IP | `seen: {kind: dst_ip, var: v}` | lần đầu, lần cuối **là đích** (`key = toString(toIPv6(ip))`) |
+| Người | `seen: {kind: user_ip, var: v}` | 50 IP đi cùng tên đó (cả đăng nhập hỏng), mới thấy lần đầu đứng trước (`startsWith(key, lower(người) \|\| '\x1f')`) |
+| Máy | ô câu thường | "Tên miền mới máy này hỏi": `class_uid=4003 device.hostname=$v \| lookup first_seen_domain query.hostname as fs \| where fs.age < 86400 \| stats count() by query.hostname \| sort -count \| head 10` |
 
-Tên biến (`ip`, `nguoi`, `may` ở trên) theo đúng tệp hồ sơ của ticket 47. Dưới ô `seen`: "lịch sử từ <ngày>", hay "đang gom lịch sử". `last_seen` chỉ hiện ở đây.
+Dưới ô `seen`: "Lịch sử từ <ngày>." hay "Đang gom lịch sử." (`_ready` chưa có), thêm "Chỉ hiện 50 địa chỉ mới nhất." khi bị cắt, và một câu nói lần đầu của vài giá trị có thể muộn hơn thật khi loại đó từng có dòng `_gap`. `last_seen` chỉ hiện ở đây.
 
 ### 3.6 Dò lùi (ticket 53)
 
@@ -673,7 +677,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 |---|---|---|
 | 53 | `TestRetro_ThreeDaysAgo` (cả 100 tín hiệu trên 150 sự kiện và dòng danh sách đi theo tín hiệu); `TestRetro_Once_INV05`; `TestRetro_Lane`; `TestRetro_NotMergedWithLive`; `TestRetro_SkipsSignalled`; `TestRetro_ModeAndException`; `TestRetro_StoreLimit_INV10`; `TestLookup_KeepsRetroVersions`; `TestMatchesExcept`, `TestMatchesExcept_Unbound`; `TestEvents_Background`; nhãn và chữ: `TestReason_Backmatch`, `TestCompose_Backmatch`, `TestWeb_BackmatchLabel`, `TestWeb_Health_Retro` | Chết trước commit sau khi đã ghi Kafka; kho chạm trần; đang phải nhường làn. **Chưa có bài:** luật tắt hay hỏng giữa chừng, bản mới đến giữa lúc đang dò, trần 2.000 cảnh báo, trần 1.000.000 dòng |
 | 54 | `TestFirstSeen_Recompute_INV08` (gom lại, cả sau khi xoá mốc, ra cùng số); `TestFirstSeen_ReceiveTime` (giờ log giả); `TestFirstSeen_GathersNewEvents`; `TestFirstSeen_SplitsLargeSlice`; `TestFirstSeen_Restored` (mất bảng, rồi nạp lại sự kiện cũ); `TestFirstSeen_LostMidRun` (mất bảng giữa một lượt); `TestFirstSeen_FullKind_T91`; `TestFirstSeen_Runner` (báo cáo và số đo qua vòng việc nền); `TestFirstSeen_StalledIssue`; `TestSeenTable_Keys`; `TestAccounts_SeenWriterCannotReadRaw`; `TestSeen_NoMaterializedView`; `TestColumns_FileSHA256`; `TestWeb_Health_FirstSeen` | ClickHouse lỗi giữa hai câu (`TestFirstSeen_FailsBetweenStatements`). **Chưa có bài:** câu gom hết giờ hay hết nhớ thật (chỉ thử đường chia đôi vì đạt trần dòng) |
-| 55 | `TestFirstSeen_Unknown14d`; luật tính lại cửa sổ cũ ra cùng kết quả; `TestSeenLookup_NeedsAllSources_T89`; `TestRule_RealtimeRejectsSeen`; `TestRunSamples_SeenLookup` (khoá thiếu thì không khớp; `test_tables` khai bảng seen là lỗi); hai đường gộp (ClickHouse, Go) ra cùng bảng; `TestScheduler_WaitsForSeenMark` | Việc gom đứng |
+| 55 | `TestFirstSeen_Unknown14d`; `TestFirstSeen_Recompute_INV08_Rule`; `TestSeenLookup_KeysAndStates`, hai đường gộp (ClickHouse, Go) ra cùng bảng; `TestSeenLookup_IngestedBefore`; `TestSeenLookup_NeedsAllSources_T89` và cùng mã đó ở tìm kiếm, API, thử lùi, ô hồ sơ; `TestRule_RealtimeRejectsSeen`, `TestRule_ScheduledSeen`; `TestRunSamples_SeenLookup` (khoá thiếu thì không khớp; `test_tables` khai bảng seen là lỗi); `TestScheduler_WaitsForSeenMark`; `TestRule_Recount_SeenCountsClosed`; `TestPublish_ReservedName`; `TestLoadProfiles_Seen`, `TestSeenPanel`, `TestProfile_Seen` | Việc gom đứng hay chưa chạy; mốc gom không đọc được; người bị giới hạn nguồn |
 | 56, 57 | Sáu cổng; test bảng từng ca; `TestPostgres_ForgedSuccess_T92`; `TestProcess_CloudTrail50`; `TestDecl_SHA256_Skips`; golden của parser cũ không đổi | Dòng cụt 256 KiB; `EventList` 1.001 phần tử |
 | 58 | `TestDashboard_Limits`; `TestDashboard_PanelError`; `TestDashboard_CSRF`; `TestDashboard_Revision409`; `TestDashboard_Audited`; `TestBuiltinPageIDs_Reserved` | PostgreSQL lỗi lúc lưu |
 | 59 | `TestDashboard_ViewerRights`; `TestDashboard_PrivatePageHidden_T90`; `TestDashboard_ExportImportRoundTrip`; `TestSiemctl_ImportDashboards_AllOrNothing` | Tệp hỏng, quá cỡ |
@@ -700,6 +704,7 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 - Trần 100 triệu khoá mỗi loại của `first_seen` là hằng số; đầy thì người vận hành phải bỏ phần bằng tay (TD-135).
 - Dò lùi chỉ cho danh sách tải; bảng người dùng tải lên và luật bật sau không được dò (TD-130).
 - `first_seen_*` không dùng được cho người bị giới hạn nguồn.
+- Mẫu của luật không chứng được ngưỡng `fs.age` (ADR-0061); ngưỡng do test của kho chứng.
 - Lịch sử băm tệp không gom bù.
 - Khôi phục PostgreSQL về bản cũ (hay mất `seen_state` mà bảng còn) làm `_ready` cũ còn đó trong lúc gom bù lại: giá trị chỉ xuất hiện trong quãng chưa gom lại có thể bị coi là mới tới khi gom bù đi qua quãng đó (TD-136).
 - Hạn 60 giây của một câu gom do context ở Go giữ, và đường chia đôi khi hết giờ chưa thử với kho quá tải thật (TD-137).

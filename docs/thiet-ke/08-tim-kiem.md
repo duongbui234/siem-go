@@ -396,7 +396,7 @@ Tối đa 25 lệnh; nhiều nhất **một** lệnh gom (`stats`, `top`, `rare`
 | `dedup f[, g]` | Giữ dòng đầu theo thứ tự đang có; thiếu là một giá trị như mọi giá trị |
 | `lookup bảng f as tên` | Thêm cột `tên.<cột>` từ bảng tra; không khớp thì thiếu. Luật tức thời cũng dùng được |
 
-`inputlookup bảng` đứng đầu câu thay cho bộ lọc (`| inputlookup bảng`): dòng của bảng tra là dòng của câu. Cú pháp, nghĩa, quyền và số bản của hai lệnh bảng tra: [LLD 12](12-matcher-va-bang-tra.md) mục 3.10.4.
+`inputlookup bảng` đứng đầu câu thay cho bộ lọc (`| inputlookup bảng`): dòng của bảng tra là dòng của câu. Cú pháp, nghĩa, quyền và số bản của hai lệnh bảng tra: [LLD 12](12-matcher-va-bang-tra.md) mục 3.10.4. Riêng bốn tên `first_seen_*` sau `lookup` đọc lịch sử lần đầu thấy chứ không đọc bảng tra, cần quyền đọc mọi nguồn: [LLD 14](14-do-lui-lan-dau-thay-parser-cuoi-trang-tu-tao.md) mục 3.4.
 
 Nhắc tới trường đã bị `fields`, `table`, `rename`, `stats` bỏ là lỗi biên dịch. Thứ tự mặc định của sự kiện: `time` giảm, rồi `event_id` giảm. Cột mặc định: `time, event_id, source_id, class_uid, user.name, src_endpoint.ip, raw_data`; danh sách tối đa 10.000 dòng.
 

@@ -1,0 +1,33 @@
+# Một máy kết nối tới một địa chỉ công khai mà cả hệ thống chưa thấy là đích quá một ngày. "Mới" tính từ lần đầu siem-go
+# THẤY địa chỉ đó (ADR-0061). Luật chỉ bắt đầu kêu khi đã gom đủ 14 ngày lịch sử. Chế độ thử: chưa đo mức kêu nhầm ở bản
+# cài thật, và máy đi web hằng ngày tới rất nhiều địa chỉ mới, nên đây là tín hiệu để xem cùng tín hiệu khác.
+# Các dải bị loại trong câu là địa chỉ riêng, loopback, link-local, CGNAT và multicast (IPv4 và IPv6). Không lọc bằng
+# dst_endpoint.location.country vì trường đó chỉ có khi đã bật GeoIP, và không dùng is_private_ip() vì hàm trong "where"
+# không đẩy xuống kho: cả cửa sổ sẽ phải gom trong tiến trình.
+id: ip-dich-moi
+version: 1
+name: Kết nối tới địa chỉ công khai thấy lần đầu
+author: siem-go
+license: MIT
+severity: low
+mode: record
+kind: scheduled
+every: 1m
+window: 10m
+entity: [src_endpoint.ip, dst_endpoint.ip]
+requires: [dst_endpoint.ip]
+technique: [T1071]
+ignore_when: 'Máy người dùng duyệt web, máy cập nhật phần mềm, CDN đổi địa chỉ: thêm ngoại lệ theo dải đích.'
+suspicious_when: 'Máy chủ vốn chỉ nói chuyện với vài địa chỉ cố định, cổng đích lạ, kết nối lặp đều hay gửi ra nhiều hơn nhận về.'
+query: |
+  class_uid=4001 dst_endpoint.ip=* NOT (dst_endpoint.ip=0.0.0.0/8 OR dst_endpoint.ip=10.0.0.0/8 OR dst_endpoint.ip=100.64.0.0/10 OR dst_endpoint.ip=127.0.0.0/8 OR dst_endpoint.ip=169.254.0.0/16 OR dst_endpoint.ip=172.16.0.0/12 OR dst_endpoint.ip=192.168.0.0/16 OR dst_endpoint.ip=224.0.0.0/3 OR dst_endpoint.ip=::1/128 OR dst_endpoint.ip=fc00::/7 OR dst_endpoint.ip=fe80::/10 OR dst_endpoint.ip=ff00::/8)
+  | lookup first_seen_dst_ip dst_endpoint.ip as fs | where fs.age < 86400
+  | stats count() by src_endpoint.ip, dst_endpoint.ip
+tests:
+  - match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000000 src=10.0.0.5 spt=51515 dst=45.9.1.2 dpt=443 proto=TCP act=allow'}
+  - match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|200|traffic denied|3|rt=1798600000100 src=10.0.0.6 spt=51516 dst=2001:db8::7 dpt=4444 proto=TCP act=deny'}
+  # Gần giống: cùng máy nhưng đích ở trong mạng.
+  - no_match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000200 src=10.0.0.5 spt=51517 dst=10.0.0.9 dpt=445 proto=TCP act=allow'}
+  - no_match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000300 src=10.0.0.5 spt=51518 dst=224.0.0.251 dpt=5353 proto=UDP act=allow'}
+  # Đăng nhập SSH cũng có địa chỉ, nhưng không phải Network Activity.
+  - no_match: {parser: sshd, raw: '<86>Dec  3 10:11:12 web-01 sshd[1022]: Accepted password for an from 45.9.1.2 port 51234 ssh2'}

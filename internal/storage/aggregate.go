@@ -349,6 +349,12 @@ func newAggQuery(p query.AggPlan, d *direct, noEvidence bool) (*aggQuery, bool) 
 	// còn một dòng, đúng thứ tự của Go. Cột mà lệnh lookup đọc phải lên tới tầng ngoài.
 	b.t.lookups(p.Lookups)
 	for _, l := range p.Lookups {
+		if l.Seen != nil {
+			for _, f := range l.Seen.Kind.Fields() {
+				b.need(f)
+			}
+			continue
+		}
 		if stored(l.Source) {
 			b.need(l.Source)
 		}
@@ -614,6 +620,13 @@ func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
 		plain.WriteString(", " + columns[f])
 		n++
 	}
+	// Giờ nhận là mốc mà hai cột first_seen được tính theo. Nó không phải trường của câu nên không nằm trong b.cols; mọi
+	// bản của một sự kiện mang cùng giờ nhận.
+	if len(b.t.seen) > 0 {
+		picked.WriteString(", received_at")
+		renamed.WriteString(", p." + strconv.Itoa(n) + " AS received_at")
+		plain.WriteString(", received_at")
+	}
 	// Bản được chọn là bản có giờ mới nhất. Hai bản cùng giờ thì ClickHouse chọn bản bất kỳ, khác câu danh sách (xem
 	// newestFirst): thêm ingest_time vào khoá của argMax tốn thêm khoảng 65 MiB cho mỗi 3,6 triệu dòng, đẩy câu gom cả
 	// ngày qua ngưỡng tràn đĩa và chậm thêm 1,7 s (đo ngày 28/12/2026, TD-55). Hai bản chỉ khác nội dung khi log được
@@ -635,15 +648,24 @@ func (b *aggBuilder) source(filter string, checkUTF8 bool) string {
 	if s := b.t.sources(b.p.Sources); s != "" {
 		where += " AND " + s
 	}
+	where += b.t.ingestBefore(b.p.IngestBefore)
 	if filter != "" {
 		where += " AND " + filter
 	}
+	var inner string
 	if b.direct == nil {
-		return "(SELECT " + renamed.String() + " FROM (" + group + where + " GROUP BY event_id))"
+		inner = "(SELECT " + renamed.String() + " FROM (" + group + where + " GROUP BY event_id))"
+	} else {
+		direct := b.direct.condition(&b.t)
+		inner = "(SELECT " + renamed.String() + " FROM (" + group + where + " AND NOT " + direct + " GROUP BY event_id)" +
+			" UNION ALL SELECT " + plain.String() + where + " AND " + direct + ")"
 	}
-	direct := b.direct.condition(&b.t)
-	return "(SELECT " + renamed.String() + " FROM (" + group + where + " AND NOT " + direct + " GROUP BY event_id)" +
-		" UNION ALL SELECT " + plain.String() + where + " AND " + direct + ")"
+	if len(b.t.seen) == 0 {
+		return inner
+	}
+	// Phần nối của first_seen đứng sau bước bỏ trùng: mỗi sự kiện đã còn một dòng, và khoá của nó lấy theo bản được chọn.
+	// Câu con đứng trước JOIN phải có tên.
+	return inner + " AS seen_events" + b.t.seenJoins(strings.TrimPrefix(where, " FROM events"))
 }
 
 // Aggregate cài query.Aggregator: ClickHouse gom ngay tại chỗ, chỉ các nhóm đi qua mạng. Trả tối đa MaxGroups+1 nhóm.

@@ -91,6 +91,7 @@ type seenEvent struct {
 	received, at      time.Time // received zero: bây giờ; at (giờ trong log) zero: bằng received
 	ingested          time.Time // giờ vào kho (ingest_time); zero: bây giờ
 	user, src, domain string
+	class             int // class_uid; 0: không có lớp
 }
 
 // insert ghi sự kiện vào events bằng tài khoản quản trị; ingest_time do ClickHouse đóng dấu.
@@ -115,11 +116,11 @@ func (l seenLab) insert(t *testing.T, events ...seenEvent) {
 			ingested = stamp(e.ingested)
 		}
 		id := uuid.New()
-		rows[i] = fmt.Sprintf("(unhex('%x'), 'web', %s, %s, %s, now() + INTERVAL 3 DAY, '%s', toIPv6('%s'), '%s')",
-			id[:], at, received, ingested, e.user, src, e.domain)
+		rows[i] = fmt.Sprintf("(unhex('%x'), 'web', %s, %s, %s, now() + INTERVAL 3 DAY, '%s', toIPv6('%s'), '%s', %d)",
+			id[:], at, received, ingested, e.user, src, e.domain, e.class)
 	}
 	testkit.ClickHouseExec(t, "INSERT INTO "+l.db+".events (event_id, source_id, time, received_at, ingest_time, expires_at, "+
-		"user_name, src_ip, dns_query) VALUES "+strings.Join(rows, ", "))
+		"user_name, src_ip, dns_query, class_uid) VALUES "+strings.Join(rows, ", "))
 }
 
 // table đọc bảng first_seen đã gộp theo khoá, bỏ dòng mốc: mỗi dòng "kind key first last" theo giờ mili giây.

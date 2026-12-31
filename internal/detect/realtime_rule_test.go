@@ -81,3 +81,46 @@ func TestRuleFile_RealtimeSamples(t *testing.T) {
 	rejects(t, strings.Replace(source, "no_match: {class_uid: 1003, user.name: BACKUP}", "match: {class_uid: 1003, user.name: backup}", 1),
 		"the filter does not match")
 }
+
+// seenQuery là câu của một luật đọc lịch sử lần đầu thấy, dùng cho hai bài dưới.
+const seenQuery = `class_uid=4003 query.hostname=* | lookup first_seen_domain query.hostname as fs | where fs.age < 86400 | stats count() by query.hostname`
+
+// TestRule_RealtimeRejectsSeen: luật tức thời không được đọc first_seen_*, kể cả chỉ lọc: nó chạy trên từng sự kiện lúc
+// vừa tới, khi việc gom chưa đi tới đó, nên mọi giá trị sẽ trông như mới (ADR-0061).
+func TestRule_RealtimeRejectsSeen(t *testing.T) {
+	t.Parallel()
+	for _, q := range []string{
+		`class_uid=4003 | lookup first_seen_domain query.hostname as fs | where fs.age < 86400`,
+		`class_uid=4003 | lookup first_seen_domain query.hostname as fs`,
+		`class_uid=3002 | lookup first_seen_user_ip user.name, src_endpoint.ip as fs | where fs.known=yes`,
+	} {
+		rule := strings.Replace(realtimeRule, "query: class_uid=1003 device.hostname=*", "query: "+q, 1)
+		rejects(t, rule, `a "realtime" rule cannot use "lookup first_seen_…": it needs history; write kind: scheduled`)
+	}
+}
+
+// TestRule_ScheduledSeen: luật theo lịch được dùng "lookup first_seen_…" và "where" trên cột của nó trước "stats", có hay
+// không có "stats"; lệnh khác trước "stats" vẫn bị từ chối, và "lookup" bảng tra vẫn chỉ dành cho luật tức thời.
+func TestRule_ScheduledSeen(t *testing.T) {
+	t.Parallel()
+	scheduled := func(q, extra string) string {
+		return "id: moi\nversion: 1\nname: Mới\nseverity: low\nmode: record\nevery: 1m\nwindow: 10m\nentity: [query.hostname]\n" +
+			"query: " + q + "\n" + extra
+	}
+	r, err := detect.Parse("x.yaml", []byte(scheduled(seenQuery, "")))
+	if err != nil || r.Realtime || r.Instant() {
+		t.Fatalf("luật theo lịch có stats: %v, realtime %v, instant %v", err, r.Realtime, r.Instant())
+	}
+	r, err = detect.Parse("x.yaml", []byte(scheduled(`class_uid=4003 query.hostname=* | lookup first_seen_domain query.hostname as fs | where fs.age < 86400`, "")))
+	if err != nil || !r.Instant() {
+		t.Fatalf("luật theo lịch chỉ lọc: %v", err)
+	}
+	for _, q := range []string{
+		`class_uid=4003 | eval x=lower(query.hostname) | lookup first_seen_domain query.hostname as fs | stats count() by query.hostname`,
+		`class_uid=4003 | lookup first_seen_domain query.hostname as fs | sort query.hostname`,
+		`class_uid=4003 | lookup first_seen_domain query.hostname as fs | stats count() by query.hostname | sort -count`,
+		`class_uid=4003 | lookup ip_xau query.hostname as x | stats count() by query.hostname`,
+	} {
+		rejects(t, scheduled(q, ""), "only filters")
+	}
+}

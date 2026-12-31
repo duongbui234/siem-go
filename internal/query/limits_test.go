@@ -71,6 +71,8 @@ func FuzzCompile(f *testing.F) {
 		`* | timechart span=1d count by user.name limit=3`, `* | chart dc(unmapped.x) over user.name by source_id`, `* | top 3 a by b | rare`,
 		"* | timechart span= count(", "* | bin span=1.5 unmapped.a | stats count(", "* | top",
 		"* | lookup t user.name as x | where x.a=1 x.b.c", "| inputlookup t | where a=1 | stats count by b", "| inputlookup", "* | lookup t x as",
+		"* | lookup first_seen_user_ip user.name, src_endpoint.ip as f | where f.age < 5 f.known=yes", "* | lookup first_seen_user_ip user.name,",
+		"* | lookup first_seen_domain query.hostname as f | stats count() by f.known, f.x",
 	} {
 		f.Add(seed)
 	}
@@ -115,6 +117,9 @@ func FuzzRoundTrip(f *testing.F) {
 		`* | lookup ip_xau src_endpoint.ip as xau | where xau.nguon=* | stats count by xau.nguon | lookup t xau.nguon as y`,
 		`* | lookup t user.name as x | rename x.a as b | eval c=b | fields - x.d | rex field=b "(?P<e>.)" | table b, c, e`,
 		`| inputlookup t | where a=1 | where b=* | eval c=a+1 | fields - d | rename b as z | sort -z | stats count by z | where count>1`,
+		`* | lookup first_seen_user_ip user.name, src_endpoint.ip as f | where f.age<86400 | stats count() by f.known`,
+		`* | lookup first_seen_domain query.hostname as f | rename f.age as tuoi | eval d=tuoi | fields - f.known | table d`,
+		`* | rename dst_endpoint.ip as dich | lookup first_seen_dst_ip dich as f`,
 	} {
 		f.Add(seed)
 	}

@@ -385,6 +385,10 @@ func TestWeb_SearchRefused(t *testing.T) {
 			form: searchFormValues("user.name=an", "1h", "", ""), err: search.ErrBadRange, code: http.StatusBadRequest,
 			says: "trước giờ kết thúc",
 		},
+		"thiếu quyền mọi nguồn": {
+			form: searchFormValues("user.name=an", "1h", "", ""), err: query.ErrNeedAllSources, code: http.StatusForbidden,
+			says: "mọi nguồn log",
+		},
 		"hàng chờ đầy": {
 			form: searchFormValues("user.name=an", "1h", "", ""), err: search.ErrQueueFull, code: http.StatusTooManyRequests,
 			says: "đang chờ", retry: "5",

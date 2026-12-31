@@ -123,7 +123,9 @@ type EventStore struct {
 	Tables func(ctx context.Context, names []string) (query.Tables, error)
 	// SourceErrors đếm sự kiện hỏng của từng nguồn cho trang nguồn; nil thì không hiện số đó.
 	SourceErrors SourceErrorsFunc
-	Close        func() error // đóng kết nối tới kho
+	// Seen đọc lịch sử lần đầu thấy cho ô "seen" của trang hồ sơ; bắt buộc khi có trang hồ sơ mang ô đó.
+	Seen  dashboard.SeenReader
+	Close func() error // đóng kết nối tới kho
 }
 
 // WebDeps là những gì target api đưa cho phần trang để dựng nó.
@@ -223,7 +225,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	var profiles []dashboard.Page
 	if cfg.Profiles != nil {
-		if profiles, err = dashboard.Load(cfg.Profiles, "profiles"); err != nil {
+		if profiles, err = dashboard.LoadProfiles(cfg.Profiles, "profiles"); err != nil {
 			return nil, err
 		}
 	}
@@ -322,7 +324,8 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	s.dashboards, err = dashboard.New(dashboard.Config{
 		Users: userPages, Denials: s.denials,
-		Pages: pages, Profiles: profiles, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
+		Pages: pages, Profiles: profiles, Reader: search.Reader{Store: events.Store, Limits: limits}, Seen: events.Seen,
+		Audit: auditRecorder{pool},
 		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
 		Lane: max(1, limits.Running-1), Log: log, Metrics: reg,
 	})

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,6 +29,7 @@ type fakeEvent struct {
 	src        string
 	ok         bool   // đăng nhập thành công; false là thất bại (status_id = 2)
 	source     string // rỗng là bastion
+	user       string // rỗng là không có tên người
 }
 
 // fakeEvents là kho sự kiện trong bộ nhớ. Nó chỉ làm việc của kho: đưa dòng lên và nói cửa sổ nào
@@ -78,8 +80,9 @@ func (f *fakeEvents) TooOld(_ context.Context, _ query.Expr, ingest query.TimeRa
 	return out, f.err
 }
 
-// Scan đưa mọi sự kiện lên; query tự lọc khoảng thời gian và điều kiện.
-func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, error] {
+// Scan đưa mọi sự kiện lên; query tự lọc khoảng thời gian và điều kiện. Riêng IngestBefore là việc của kho (dòng không
+// mang giờ vào kho), nên kho giả lọc như kho thật.
+func (f *fakeEvents) Scan(_ context.Context, p query.ScanPlan) iter.Seq2[query.Row, error] {
 	// Kho thật đưa mới trước, cùng giờ thì event_id lớn trước; bộ đọc dựa vào đó để bỏ bản trùng và để cắt theo trần.
 	order := make([]int, len(f.events))
 	for i := range order {
@@ -89,6 +92,9 @@ func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, 
 	return func(yield func(query.Row, error) bool) {
 		for _, i := range order {
 			e := f.events[i]
+			if !p.IngestBefore.IsZero() && !e.ingest.Before(p.IngestBefore) {
+				continue
+			}
 			row := query.Row{Time: e.at}
 			row.Values[query.FieldEventID] = fmt.Sprintf("%032x", i+1) // đúng dạng kho viết
 			row.Values[query.FieldSourceID] = cmp.Or(e.source, "bastion")
@@ -98,6 +104,7 @@ func (f *fakeEvents) Scan(context.Context, query.ScanPlan) iter.Seq2[query.Row, 
 				row.Values[query.FieldStatusID] = "1"
 			}
 			row.Values[query.FieldSrcIP] = e.src
+			row.Values[query.FieldUserName] = e.user
 			if !yield(row, f.err) {
 				return
 			}
@@ -552,5 +559,102 @@ func TestRule_Recount_ClosedSkipsSignals(t *testing.T) {
 	if len(asked) != 1 || !asked[0].Allows("bastion", nil) || asked[0].Allows("vpn", nil) ||
 		asked[0].Allows(query.FindingsSource, []string{"bastion"}) {
 		t.Errorf("tập nguồn đã hỏi: %+v", asked)
+	}
+}
+
+// seenLogins là luật "đăng nhập từ địa chỉ mới" với kế hoạch đã thay bảng first_seen bằng bản giả: mọi cặp người và địa chỉ
+// là "đã biết, tuổi 0" (query.Plan.StubSeen), nên bài chỉ xét việc bộ tính đọc tới đâu.
+func seenLogins(t *testing.T) detect.Rule {
+	t.Helper()
+	r, err := detect.Parse("x.yaml", []byte("id: ip-moi\nversion: 1\nname: Địa chỉ mới\nseverity: low\nmode: record\nevery: 1m\n"+
+		"window: 5m\nentity: [src_endpoint.ip]\nquery: class_uid=3002 | lookup first_seen_user_ip user.name, src_endpoint.ip as fs "+
+		"| where fs.age < 86400 | stats count() by src_endpoint.ip\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	r.Plan = r.Plan.StubSeen()
+	return r
+}
+
+// TestScheduler_WaitsForSeenMark: luật đọc first_seen_* chỉ đọc sự kiện vào kho trước mốc gom, kể cả khi đếm trọn một
+// cửa sổ đã bị chạm, và mốc của luật không đi quá mốc gom. Sự kiện vào kho sau mốc được đếm ở lần chạy sau, khi mốc gom đã
+// qua nó. Mốc gom chưa tới mốc của luật (hay chưa có) thì không xét gì và mốc luật đứng; mốc gom lỗi hay không được đưa
+// vào thì lần tính lỗi.
+func TestScheduler_WaitsForSeenMark(t *testing.T) {
+	t.Parallel()
+	mark, now := at(9, 1, 0), at(9, 12, 0)
+	events := &fakeEvents{clock: func() time.Time { return now }, events: []fakeEvent{
+		{at: at(9, 0, 10), ingest: at(9, 1, 10), src: "203.0.113.1", user: "an"},
+		{at: at(9, 0, 20), ingest: at(9, 6, 0), src: "203.0.113.1", user: "an"}, // cùng cửa sổ, vào kho muộn
+		{at: at(9, 9, 30), ingest: at(9, 9, 30), src: "203.0.113.2", user: "an"},
+	}}
+	// window bọc một mốc gom thành hàm đọc của WithGatheredUpTo.
+	window := func(upTo time.Time, err error) detect.EvaluatorOption {
+		return detect.WithGatheredUpTo(func(context.Context) (time.Time, error) { return upTo, err })
+	}
+	broken := errors.New("postgres down")
+	for _, tt := range []struct {
+		name    string
+		opts    []detect.EvaluatorOption
+		covered time.Time
+		fired   []string // "src_endpoint.ip số-sự-kiện" của các lần khớp
+		wantErr string
+	}{
+		{name: "không đưa mốc gom", wantErr: "cannot read how far"},
+		{name: "đọc mốc lỗi", opts: []detect.EvaluatorOption{window(time.Time{}, broken)}, wantErr: "postgres down"},
+		{name: "việc gom chưa chạy", opts: []detect.EvaluatorOption{window(time.Time{}, nil)}, covered: mark},
+		{name: "mốc gom sau mốc luật", opts: []detect.EvaluatorOption{window(mark.Add(-time.Minute), nil)}, covered: mark},
+		{
+			name: "mốc gom giữa mốc luật và bây giờ", opts: []detect.EvaluatorOption{window(at(9, 5, 0), nil)},
+			covered: at(9, 5, 0), fired: []string{"203.0.113.1 1"},
+		},
+		{
+			name: "mốc gom đã đuổi kịp", opts: []detect.EvaluatorOption{window(at(9, 13, 0), nil)},
+			covered: now, fired: []string{"203.0.113.1 2", "203.0.113.2 1"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := detect.NewEvaluator(events, tt.opts...).Evaluate(t.Context(), seenLogins(t), mark, now)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Evaluate = %v, muốn lỗi có %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Evaluate: %v", err)
+			}
+			var fired []string
+			for _, f := range got.Firings {
+				fired = append(fired, fmt.Sprintf("%s %d", f.Entity[0].Value, f.EventCount))
+			}
+			slices.Sort(fired)
+			fired = slices.Compact(fired) // cửa sổ trượt: một sự kiện khớp ở nhiều cửa sổ
+			if !got.CoveredUntil.Equal(tt.covered) || !slices.Equal(fired, tt.fired) {
+				t.Errorf("xét tới %s, khớp %q; muốn %s, %q", got.CoveredUntil.Format(time.TimeOnly), fired,
+					tt.covered.Format(time.TimeOnly), tt.fired)
+			}
+		})
+	}
+}
+
+// TestRule_Recount_SeenCountsClosed: đếm lại cảnh báo đã đóng của luật đọc first_seen_* chỉ đọc các nguồn của cảnh báo mà
+// không bị coi là "thiếu quyền mọi nguồn": đó là đếm sự kiện của hệ thống, không phải trả lời một người bị giới hạn.
+func TestRule_Recount_SeenCountsClosed(t *testing.T) {
+	t.Parallel()
+	events := &fakeEvents{clock: func() time.Time { return at(9, 12, 0) }, events: []fakeEvent{
+		{at: at(9, 0, 10), ingest: at(9, 1, 10), src: "203.0.113.1", user: "an"},
+	}}
+	span := alert.Span{
+		AlertID: "a", Entity: []ids.EntityField{{Name: "src_endpoint.ip", Value: "203.0.113.1"}},
+		From: at(9, 0, 0), To: at(9, 5, 0), Only: []string{"bastion"},
+	}
+	got, err := detect.NewEvaluator(events).Recount(t.Context(), seenLogins(t), []alert.Span{span})
+	if err != nil {
+		t.Fatalf("Recount: %v", err)
+	}
+	if len(got) != 1 || got[0] == nil || got[0].Events != 1 {
+		t.Errorf("số đếm lại = %+v, muốn một sự kiện", got)
 	}
 }

@@ -12,6 +12,10 @@ panels:
     viz: line
     query: 'src_endpoint.ip=$v OR dst_endpoint.ip=$v | timechart count() by parser limit=7'
     size: {w: 12, h: 3}
+  - title: Địa chỉ này là đích, lần đầu và lần cuối
+    viz: table
+    seen: {kind: dst_ip, var: v}
+    size: {w: 12, h: 2}
   - title: Người hay đi cùng
     viz: table
     query: '(src_endpoint.ip=$v OR dst_endpoint.ip=$v) user.name=* | stats count() by user.name | sort -count | head 10'

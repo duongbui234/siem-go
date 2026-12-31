@@ -8,6 +8,7 @@ import (
 
 	"github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/dashboard"
+	"github.com/duongbui234/siem-go/internal/query"
 )
 
 // TestParse đi qua mọi cách một tệp trang sai: mỗi cách bị từ chối với câu nói được sai gì.
@@ -106,5 +107,54 @@ func TestLoad(t *testing.T) {
 func TestLoad_Builtin(t *testing.T) {
 	if _, err := dashboard.Load(content.Dashboards, "dashboards"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestLoadProfiles_Seen: ô "seen" chỉ đọc được qua LoadProfiles, và phải đúng hình: bảng không câu, loại dst_ip hay
+// user_ip, biến đã khai, bắt buộc, có trường hợp với loại. Đường đọc trang khác (Parse, Load) từ chối nó, để trang người
+// dùng viết không mở được lịch sử.
+func TestLoadProfiles_Seen(t *testing.T) {
+	t.Parallel()
+	profile := func(vars, panel string) string {
+		return "id: ip\nname: A\nvars: [" + vars + "]\npanels:\n  - " + panel + "\n"
+	}
+	const (
+		ipVar  = "{name: v, field: src_endpoint.ip, required: true}"
+		seenIP = "{title: P, viz: table, seen: {kind: dst_ip, var: v}, size: {w: 12, h: 2}}"
+	)
+	load := func(src string) ([]dashboard.Page, error) {
+		return dashboard.LoadProfiles(fstest.MapFS{"p/ip.yaml": {Data: []byte(src)}}, "p")
+	}
+	pages, err := load(profile(ipVar, seenIP))
+	if err != nil {
+		t.Fatalf("tệp đúng: %v", err)
+	}
+	if seen := pages[0].Panels[0].Seen; seen == nil || seen.Kind != query.SeenDstIP || seen.Var != "v" {
+		t.Errorf("ô = %+v", pages[0].Panels[0])
+	}
+	for _, src := range []string{profile(ipVar, seenIP)} {
+		if _, err := dashboard.Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), "profile pages") {
+			t.Errorf("Parse nhận ô seen: %v", err)
+		}
+		if _, err := dashboard.Load(fstest.MapFS{"p/ip.yaml": {Data: []byte(src)}}, "p"); err == nil {
+			t.Error("Load nhận ô seen")
+		}
+	}
+	for _, c := range []struct{ name, src, want string }{
+		{"viz khác bảng", profile(ipVar, strings.Replace(seenIP, "viz: table", "viz: bar", 1)), `viz "table"`},
+		{"kèm câu", profile(ipVar, strings.Replace(seenIP, "viz: table", "viz: table, query: '*'", 1)), `no "query"`},
+		{"loại không có hồ sơ", profile(ipVar, strings.Replace(seenIP, "dst_ip", "domain", 1)), "dst_ip or user_ip"},
+		{"biến không khai", profile(ipVar, strings.Replace(seenIP, "var: v", "var: x", 1)), "required variable"},
+		{"biến không bắt buộc", profile("{name: v, field: src_endpoint.ip}", seenIP), "required variable"},
+		{"trường không hợp", profile("{name: v, field: user.name, required: true}", seenIP), "required variable"},
+		{"khoá lạ trong seen", profile(ipVar, strings.Replace(seenIP, "var: v", "var: v, x: 1", 1)), "x"},
+		{"cỡ sai", profile(ipVar, strings.Replace(seenIP, "w: 12", "w: 13", 1)), "size"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := load(c.src); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("LoadProfiles = %v, muốn lỗi chứa %q", err, c.want)
+			}
+		})
 	}
 }

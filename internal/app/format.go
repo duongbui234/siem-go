@@ -44,7 +44,7 @@ func shippedPages() ([]dashboard.Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	profiles, err := dashboard.LoadProfiles(content.Profiles, "profiles")
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +184,10 @@ func pageReads(p dashboard.Page, wanted func(string) bool) bool {
 	}
 	required := p.RequiredVars()
 	return slices.ContainsFunc(p.Panels, func(panel dashboard.PanelSpec) bool {
+		// Ô "seen" không có câu, nhưng lịch sử của nó gom từ các trường này: parser thôi đọc chúng thì ô trống dần.
+		if panel.Seen != nil {
+			return slices.ContainsFunc(panel.Seen.Kind.Fields(), func(f query.Field) bool { return wanted(f.String()) })
+		}
 		plan, err := query.CompileWith(panel.Query, vars, required...)
 		return err == nil && (slices.ContainsFunc(plan.Reads(), wanted) || slices.ContainsFunc(plan.Grouped(), wanted))
 	})

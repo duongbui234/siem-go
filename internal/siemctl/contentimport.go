@@ -242,6 +242,9 @@ func lookupFileName(file string) (importLookup, error) {
 	if !lookup.ValidName(name) {
 		return l, fmt.Errorf("table name %q: start with a-z and use only a-z, 0-9 and _", name)
 	}
+	if lookup.ReservedName(name) {
+		return l, fmt.Errorf("table name %q: %w", name, lookup.ErrReservedName)
+	}
 	l.name = name
 	if hasKind {
 		k, err := lookup.ParseKind(kind)

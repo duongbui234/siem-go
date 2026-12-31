@@ -1,0 +1,31 @@
+# Một máy hỏi một tên miền mà cả hệ thống chưa thấy quá một ngày: máy chủ điều khiển thường dùng tên miền mới đăng ký hay
+# tên sinh tự động. "Mới" tính từ lần đầu siem-go THẤY tên đó (ADR-0061), không phải ngày đăng ký tên miền. Luật chỉ bắt
+# đầu kêu khi đã gom đủ 14 ngày lịch sử; trước đó mọi tên đều là "chưa biết". Việc gom đọc trường query.hostname của mọi
+# nguồn DNS (Sysmon mã 22, BIND, dnsmasq, Suricata). Chế độ thử: chưa đo mức kêu nhầm ở bản cài thật, và trên mạng thật
+# tên mới xuất hiện hằng ngày (CDN, dịch vụ mới).
+# Với log của máy chủ DNS (BIND, dnsmasq), device.hostname là máy chủ DNS, còn máy hỏi là src_endpoint.ip trong sự kiện.
+id: ten-mien-moi
+version: 1
+name: Một máy hỏi tên miền mới thấy lần đầu
+author: siem-go
+license: MIT
+severity: low
+mode: record
+kind: scheduled
+every: 1m
+window: 10m
+entity: [device.hostname, query.hostname]
+requires: [query.hostname]
+technique: [T1071.004, T1568]
+ignore_when: 'CDN, phần mềm diệt mã độc và dịch vụ đám mây sinh tên mới liên tục: thêm ngoại lệ theo đuôi tên miền.'
+suspicious_when: 'Tên trông như sinh ngẫu nhiên, chỉ một máy hỏi, lặp đều đặn, hay chương trình hỏi nằm trong thư mục tạm.'
+query: |
+  class_uid=4003 query.hostname=* | lookup first_seen_domain query.hostname as fs
+  | where fs.age < 86400 | stats count() by device.hostname, query.hostname
+tests:
+  - match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:00Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName">cap-nhat.example.net</Data><Data Name="QueryStatus">0</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  - match: {parser: dnsmasq, raw: '<30>Dec 30 12:25:20 gw1 dnsmasq[1020]: query[A] www.example.test from 10.99.0.1'}
+  # Gần giống: sự kiện DNS của cùng parser nhưng không mang tên nào.
+  - no_match: {parser: sysmon, raw: '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Sysmon"/><EventID>22</EventID><TimeCreated SystemTime="2026-12-30T03:00:01Z"/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-01</Computer></System><EventData><Data Name="Image">C:\Temp\x.exe</Data><Data Name="QueryName"></Data><Data Name="QueryStatus">9003</Data><Data Name="User">CORP\an</Data></EventData></Event>'}
+  # Sự kiện lớp khác (kết nối mạng) không phải câu hỏi DNS.
+  - no_match: {parser: cef, raw: 'CEF:0|SiemGo|vFW|1.0|100|traffic allowed|1|rt=1798600000000 src=10.0.0.5 spt=51515 dst=45.9.1.2 dpt=443 proto=TCP act=allow'}

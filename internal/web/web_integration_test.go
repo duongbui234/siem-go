@@ -93,14 +93,14 @@ func newStack(t *testing.T) stack {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profiles, err := dashboard.Load(content.Profiles, "profiles")
+	profiles, err := dashboard.LoadProfiles(content.Profiles, "profiles")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Chỉ có trang hồ sơ, chạy thật trên kho giả: /dashboards/… vẫn không có trang nào.
 	boards, err := dashboard.New(dashboard.Config{
 		Profiles: profiles, Reader: search.Reader{Store: query.Store{Scanner: threeEvents{}}, Limits: limits},
-		Audit: &auditLog{}, Lane: 1, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
+		Seen: fakeSeen{}, Audit: &auditLog{}, Lane: 1, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -43,6 +43,19 @@ func TestTableName_MatchesLookup(t *testing.T) {
 	}
 }
 
+// TestReservedName_MatchesSeenPrefix: tên câu dành cho lịch sử lần đầu thấy đúng là tên lookup không cho đặt. Lệch nhau
+// thì người dùng nạp được một bảng mà không câu nào đọc tới.
+func TestReservedName_MatchesSeenPrefix(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		query.SeenPrefix + "domain": true, query.SeenPrefix + "bang_cua_toi": true, "first_seen": false, "ip_xau": false,
+	} {
+		if got := lookup.ReservedName(name); got != want {
+			t.Errorf("ReservedName(%q) = %v, muốn %v", name, got, want)
+		}
+	}
+}
+
 // TestBindRules: luật tra bảng được gắn với bản trong bản chụp; bảng vắng thì chỉ luật đó bị bỏ, có một dòng log mang mã
 // luật; identity đổi khi nội dung bảng đổi dù số bản giữ nguyên (khôi phục PostgreSQL), và bảng không đổi được dùng lại.
 func TestBindRules(t *testing.T) {

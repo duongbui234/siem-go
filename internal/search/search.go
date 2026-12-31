@@ -291,6 +291,20 @@ func (s *Service) checkLookups(ctx context.Context, by auth.Principal, plan *que
 	return err
 }
 
+// checkSeen từ chối câu dùng "lookup first_seen_…" của người không được đọc mọi nguồn (T-89): bảng first_seen gom từ mọi
+// nguồn, nên câu trả lời "đã thấy" nói được điều đã xảy ra ở nguồn người đó không được đọc. Kiểm ngay lúc đặt để người gọi
+// nhận 403 kèm lý do; query.Run vẫn kiểm lại lúc chạy, vì phạm vi có thể hẹp đi giữa hai lúc. Lỗi là
+// query.ErrNeedAllSources, đã ghi kiểm toán.
+func (s *Service) checkSeen(ctx context.Context, by auth.Principal, plan *query.Plan, from Origin) error {
+	if !plan.ReadsSeen() || SourcesOf(by).CoversEverySource() {
+		return nil
+	}
+	if s.cfg.Denials != nil {
+		s.cfg.Denials.Denied(ctx, by.Actor, audit.Entry{Actor: by.Actor, Action: Action, ClientIP: from.ClientIP, RequestID: from.RequestID})
+	}
+	return query.ErrNeedAllSources
+}
+
 // insertSearch thêm một câu ở trạng thái chờ.
 const insertSearch = `INSERT INTO siem.searches (search_id, user_id, key_id, query, earliest, latest, kind, params)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`
@@ -301,13 +315,16 @@ const countWaiting = `SELECT count(*), count(*) FILTER (WHERE user_id = $1) FROM
 // Create đặt một câu tìm cho by. Câu được biên dịch ngay, nên câu sai bị từ chối trước khi ghi gì (lỗi là
 // *query.SyntaxError). "now" và mốc tương đối được tính MỘT lần ở đây: mọi trang của kết quả nói về cùng một khoảng.
 //
-// Lỗi khác là *TimeError, ErrBadRange, ErrQueueFull, ErrLookupAccess, hay lỗi của PostgreSQL.
+// Lỗi khác là *TimeError, ErrBadRange, ErrQueueFull, ErrLookupAccess, query.ErrNeedAllSources, hay lỗi của PostgreSQL.
 func (s *Service) Create(ctx context.Context, by auth.Principal, req Request, from Origin) (Search, error) {
 	plan, err := checkQuery(req.Query)
 	if err != nil {
 		return Search{}, err
 	}
 	if err := s.checkLookups(ctx, by, plan, from); err != nil {
+		return Search{}, err
+	}
+	if err := s.checkSeen(ctx, by, plan, from); err != nil {
 		return Search{}, err
 	}
 	now := s.now().Truncate(time.Millisecond)
