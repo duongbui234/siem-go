@@ -27,7 +27,8 @@ build: ## Biên dịch mọi chương trình trong cmd/ vào bin/
 test: ## Chạy unit test kèm race detector
 	$(GO) test -race -count=1 ./...
 
-# TEST_P là số gói test tích hợp chạy cùng lúc; đổi bằng `make test-integration TEST_P=8`.
+# TEST_P là số gói test tích hợp chạy cùng lúc, và số bài song song trong gói e2e; đổi bằng
+# `make test-integration TEST_P=8`.
 TEST_P ?= 4
 
 .PHONY: test-integration
@@ -35,8 +36,11 @@ test-integration: ## Test integration trên lab đang chạy (cần `make lab-up
 	@# e2e chạy sau cùng, một mình: vài bài của nó đo giờ, và gói khác tranh CPU thì chúng đỏ trên runner 4 nhân.
 	@# -p $(TEST_P): trên máy 20 luồng, mặc định là 20 gói cùng lúc. Máy lag cho mọi việc khác, và các bài xếp hàng
 	@# chờ khoá role PostgreSQL (testkit) quá 3 phút rồi đỏ dù mã đúng. Runner CI 4 nhân vốn đã là 4.
+	@# -parallel $(TEST_P) cho e2e: mỗi bài giết tiến trình dựng vài tiến trình siem-go. 20 bài cùng lúc thành khoảng 70
+	@# tiến trình và gần 300 kết nối, hết max_connections của PostgreSQL lab (đo 31/12/2026); 4 bài thì đỉnh 76.
+	@# -timeout 15m cho e2e: chạy 4 bài một lúc mất khoảng 500 giây, cả ở CI, quá sát hạn 10 phút.
 	$(GO) test -race -count=1 -tags integration -timeout 10m -p $(TEST_P) $(filter-out %/internal/e2e,$(shell $(GO) list -tags integration ./...))
-	$(GO) test -race -count=1 -tags integration -timeout 10m ./internal/e2e
+	$(GO) test -race -count=1 -tags integration -timeout 15m -parallel $(TEST_P) ./internal/e2e
 
 .PHONY: cover
 cover: ## Đo độ phủ test, mở báo cáo HTML
