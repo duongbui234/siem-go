@@ -12,6 +12,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/duongbui234/siem-go/internal/installer"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/siemctl"
@@ -45,6 +46,11 @@ func TestDoctorInside(t *testing.T) {
 	env := migrateEnv(prefix, db, pg)
 	if out, err := migrate(t, env); err != nil {
 		t.Fatalf("migrate up: %v\n%s", err, out)
+	}
+	// migrate trả về khi Kafka đã nhận lệnh tạo, chưa chắc mọi broker đã biết topic (TD-22). doctor hỏi một broker bất kỳ
+	// nên phải chờ, không thì runner chậm ra "thiếu topic".
+	for _, spec := range kafkax.Topics(kafkax.NewNames(prefix), install.Lab, kafkax.Load{EPS: 5, LogBytes: 310}) {
+		testkit.WaitTopic(t, spec.Name, spec.Partitions, int(spec.Replicas))
 	}
 	healthy := inside(t, env)
 	for check, want := range map[string]string{
