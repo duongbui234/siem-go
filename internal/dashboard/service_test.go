@@ -121,6 +121,17 @@ type book struct {
 	fail    error
 }
 
+// actions trả tên việc của các dòng đã ghi, theo thứ tự.
+func (b *book) actions() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, len(b.entries))
+	for i, e := range b.entries {
+		out[i] = e.Action
+	}
+	return out
+}
+
 // Record ghi một dòng, hay trả fail.
 func (b *book) Record(_ context.Context, e audit.Entry) error {
 	b.mu.Lock()
@@ -216,6 +227,32 @@ func TestDashboard_ViewerRights(t *testing.T) {
 		}
 		if _, err := svc.View(t.Context(), person("kh", []string{"alerts.read"}, nil), dashboard.Request{Page: "thu"}, dashboard.Origin{}); !errors.Is(err, dashboard.ErrForbidden) {
 			t.Errorf("không có events.search: err = %v, muốn ErrForbidden", err)
+		}
+
+		// Trang người dùng chia sẻ (ADR-0063, T-90): chủ xem được mọi nguồn viết một ô đếm, người chỉ xem nguồn a mở đúng trang
+		// đó vẫn chỉ đếm được nguồn a, kể cả khi số của chủ vừa được cất.
+		users := userServiceOn(t, store, &book{}, newMemPages(&book{}))
+		owner := member("chu")
+		id, err := users.Create(t.Context(), owner, dashboard.Draft{
+			Name: "Chung", Panels: []dashboard.DraftPanel{{Title: "Tổng", Viz: "number", Query: "* | stats count()", Width: "3", Height: "2"}},
+		}, dashboard.Origin{})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if _, err := users.SetShared(t.Context(), owner, id, true, dashboard.Origin{}); err != nil {
+			t.Fatalf("SetShared: %v", err)
+		}
+		for _, c := range []struct {
+			by   auth.Principal
+			want int
+		}{{owner, 5}, {onlyA, 2}, {auditor, 10}, {analyst(), 5}} {
+			res, err := users.View(t.Context(), c.by, dashboard.Request{Page: id}, dashboard.Origin{})
+			if err != nil {
+				t.Fatalf("%s xem trang chia sẻ: %v", c.by.Actor, err)
+			}
+			if got := count(t, res); got != c.want {
+				t.Errorf("trang chia sẻ, %s: %d sự kiện, muốn %d", c.by.Actor, got, c.want)
+			}
 		}
 	})
 }

@@ -355,6 +355,10 @@ func (s *Site) Routes() []api.Route {
 		// Ghi trang người dùng (ADR-0063): quyền theo chủ trang do dashboard.Service xét ở từng việc.
 		{Pattern: "GET /dashboards/new", Perm: auth.EventsSearch, Handler: s.dashboardNew},
 		{Pattern: "POST /dashboards/new", Perm: auth.EventsSearch, Action: api.ActionDashboardCreate, Handler: s.dashboardCreate},
+		{Pattern: "GET /dashboards/import", Perm: auth.EventsSearch, Handler: s.dashboardImportForm},
+		{Pattern: "POST /dashboards/import", Perm: auth.EventsSearch, Action: api.ActionDashboardCreate, Handler: s.dashboardImport},
+		{Pattern: "GET /dashboards/{id}/export", Perm: auth.EventsSearch, Handler: s.dashboardExport},
+		{Pattern: "POST /dashboards/{id}/share", Perm: auth.EventsSearch, Action: api.ActionDashboardShare, Handler: s.dashboardShare},
 		{Pattern: "GET /dashboards/{id}/edit", Perm: auth.EventsSearch, Handler: s.dashboardEdit},
 		{Pattern: "POST /dashboards/{id}/edit", Perm: auth.EventsSearch, Action: api.ActionDashboardUpdate, Handler: s.dashboardUpdate},
 		{Pattern: "POST /dashboards/{id}/copy", Perm: auth.EventsSearch, Action: api.ActionDashboardCreate, Handler: s.dashboardCopy},

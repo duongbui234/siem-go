@@ -36,16 +36,19 @@ var (
 	ErrOwnerFull = fmt.Errorf("the owner already has %d dashboard pages", MaxDashboardsPerOwner)
 	// ErrInstallFull: bản cài đã đủ MaxDashboards trang.
 	ErrInstallFull = fmt.Errorf("there are already %d dashboard pages", MaxDashboards)
+	// ErrDashboardUnchanged: SetShared hay Import không có gì để đổi, nên người gọi không ghi dòng kiểm toán nào.
+	ErrDashboardUnchanged = errors.New("the dashboard page is already like that")
 )
 
-// PageMeta là thứ kho chép ra cạnh tệp: khoá "id", "name", và tóm tắt dạng JSON mà kho chỉ cất chứ không đọc.
+// PageMeta là thứ kho chép ra cạnh tệp: khoá "id" (cột file_id), "name", và tóm tắt dạng JSON mà kho chỉ cất chứ không
+// đọc.
 type PageMeta struct {
 	ID, Name string
 	Summary  []byte
 }
 
 // PageCheck đọc và kiểm một tệp trang người dùng rồi trả PageMeta của nó. internal/dashboard cài phần kiểm; kho đòi nó
-// để không đường ghi nào đưa được vào bảng một tệp chưa kiểm, và để name, summary luôn khớp tệp.
+// để không đường ghi nào đưa được vào bảng một tệp chưa kiểm, và để file_id, name, summary luôn khớp tệp.
 type PageCheck func(source []byte) (PageMeta, error)
 
 // Dashboard là một dòng của siem.dashboards. Khi ghi, người gọi điền Key, OwnerID, Shared, Source (và Revision ở
@@ -133,17 +136,22 @@ func (s *DashboardStore) Add(ctx context.Context, d Dashboard) (Dashboard, error
 		if err := room(ctx, tx, d.OwnerID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO siem.dashboards (page_key, owner_id, shared, name, source, summary)
-			VALUES ($1, NULLIF($2::uuid, '`+noOwner+`'::uuid), $3, $4, $5, $6)`,
-			d.Key, d.OwnerID, d.Shared, d.Name, d.Source, d.Summary); err != nil {
-			return err
-		}
-		return fill(ctx, tx, &d)
+		return insert(ctx, tx, &d, meta.ID)
 	})
 	if err != nil {
 		return Dashboard{}, fmt.Errorf("add dashboard page: %w", err)
 	}
 	return d, nil
+}
+
+// insert ghi một dòng mới đã qua check và phép đếm, rồi điền Owner và UpdatedAt vào d.
+func insert(ctx context.Context, tx pgx.Tx, d *Dashboard, fileID string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO siem.dashboards (page_key, owner_id, shared, file_id, name, source, summary)
+		VALUES ($1, NULLIF($2::uuid, '`+noOwner+`'::uuid), $3, $4, $5, $6, $7)`,
+		d.Key, d.OwnerID, d.Shared, fileID, d.Name, d.Source, d.Summary); err != nil {
+		return err
+	}
+	return fill(ctx, tx, d)
 }
 
 // room lấy khoá của việc thêm rồi đếm: còn chỗ cho một trang nữa của owner không. Trang không chủ chỉ chịu trần chung.
@@ -182,9 +190,9 @@ func (s *DashboardStore) Update(ctx context.Context, d Dashboard) (Dashboard, er
 	d.Name, d.Summary = meta.Name, meta.Summary
 	err = pgdb.Transact(ctx, s.db, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `UPDATE siem.dashboards
-			SET name = $4, source = $5, summary = $6, revision = revision + 1, updated_at = now()
+			SET file_id = $4, name = $5, source = $6, summary = $7, revision = revision + 1, updated_at = now()
 			WHERE page_key = $1 AND owner_id = $2 AND revision = $3 RETURNING revision, shared`,
-			d.Key, d.OwnerID, d.Revision, d.Name, d.Source, d.Summary).Scan(&d.Revision, &d.Shared)
+			d.Key, d.OwnerID, d.Revision, meta.ID, d.Name, d.Source, d.Summary).Scan(&d.Revision, &d.Shared)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM siem.dashboards WHERE page_key = $1)", d.Key).Scan(&exists); err != nil {
@@ -225,4 +233,73 @@ func (s *DashboardStore) Delete(ctx context.Context, key string) (Dashboard, err
 		return Dashboard{}, fmt.Errorf("delete dashboard page %s: %w", key, err)
 	}
 	return d, nil
+}
+
+// SetShared bật hay tắt việc chia sẻ trang key và trả dòng sau đó. Không đổi nội dung, nên không tăng revision và không
+// đổi updated_at: form sửa mà chủ đang mở vẫn lưu được, và giờ sửa trên trang chia sẻ vẫn là giờ đổi nội dung. Lỗi:
+// ErrUnknownDashboard, ErrDashboardUnchanged khi trang đã đúng vậy, hay lỗi của PostgreSQL (CHECK của bảng chặn bỏ chia
+// sẻ một trang không chủ; người gọi phải xét trước).
+func (s *DashboardStore) SetShared(ctx context.Context, key string, shared bool) (Dashboard, error) {
+	var d Dashboard
+	err := pgdb.Transact(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE siem.dashboards SET shared = $2 WHERE page_key = $1 AND shared <> $2", key, shared)
+		if err != nil {
+			return err
+		}
+		if d, err = NewDashboardStore(tx, s.check).Get(ctx, key); err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrDashboardUnchanged
+		}
+		return nil
+	})
+	if err != nil {
+		return Dashboard{}, fmt.Errorf("share dashboard page %s: %w", key, err)
+	}
+	return d, nil
+}
+
+// Import tạo hay cập nhật trang chia sẻ không chủ mang khoá "id" của tệp d.Source (siemctl content import, ADR-0063):
+// chưa có thì thêm với mã d.Key, có rồi thì thay tệp và tăng revision, giữ mã cũ để liên kết đã gửi đi vẫn mở được.
+// created cho biết là thêm mới. Chỉ d.Key và d.Source được đọc. Lỗi: lỗi của check, ErrDashboardUnchanged khi tệp y
+// hệt, ErrInstallFull, hay lỗi của PostgreSQL. Khoá của việc thêm giữ tới hết giao dịch ngoài cùng, nên hai lượt nhập
+// cùng lúc không tạo hai trang cùng "id"; chỉ mục duy nhất của bảng là lớp thứ hai.
+func (s *DashboardStore) Import(ctx context.Context, d Dashboard) (out Dashboard, created bool, err error) {
+	meta, err := s.check([]byte(d.Source))
+	if err != nil {
+		return Dashboard{}, false, err
+	}
+	out = Dashboard{Key: d.Key, Shared: true, Revision: 1, Name: meta.Name, Source: d.Source, Summary: meta.Summary}
+	err = pgdb.Transact(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(dashboardLock)); err != nil {
+			return err
+		}
+		var key, source string
+		err := tx.QueryRow(ctx, "SELECT page_key, source FROM siem.dashboards WHERE owner_id IS NULL AND file_id = $1 FOR UPDATE",
+			meta.ID).Scan(&key, &source)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			if err := room(ctx, tx, uuid.Nil); err != nil {
+				return err
+			}
+			created = true
+			return insert(ctx, tx, &out, meta.ID)
+		case err != nil:
+			return err
+		case source == d.Source:
+			return ErrDashboardUnchanged
+		}
+		out.Key = key
+		if err := tx.QueryRow(ctx, `UPDATE siem.dashboards
+			SET name = $2, source = $3, summary = $4, revision = revision + 1, updated_at = now()
+			WHERE page_key = $1 RETURNING revision`, key, out.Name, out.Source, out.Summary).Scan(&out.Revision); err != nil {
+			return err
+		}
+		return fill(ctx, tx, &out)
+	})
+	if err != nil {
+		return Dashboard{}, false, fmt.Errorf("import dashboard page %q: %w", meta.ID, err)
+	}
+	return out, created, nil
 }

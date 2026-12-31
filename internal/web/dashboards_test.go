@@ -56,6 +56,21 @@ func (*fakeDashboards) Copy(context.Context, auth.Principal, string, api.Dashboa
 	return "", api.ErrNoDashboard
 }
 
+// Source luôn trả "không có trang".
+func (*fakeDashboards) Source(context.Context, auth.Principal, string) (dashboard.File, error) {
+	return dashboard.File{}, api.ErrNoDashboard
+}
+
+// SetShared luôn trả "không có trang".
+func (*fakeDashboards) SetShared(context.Context, auth.Principal, string, bool, api.DashboardOrigin) (bool, error) {
+	return false, api.ErrNoDashboard
+}
+
+// Import không tạo gì.
+func (*fakeDashboards) Import(context.Context, auth.Principal, []byte, api.DashboardOrigin) (string, error) {
+	return "", api.ErrDashboardForbidden
+}
+
 // Delete luôn trả "không có trang".
 func (*fakeDashboards) Delete(context.Context, auth.Principal, string, api.DashboardOrigin) error {
 	return api.ErrNoDashboard

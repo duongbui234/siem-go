@@ -53,6 +53,7 @@ func TestContentImport_Layout_T85(t *testing.T) {
 		want  string
 	}{
 		{"đuôi lạ trong rules", map[string]string{"rules/a.yml": "x"}, "", "rules/a.yml: only *.yaml"},
+		{"đuôi lạ trong dashboards", map[string]string{"dashboards/a.json": "x"}, "", "dashboards/a.json: only *.yaml"},
 		{"liên kết ra ngoài", map[string]string{"rules/.giu": ""}, "rules/a.yaml", "rules/a.yaml:"},
 		{"tệp quá 64 KiB", map[string]string{"rules/a.yaml": strings.Repeat("#", 64<<10+1)}, "", "larger than 65536 bytes"},
 		{"quá 200 tệp một loại", many, "", "rules: 201 files, at most 200"},
@@ -81,16 +82,16 @@ func TestContentImport_Layout_T85(t *testing.T) {
 }
 
 // TestContentImport_NeedsAdmin: nội dung tốt mà không có tài khoản quản trị PostgreSQL thì không làm được; thư mục
-// không được nhận (dashboards) được nói ra.
+// không được nhận được nói ra.
 func TestContentImport_NeedsAdmin(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"lookups/tai_san.text.csv": "ten\nweb-01\n", "dashboards/a.yaml": "x"})
+	writeTree(t, dir, map[string]string{"lookups/tai_san.text.csv": "ten\nweb-01\n", "alerts/a.yaml": "x"})
 	errOut, err := importRun(t, dir)
 	if err == nil || !strings.Contains(err.Error(), "SIEM_POSTGRES_ADMIN_DSN") {
 		t.Errorf("lỗi = %v, muốn đòi DSN quản trị", err)
 	}
-	if !strings.Contains(errOut, "skipped dashboards:") {
-		t.Errorf("stderr = %q, muốn nói dashboards bị bỏ qua", errOut)
+	if !strings.Contains(errOut, "skipped alerts:") {
+		t.Errorf("stderr = %q, muốn nói alerts bị bỏ qua", errOut)
 	}
 }

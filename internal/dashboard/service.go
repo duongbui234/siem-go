@@ -83,16 +83,23 @@ type Recorder interface {
 	Record(ctx context.Context, e audit.Entry) error
 }
 
-// Config là thứ Service cần; mọi trường bắt buộc trừ Pages, Profiles và Users.
+// Denials nhận lần bị từ chối vì việc đòi là chủ trang, để ghi kiểm toán có trần; *audit.Folder cài nó. Không chặn
+// người gọi.
+type Denials interface {
+	Denied(ctx context.Context, typed string, e audit.Entry)
+}
+
+// Config là thứ Service cần; mọi trường bắt buộc trừ Pages, Profiles và Users. Có Users thì phải có Denials.
 type Config struct {
 	Pages []Page
 	// Profiles là trang hồ sơ (máy, người, IP): chạy y như trang thường nhưng không nằm trong danh sách trang, và chỉ
 	// xem được qua Request.Profile (LLD 13 mục 3.7).
 	Profiles []Page
 	// Users là kho trang người dùng (ADR-0063). Nil: chỉ có trang đi kèm, không ai tạo được trang.
-	Users  UserPages
-	Reader Reader
-	Audit  Recorder
+	Users   UserPages
+	Denials Denials
+	Reader  Reader
+	Audit   Recorder
 	// Lane là số câu của dashboard chạy trên kho cùng lúc ở tiến trình này: làn nền, để trang không chiếm hết số câu
 	// của tài khoản tìm (NFR-17).
 	Lane    int
@@ -150,6 +157,9 @@ type result struct {
 func New(cfg Config) (*Service, error) {
 	if cfg.Reader == nil || cfg.Audit == nil || cfg.Lane < 1 || cfg.Log == nil || cfg.Metrics == nil {
 		return nil, errors.New("dashboard: Reader, Audit, Lane, Log and Metrics are required")
+	}
+	if cfg.Users != nil && cfg.Denials == nil {
+		return nil, errors.New("dashboard: Denials is required when users can have pages")
 	}
 	s := &Service{cfg: cfg, lane: make(chan struct{}, cfg.Lane), cache: map[string]*slot{}}
 	var err error

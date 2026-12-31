@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -72,6 +73,20 @@ func ParseUser(data []byte) (Page, error) {
 		}
 	}
 	return p, nil
+}
+
+// Describe là phép kiểm mà mọi đường ghi vào kho phải qua: ParseUser, rồi trả ba thứ kho cất cạnh tệp: khoá "id",
+// "name" và Summary dạng JSON. app và siemctl bọc nó thành content.PageCheck (gói này không import content). Lỗi là lỗi
+// của ParseUser. Dùng đồng thời được.
+func Describe(source []byte) (fileID, name string, summary []byte, err error) {
+	p, err := ParseUser(source)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if summary, err = json.Marshal(SummaryOf(p)); err != nil {
+		return "", "", nil, fmt.Errorf("summarise the page: %w", err)
+	}
+	return p.FileID, p.Name, summary, nil
 }
 
 // Draft là một trang như form sửa trên web thấy nó: chữ của từng ô, chưa kiểm. Cỡ là chữ chứ không là số, để thứ người

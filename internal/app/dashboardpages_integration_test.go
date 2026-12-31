@@ -64,6 +64,21 @@ func TestDashboardPages_SiemAPI(t *testing.T) {
 	if list, err := pages.List(ctx, owner, false); err != nil || len(list) != 1 || list[0].Revision != 2 {
 		t.Errorf("List = %+v, %v", list, err)
 	}
+	// Chia sẻ bằng quyền của siem_api; bấm lần hai không đổi gì nên không có dòng kiểm toán nào, và không lỗi.
+	for range 2 {
+		if err := pages.SetShared(ctx, key, true, note(dashboard.ActionShare)); err != nil {
+			t.Fatalf("SetShared: %v", err)
+		}
+	}
+	if got, err := pages.Get(ctx, key); err != nil || !got.Shared || got.Revision != 2 {
+		t.Errorf("sau khi chia sẻ = %+v, %v", got, err)
+	}
+	if err := pages.SetShared(ctx, key, false, note(dashboard.ActionUnshare)); err != nil {
+		t.Fatalf("bỏ chia sẻ: %v", err)
+	}
+	if err := pages.SetShared(ctx, dashboard.NewKey(), true, note(dashboard.ActionShare)); !errors.Is(err, dashboard.ErrNoPage) {
+		t.Errorf("chia sẻ mã lạ: %v", err)
+	}
 	if err := pages.Delete(ctx, key, note(dashboard.ActionDelete)); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -76,7 +91,10 @@ func TestDashboardPages_SiemAPI(t *testing.T) {
 	for _, l := range lines {
 		actions = append(actions, l.Action+" "+l.Object)
 	}
-	want := []string{"dashboard.create " + key, "dashboard.update " + key, "dashboard.delete " + key}
+	want := []string{
+		"dashboard.create " + key, "dashboard.update " + key, "dashboard.share " + key, "dashboard.unshare " + key,
+		"dashboard.delete " + key,
+	}
 	if !slices.Equal(actions, want) {
 		t.Errorf("kiểm toán = %q, muốn %q", actions, want)
 	}

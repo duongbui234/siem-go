@@ -9,8 +9,8 @@
 // `siemctl rule validate` kiểm tệp luật và `rule test` chạy mẫu của chúng, không nối tới đâu cả (LLD 11c mục 3.3); `rule
 // diff`, `rule sync` và `rule release` giữ bộ luật trong Git (mục 3.5); `rule status` đọc trạng thái chạy (LLD 04 mục
 // 3.11). `siemctl retention show|set` xem và đổi hạn giữ log (LLD 05 mục 3.13).
-// `siemctl content report` đo việc dịch kho Sigma đi kèm, `content import` nhập luật, parser và bảng tra của người
-// dùng, `content update geoip` tải tệp DB-IP ngay (LLD 13 mục 3.4, 3.5; LLD 11d mục 6.2).
+// `siemctl content report` đo việc dịch kho Sigma đi kèm, `content import` nhập luật, parser, bảng tra và trang dashboard
+// của người dùng, `content update geoip` tải tệp DB-IP ngay (LLD 13 mục 3.4, 3.5; LLD 11d mục 6.2).
 // `siemctl reconcile status` cho biết kho có đủ mọi sự kiện đã nhận không, `reconcile run` làm ngay một
 // lượt, `reconcile ack` đóng sự cố mất hẳn (mục 3.3, 3.4). `siemctl archive status` cho biết bản lưu dùng
 // được không và đã tới đâu, `archive verify` tải tệp về băm lại, `archive ack` xác nhận đã xem chỗ bị phá (mục 3.10 tới 3.12). `siemctl backup run`

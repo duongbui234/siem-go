@@ -9,6 +9,16 @@
 {{- if .CanCopy}}
 <form method="post" action="/dashboards/{{.ID}}/copy"><button type="submit">Chép thành trang của tôi</button></form>
 {{- end}}
+<a href="/dashboards/{{.ID}}/export">Xuất tệp</a>
+{{- if .CanShare}}
+<details><summary>Chia sẻ</summary>
+<p class="asof">Mọi người đăng nhập tìm được sự kiện sẽ mở được trang; số tính theo quyền của chính họ.</p>
+<form method="post" action="/dashboards/{{.ID}}/share"><input type="hidden" name="shared" value="true"><button type="submit">Chia sẻ cho mọi người</button></form>
+</details>
+{{- end}}
+{{- if .CanUnshare}}
+<form method="post" action="/dashboards/{{.ID}}/share"><input type="hidden" name="shared" value="false"><button type="submit">Bỏ chia sẻ</button></form>
+{{- end}}
 {{- if .CanDelete}}
 <details><summary>Xoá trang</summary>
 <form method="post" action="/dashboards/{{.ID}}/delete"><button type="submit">Xoá hẳn trang này</button></form>

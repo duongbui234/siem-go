@@ -358,11 +358,12 @@ REST, payload   "rule_author"                 "rule_reference"
 rules/*.yaml
 parsers/<id>.yaml    parsers/samples/<id>.ndjson
 lookups/<bảng>.csv   hay <bảng>.<ip|domain|hash|text>.csv   (cần loại khi bảng chưa có)
+dashboards/*.yaml    trang chia sẻ không chủ (ticket 59, LLD 14 mục 3.10)
 ```
 
-- Thư mục được đọc qua `os.Root`, nên liên kết không đi ra ngoài (T-85). Mục lạ ở gốc (như `dashboards/`, chưa có bảng: ticket 58, 59) được báo là bỏ qua; tệp lạ **trong** ba thư mục là lỗi, vì người viết tưởng nó được nhập.
-- Bước một kiểm **mọi** tệp bằng đúng phép của `rule sync`, `parser add`, `lookup load`, và gom lỗi của cả ba loại; một tệp sai thì không ghi gì. Parser mang id đi kèm bị từ chối: sửa nội dung đi kèm là chép ra dưới id khác.
-- Bước hai ghi luật và parser trong một giao dịch, rồi nạp từng bảng tra (mỗi bảng một giao dịch như `lookup load`, không chờ `jobs`; hỏng giữa chừng thì in bảng nào chưa vào).
+- Thư mục được đọc qua `os.Root`, nên liên kết không đi ra ngoài (T-85). Mục lạ ở gốc được báo là bỏ qua; tệp lạ **trong** bốn thư mục là lỗi, vì người viết tưởng nó được nhập.
+- Bước một kiểm **mọi** tệp bằng đúng phép của `rule sync`, `parser add`, `lookup load` và trang tự tạo, và gom lỗi của cả bốn loại; một tệp sai thì không ghi gì. Parser mang id đi kèm bị từ chối: sửa nội dung đi kèm là chép ra dưới id khác.
+- Bước hai ghi luật, parser và trang trong một giao dịch, rồi nạp từng bảng tra (mỗi bảng một giao dịch như `lookup load`, không chờ `jobs`; hỏng giữa chừng thì in bảng nào chưa vào).
 - Luật vào như `rule sync` không `-prune`: thành luật do Git quản, sửa trên web thì `siemctl rule release <id>` trước. Luật do Git quản không có trong thư mục được giữ nguyên.
 - Mỗi mục đổi một dòng kiểm toán mang SHA-256 (T-13): `rule.*` và `parser.*` là băm của tệp, `lookup.load` là băm của nội dung bảng như `lookup load`. Nhập lại không đổi gì thì không có dòng.
 - Chỉ tài khoản quản trị. Bản cài một máy chạy `siemctl` trong container, nên `siemctl -dir` (và `deploy/single/siemctl.sh` của bản cài bằng script) gắn thư mục vào chỉ đọc ở `/import`; thư mục không có hay có dấu `:` trong đường dẫn thì từ chối trước khi gọi Docker. Tệp phải đọc được với người dùng 65532.

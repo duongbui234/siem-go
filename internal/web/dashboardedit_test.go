@@ -1,10 +1,13 @@
 package web_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -104,6 +107,25 @@ func (p *pageShelf) Update(_ context.Context, row dashboard.Stored, _ dashboard.
 	return p.keep(old)
 }
 
+// SetShared bật hay tắt chia sẻ.
+func (p *pageShelf) SetShared(_ context.Context, key string, shared bool, _ dashboard.Note) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
+	row, ok := p.rows[key]
+	switch {
+	case !ok:
+		return dashboard.ErrNoPage
+	case row.Shared != shared:
+		row.Shared = shared
+		p.rows[key] = row
+		p.writes++
+	}
+	return nil
+}
+
 // Delete xoá một trang.
 func (p *pageShelf) Delete(_ context.Context, key string, _ dashboard.Note) error {
 	p.mu.Lock()
@@ -138,7 +160,7 @@ func newEditing(t *testing.T) (*api.Handler, *pageShelf) {
 	t.Helper()
 	shelf := &pageShelf{rows: map[string]dashboard.Stored{}}
 	svc, err := dashboard.New(dashboard.Config{
-		Users:  shelf,
+		Users: shelf, Denials: noDenials{},
 		Reader: search.Reader{Store: query.Store{Scanner: sliceStore{}}, Limits: search.DefaultLimits(platforminstall.Single)},
 		Audit:  &auditLog{}, Lane: 1, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
@@ -318,6 +340,8 @@ func TestDashboard_CSRF(t *testing.T) {
 		"/dashboards/" + id + "/delete":         {},
 		"/dashboards/tong-quan/copy":            {},
 		"/dashboards/u-0000000000000000/delete": {},
+		"/dashboards/" + id + "/share":          {"shared": {"true"}},
+		"/dashboards/import":                    {},
 	} {
 		for _, site := range []string{"cross-site", "same-site"} {
 			w := serve(h, request(t, http.MethodPost, target, form, signedIn, fromSite(site)))
@@ -326,7 +350,11 @@ func TestDashboard_CSRF(t *testing.T) {
 			}
 		}
 	}
-	if shelf.writes != writes || len(shelf.rows) != 1 || shelf.only(t).Revision != 1 {
+	// Form nhập gửi multipart; phép chặn dựa vào header nên cũng chặn nó, trước khi đọc thân.
+	if w := upload(t, h, "file", "id: a\nname: a\npanels: []\n", fromSite("cross-site")); w.Code != http.StatusForbidden {
+		t.Errorf("nhập tệp từ cross-site = %d, muốn 403", w.Code)
+	}
+	if shelf.writes != writes || len(shelf.rows) != 1 || shelf.only(t).Revision != 1 || shelf.only(t).Shared {
 		t.Errorf("yêu cầu bị chặn vẫn đổi kệ: %d lần ghi", shelf.writes-writes)
 	}
 }
@@ -334,4 +362,123 @@ func TestDashboard_CSRF(t *testing.T) {
 // fromSite gắn header mà trình duyệt đặt cho yêu cầu đến từ một trang khác.
 func fromSite(site string) func(*http.Request) {
 	return func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", site) }
+}
+
+// upload gửi data như một trình duyệt gửi form nhập tệp: multipart, phần tên field. field rỗng thì form không có phần
+// nào.
+func upload(t *testing.T, h http.Handler, field, data string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if field != "" {
+		part, err := form.CreateFormFile(field, "trang.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dashboards/import", &body)
+	r.Host = "localhost:8086"
+	r.Header.Set("Content-Type", form.FormDataContentType())
+	signedIn(r)
+	for _, f := range edit {
+		f(r)
+	}
+	return serve(h, r)
+}
+
+// TestDashboard_ShareExportImport đi đường của người dùng: chia sẻ và bỏ chia sẻ, xuất trang thành tệp tải về, xoá, nhập
+// lại đúng tệp đó ra đúng trang đó; tệp quá cỡ là 413, tệp sai nói chỗ sai, và không lần nào như vậy tạo trang.
+func TestDashboard_ShareExportImport(t *testing.T) {
+	t.Parallel()
+	h, shelf := newEditing(t)
+	submit(t, h, "/dashboards/new", pageForm("save", 0, "*"), http.StatusSeeOther)
+	id := shelf.only(t).Key
+	page := "/dashboards/" + id
+	// export tải tệp của trang path.
+	export := func(path, key string) string {
+		t.Helper()
+		w := serve(h, request(t, http.MethodGet, path+"/export", nil, signedIn))
+		disposition := `attachment; filename="` + key + `.yaml"`
+		if w.Code != http.StatusOK || w.Header().Get("Content-Disposition") != disposition ||
+			w.Header().Get("Content-Type") != "application/yaml; charset=utf-8" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("xuất = %d %v", w.Code, w.Header())
+		}
+		return w.Body.String()
+	}
+
+	if list := open(t, h, "/dashboards", http.StatusOK); !strings.Contains(list, `href="/dashboards/import"`) {
+		t.Error("danh sách thiếu đường nhập tệp")
+	}
+	view := open(t, h, page, http.StatusOK)
+	for _, want := range []string{`href="` + page + `/export"`, `name="shared" value="true"`} {
+		if !strings.Contains(view, want) {
+			t.Errorf("trang riêng thiếu %q", want)
+		}
+	}
+	submit(t, h, page+"/share", url.Values{"shared": {"co"}}, http.StatusBadRequest)
+	if shelf.only(t).Shared {
+		t.Fatal("giá trị lạ vẫn chia sẻ trang")
+	}
+	if _, location := submit(t, h, page+"/share", url.Values{"shared": {"true"}}, http.StatusSeeOther); location != page {
+		t.Errorf("chia sẻ chuyển tới %q, muốn %q", location, page)
+	}
+	view = open(t, h, page, http.StatusOK)
+	for _, want := range []string{"đang chia sẻ", `name="shared" value="false"`} {
+		if !strings.Contains(view, want) {
+			t.Errorf("trang chia sẻ thiếu %q", want)
+		}
+	}
+	submit(t, h, page+"/share", url.Values{"shared": {"false"}}, http.StatusSeeOther)
+	if shelf.only(t).Shared {
+		t.Fatal("bỏ chia sẻ không có tác dụng")
+	}
+
+	// Xuất, xoá, nhập lại.
+	file := export(page, id)
+	if file != shelf.only(t).Source {
+		t.Errorf("tệp xuất khác tệp đang lưu:\n%s", file)
+	}
+	submit(t, h, page+"/delete", url.Values{}, http.StatusSeeOther)
+	w := upload(t, h, "file", file)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("nhập = %d: %s", w.Code, w.Body)
+	}
+	again := shelf.only(t)
+	if again.Key == id || again.Source != file || again.Shared || w.Header().Get("Location") != "/dashboards/"+again.Key {
+		t.Errorf("trang nhập lại = %+v, chuyển tới %q", again, w.Header().Get("Location"))
+	}
+	if got := export("/dashboards/"+again.Key, id); got != file {
+		t.Errorf("xuất lại khác:\n%s", got)
+	}
+
+	for name, c := range map[string]struct {
+		field, data string
+		status      int
+		says        string
+	}{
+		"tệp quá 64 KiB": {"file", file + "#" + strings.Repeat("x", 64<<10), http.StatusRequestEntityTooLarge, "64 KiB"},
+		"thân quá lớn":   {"file", strings.Repeat("x", 200<<10), http.StatusRequestEntityTooLarge, "64 KiB"},
+		"câu sai":        {"file", strings.Replace(file, "viz: table", "viz: pie", 1), http.StatusUnprocessableEntity, "panel 1"},
+		"chữ lạ":         {"file", "<script>alert(1)</script>", http.StatusUnprocessableEntity, "Tệp chưa hợp lệ"},
+		"tệp rỗng":       {"file", "", http.StatusBadRequest, "tệp rỗng"},
+		"không có tệp":   {"", "", http.StatusBadRequest, "Chưa chọn tệp"},
+		"phần tên khác":  {"tep", file, http.StatusBadRequest, "Chưa chọn tệp"},
+	} {
+		w := upload(t, h, c.field, c.data)
+		body := w.Body.String()
+		if w.Code != c.status || !strings.Contains(body, c.says) || strings.Contains(body, "<script>alert") {
+			t.Errorf("%s: %d, muốn %d kèm %q:\n%s", name, w.Code, c.status, c.says, body)
+		}
+	}
+	submit(t, h, "/dashboards/import", url.Values{"file": {file}}, http.StatusBadRequest) // không phải multipart
+	open(t, h, "/dashboards/import", http.StatusOK)
+	if n := len(shelf.rows); n != 1 {
+		t.Errorf("kệ có %d trang sau các lần nhập hỏng, muốn 1", n)
+	}
 }

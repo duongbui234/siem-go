@@ -42,6 +42,17 @@ func (f *fakeDashboards) List(context.Context, auth.Principal) ([]dashboard.List
 	return []dashboard.Listed{{ID: p.ID, Name: p.Name, Builtin: true, Openable: true, Vars: p.Vars, Panels: len(p.Panels)}}, nil
 }
 
+// Source trả tệp của trang giả với mã "thu", ErrNoPage cho mã khác, hay f.err.
+func (f *fakeDashboards) Source(_ context.Context, _ auth.Principal, id string) (dashboard.File, error) {
+	switch {
+	case f.err != nil:
+		return dashboard.File{}, f.err
+	case id != "thu":
+		return dashboard.File{}, dashboard.ErrNoPage
+	}
+	return dashboard.File{ID: id, Data: []byte(f.page().Source)}, nil
+}
+
 // View ghi yêu cầu rồi trả một ô có số và một ô hỏng, hay f.err.
 func (f *fakeDashboards) View(_ context.Context, _ auth.Principal, req dashboard.Request, _ dashboard.Origin) (dashboard.Result, error) {
 	f.calls = append(f.calls, req)
@@ -82,6 +93,27 @@ func getDash(t *testing.T, h http.Handler, path string) *httptest.ResponseRecord
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, newRequest(t, http.MethodGet, path, nil))
 	return w
+}
+
+// TestDashboards_Source: GET /v1/dashboards/{id}/source trả đúng tệp kiểu application/yaml; không có trang là 404,
+// tham số lạ là 400, và không có đường ghi nào cho trang (ADR-0063).
+func TestDashboards_Source(t *testing.T) {
+	t.Parallel()
+	f := &fakeDashboards{}
+	h := dashboardHandler(t, f)
+	w := getDash(t, h, "/v1/dashboards/thu/source")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/yaml" || w.Body.String() != f.page().Source {
+		t.Errorf("source = %d %q:\n%s", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+	wantProblem(t, getDash(t, h, "/v1/dashboards/khac/source"), http.StatusNotFound, "not-found")
+	wantProblem(t, getDash(t, h, "/v1/dashboards/thu/source?x=1"), http.StatusBadRequest, "invalid-parameter")
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newRequest(t, method, "/v1/dashboards/thu", strings.NewReader("{}")))
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /v1/dashboards/thu = %d, muốn 405", method, w.Code)
+		}
+	}
 }
 
 // TestDashboards_REST giữ hình JSON của hai đường và cách đọc tham số.

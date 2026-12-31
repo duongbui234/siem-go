@@ -19,15 +19,11 @@ import (
 
 // checkPage là PageCheck của kho: đúng bộ kiểm trang người dùng của dịch vụ, kèm tóm tắt cho danh sách.
 func checkPage(source []byte) (content.PageMeta, error) {
-	p, err := dashboard.ParseUser(source)
+	id, name, summary, err := dashboard.Describe(source)
 	if err != nil {
 		return content.PageMeta{}, err
 	}
-	summary, err := json.Marshal(dashboard.SummaryOf(p))
-	if err != nil {
-		return content.PageMeta{}, err
-	}
-	return content.PageMeta{ID: p.FileID, Name: p.Name, Summary: summary}, nil
+	return content.PageMeta{ID: id, Name: name, Summary: summary}, nil
 }
 
 // dashboardPages cài dashboard.UserPages trên bảng siem.dashboards. Mỗi thay đổi đi cùng một dòng kiểm toán trong một
@@ -72,6 +68,17 @@ func (d dashboardPages) Add(ctx context.Context, p dashboard.Stored, note dashbo
 func (d dashboardPages) Update(ctx context.Context, p dashboard.Stored, note dashboard.Note) error {
 	return d.change(ctx, note, func(tx pgx.Tx) (content.Dashboard, error) {
 		return d.store(tx).Update(ctx, dashboardRow(p))
+	})
+}
+
+// SetShared cài dashboard.UserPages. Trang đã đúng vậy (hai người cùng bấm) thì audit.Do bỏ giao dịch và trả nil.
+func (d dashboardPages) SetShared(ctx context.Context, key string, shared bool, note dashboard.Note) error {
+	return d.change(ctx, note, func(tx pgx.Tx) (content.Dashboard, error) {
+		row, err := d.store(tx).SetShared(ctx, key, shared)
+		if errors.Is(err, content.ErrDashboardUnchanged) {
+			err = audit.ErrNoChange
+		}
+		return row, err
 	})
 }
 

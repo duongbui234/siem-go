@@ -144,6 +144,73 @@ func TestDashboardStore_Lifecycle(t *testing.T) {
 	}
 }
 
+// TestDashboardStore_ShareAndImport: chia sẻ không đổi nội dung, số bản hay giờ sửa; nhập theo "id" tạo một trang
+// không chủ, cập nhật đúng nó ở lần sau, không đụng trang của người khác cùng "id"; hai lượt nhập cùng lúc ra một trang.
+func TestDashboardStore_ShareAndImport(t *testing.T) {
+	t.Parallel()
+	admin := testkit.MigratedPostgres(t)
+	conn := connect(t, admin)
+	ctx := t.Context()
+	store := content.NewDashboardStore(conn, pageCheck)
+
+	mine, err := store.Add(ctx, content.Dashboard{Key: newKey(1), OwnerID: addUser(t, conn, "an"), Source: dashboardFile("Của An")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := store.SetShared(ctx, mine.Key, true)
+	if err != nil || !shared.Shared || shared.Revision != 1 || !shared.UpdatedAt.Equal(mine.UpdatedAt) || shared.Source != mine.Source {
+		t.Errorf("SetShared = %+v, %v", shared, err)
+	}
+	if _, err := store.SetShared(ctx, mine.Key, true); !errors.Is(err, content.ErrDashboardUnchanged) {
+		t.Errorf("SetShared lần hai: %v, muốn ErrDashboardUnchanged", err)
+	}
+	if _, err := store.SetShared(ctx, newKey(9), true); !errors.Is(err, content.ErrUnknownDashboard) {
+		t.Errorf("SetShared mã lạ: %v, muốn ErrUnknownDashboard", err)
+	}
+	if got, err := store.SetShared(ctx, mine.Key, false); err != nil || got.Shared {
+		t.Errorf("bỏ chia sẻ = %+v, %v", got, err)
+	}
+
+	// An có một trang mang "id" x; nhập tệp cùng "id" tạo trang không chủ riêng, không đè trang của An.
+	added, created, err := store.Import(ctx, content.Dashboard{Key: newKey(2), Source: dashboardFile("Nhập")})
+	if err != nil || !created || added.Key != newKey(2) || added.OwnerID != uuid.Nil || !added.Shared || added.Revision != 1 {
+		t.Fatalf("Import = %+v, %t, %v", added, created, err)
+	}
+	if _, _, err := store.Import(ctx, content.Dashboard{Key: newKey(3), Source: dashboardFile("Nhập")}); !errors.Is(err, content.ErrDashboardUnchanged) {
+		t.Errorf("Import tệp y hệt: %v, muốn ErrDashboardUnchanged", err)
+	}
+	changed, created, err := store.Import(ctx, content.Dashboard{Key: newKey(3), Source: dashboardFile("Nhập lại")})
+	if err != nil || created || changed.Key != added.Key || changed.Revision != 2 || changed.Name != "Nhập lại" {
+		t.Errorf("Import tệp đã sửa = %+v, %t, %v", changed, created, err)
+	}
+	if got, err := store.Get(ctx, mine.Key); err != nil || got.Name != "Của An" {
+		t.Errorf("trang của An sau khi nhập = %+v, %v", got, err)
+	}
+	if _, err := store.SetShared(ctx, added.Key, false); err == nil {
+		t.Error("bỏ chia sẻ được trang không chủ: CHECK của bảng phải chặn")
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		c := connect(t, admin)
+		wg.Go(func() {
+			_, _, errs[i] = content.NewDashboardStore(c, pageCheck).Import(context.Background(),
+				content.Dashboard{Key: newKey(10 + i), Source: "id: y\nname: Cùng lúc\n"})
+		})
+	}
+	wg.Wait()
+	var n int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM siem.dashboards WHERE file_id = 'y'").Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d trang mang \"id\" y (%v), muốn 1; lỗi của hai lượt: %v", n, err, errs)
+	}
+	for _, err := range errs {
+		if err != nil && !errors.Is(err, content.ErrDashboardUnchanged) {
+			t.Errorf("Import cùng lúc: %v", err)
+		}
+	}
+}
+
 // TestDashboard_StoreLimits: một người nhiều nhất 100 trang, bản cài nhiều nhất 1.000, và hai lượt thêm cùng lúc ở sát
 // trần thì đúng một lượt được.
 func TestDashboard_StoreLimits(t *testing.T) {
@@ -152,10 +219,11 @@ func TestDashboard_StoreLimits(t *testing.T) {
 	conn := connect(t, admin)
 	ctx := t.Context()
 	an, binh := addUser(t, conn, "an"), addUser(t, conn, "binh")
-	// fill chèn thẳng n trang của owner, mã bắt đầu từ first.
+	// fill chèn thẳng n trang của owner, mã bắt đầu từ first; "id" của tệp khác nhau vì trang không chủ đòi vậy.
 	fill := func(owner *uuid.UUID, first, n int) {
-		if _, err := conn.Exec(ctx, `INSERT INTO siem.dashboards (page_key, owner_id, shared, name, source, summary)
-			SELECT 'u-' || lpad(to_hex($2::int + i), 16, '0'), $1, $1::uuid IS NULL, 'n', 's', '{}' FROM generate_series(0, $3::int - 1) AS i`,
+		if _, err := conn.Exec(ctx, `INSERT INTO siem.dashboards (page_key, owner_id, shared, file_id, name, source, summary)
+			SELECT 'u-' || lpad(to_hex($2::int + i), 16, '0'), $1, $1::uuid IS NULL, 'f' || ($2::int + i), 'n', 's', '{}'
+			FROM generate_series(0, $3::int - 1) AS i`,
 			owner, first, n); err != nil {
 			t.Fatal(err)
 		}

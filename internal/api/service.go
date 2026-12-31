@@ -321,7 +321,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		userPages = cfg.UserPages(pool)
 	}
 	s.dashboards, err = dashboard.New(dashboard.Config{
-		Users: userPages,
+		Users: userPages, Denials: s.denials,
 		Pages: pages, Profiles: profiles, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
 		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
 		Lane: max(1, limits.Running-1), Log: log, Metrics: reg,

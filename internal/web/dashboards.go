@@ -48,12 +48,12 @@ type dashboardListData struct {
 // trong ô ẩn để bấm "Xem" không đổi khoảng người xem đang đọc.
 type dashboardData struct {
 	ID string
-	// Info nói trang của ai; CanEdit, CanCopy, CanDelete quyết nút nào hiện.
-	Info                        string
-	CanEdit, CanCopy, CanDelete bool
-	Ranges                      []rangeOption
-	Latest                      string
-	Vars                        []varInput
+	// Info nói trang của ai; các cờ Can… quyết nút nào hiện.
+	Info                                              string
+	CanEdit, CanCopy, CanDelete, CanShare, CanUnshare bool
+	Ranges                                            []rangeOption
+	Latest                                            string
+	Vars                                              []varInput
 	// Refresh là địa chỉ lấy lại phần các ô; rỗng khi trang không có gì để chờ.
 	Refresh string
 	Panels  panelsData
@@ -126,6 +126,7 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 	data := dashboardData{
 		ID: res.Page.ID, Panels: panelsOf(res, zone), Info: pageInfo(res.Access, zone),
 		CanEdit: res.Access.CanEdit, CanCopy: res.Access.CanCopy, CanDelete: res.Access.CanDelete,
+		CanShare: res.Access.CanShare, CanUnshare: res.Access.CanUnshare,
 	}
 	s.attackPanels(r.Context(), who, res, &data.Panels)
 	// Kế hoạch của ô là câu đã thế biến, nên biến lọc theo nước chỉ tính khi người xem điền nó. Ô không có kế hoạch là ô

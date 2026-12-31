@@ -1,0 +1,8 @@
+{{define "content" -}}
+<p><a href="/dashboards">← Danh sách trang</a></p>
+<p>Chọn một tệp YAML của một trang (tệp tải về bằng "Xuất tệp", hay viết tay cùng định dạng), tối đa 64 KiB. Lần nhập nào cũng tạo một trang mới của bạn, chưa chia sẻ, kể cả khi đã có trang cùng tên.</p>
+<form method="post" action="/dashboards/import" enctype="multipart/form-data" class="pageform">
+<p><label>Tệp trang <input type="file" name="file" accept=".yaml,.yml" required></label></p>
+<p class="actions"><button type="submit">Nhập</button></p>
+</form>
+{{- end}}

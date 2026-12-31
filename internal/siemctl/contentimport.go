@@ -18,6 +18,7 @@ import (
 	shipped "github.com/duongbui234/siem-go/content"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/content"
+	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/normalize"
@@ -25,14 +26,15 @@ import (
 	"github.com/duongbui234/siem-go/internal/rulesample"
 )
 
-// `siemctl content import <thư mục>` (LLD 13 mục 3.5) nhập luật, parser và bảng tra của chính người dùng:
+// `siemctl content import <thư mục>` (LLD 13 mục 3.5) nhập luật, parser, bảng tra và trang dashboard của chính người dùng:
 //
 //	<thư mục>/rules/*.yaml
 //	<thư mục>/parsers/<id>.yaml và parsers/samples/<id>.ndjson
 //	<thư mục>/lookups/<bảng>.csv hay <bảng>.<loại>.csv (loại cần khi bảng chưa có)
+//	<thư mục>/dashboards/*.yaml (trang chia sẻ không chủ, nhận theo khoá "id"; LLD 14 mục 3.10, ADR-0063)
 //
-// Kiểm hết rồi mới ghi: một tệp sai là không ghi gì. Luật và parser vào trong một giao dịch, rồi từng bảng tra. Mỗi
-// mục đổi để lại một dòng kiểm toán mang SHA-256 (T-13). Thư mục là dữ liệu của người khác gửi tới cũng được: nó được
+// Kiểm hết rồi mới ghi: một tệp sai là không ghi gì. Luật, parser và trang vào trong một giao dịch, rồi từng bảng tra.
+// Mỗi mục đổi để lại một dòng kiểm toán mang SHA-256 (T-13). Thư mục là dữ liệu của người khác gửi tới cũng được: nó được
 // đọc qua os.Root nên liên kết không đi ra ngoài, và mỗi tệp, mỗi loại có trần (T-85).
 
 // Trần của một lần nhập (LLD 13 mục 5). Vượt là từ chối cả lần, không cắt: nhập thiếu trong im lặng là mất luật.
@@ -41,12 +43,13 @@ const (
 	maxImportFile  = 64 << 10 // byte một tệp
 )
 
-// Ba thư mục con được nhận. Thứ khác ở gốc được báo là bỏ qua.
+// Bốn thư mục con được nhận. Thứ khác ở gốc được báo là bỏ qua.
 const (
-	importRules   = "rules"
-	importParsers = "parsers"
-	importSamples = "parsers/samples"
-	importLookups = "lookups"
+	importRules      = "rules"
+	importParsers    = "parsers"
+	importSamples    = "parsers/samples"
+	importLookups    = "lookups"
+	importDashboards = "dashboards"
 )
 
 // importFile là một tệp đã đọc, path tính từ thư mục nhập.
@@ -70,15 +73,16 @@ type importLookup struct {
 
 // importSet là mọi thứ đọc được từ thư mục nhập, chưa kiểm nội dung.
 type importSet struct {
-	rules   []importFile
-	parsers []importParser
-	lookups []importLookup
-	skipped []string // mục ở gốc không được nhập, để nói ra thay vì lặng lẽ bỏ
+	rules      []importFile
+	parsers    []importParser
+	lookups    []importLookup
+	dashboards []importFile
+	skipped    []string // mục ở gốc không được nhập, để nói ra thay vì lặng lẽ bỏ
 }
 
 // readImportDir đọc thư mục dir theo bố cục của content import. Mọi tệp được mở qua os.Root, nên liên kết tượng trưng
 // trỏ ra ngoài dir là lỗi chứ không đọc được tệp của máy. Tên mở đầu bằng "." bị bỏ qua, như thư mục luật. Lỗi gom mọi
-// chỗ sai của bố cục (tệp lạ trong ba thư mục, quá trần, không đọc được), mỗi chỗ một dòng.
+// chỗ sai của bố cục (tệp lạ trong bốn thư mục, quá trần, không đọc được), mỗi chỗ một dòng.
 func readImportDir(dir string) (importSet, error) {
 	var set importSet
 	root, err := os.OpenRoot(dir)
@@ -94,7 +98,7 @@ func readImportDir(dir string) (importSet, error) {
 	}
 	for _, e := range top {
 		switch name := e.Name(); {
-		case strings.HasPrefix(name, "."), name == importRules, name == importParsers, name == importLookups:
+		case strings.HasPrefix(name, "."), name == importRules, name == importParsers, name == importLookups, name == importDashboards:
 		default:
 			set.skipped = append(set.skipped, name)
 		}
@@ -143,18 +147,26 @@ func readImportDir(dir string) (importSet, error) {
 		return n > maxImportFiles
 	}
 
-	rules := list(importRules)
-	if !tooMany(importRules, len(rules)) {
-		for _, name := range rules {
+	// yamlFiles đọc mọi tệp *.yaml ngay dưới sub; tệp khác là lỗi.
+	yamlFiles := func(sub string) []importFile {
+		names := list(sub)
+		if tooMany(sub, len(names)) {
+			return nil
+		}
+		var files []importFile
+		for _, name := range names {
 			if path.Ext(name) != ".yaml" {
-				errs = append(errs, fmt.Errorf("%s/%s: only *.yaml is read here", importRules, name))
+				errs = append(errs, fmt.Errorf("%s/%s: only *.yaml is read here", sub, name))
 				continue
 			}
-			if f, ok := read(path.Join(importRules, name)); ok {
-				set.rules = append(set.rules, f)
+			if f, ok := read(path.Join(sub, name)); ok {
+				files = append(files, f)
 			}
 		}
+		return files
 	}
+	set.rules = yamlFiles(importRules)
+	set.dashboards = yamlFiles(importDashboards)
 
 	parsers := list(importParsers)
 	samples := map[string]bool{}
@@ -352,9 +364,39 @@ func readImportTables(ctx context.Context, conn *pgx.Conn, definitions []lookup.
 	return tables, errors.Join(errs...)
 }
 
+// checkPage là content.PageCheck: đúng phép kiểm của trang tự tạo trên web và của tệp nhập (dashboard.Describe).
+func checkPage(source []byte) (content.PageMeta, error) {
+	id, name, summary, err := dashboard.Describe(source)
+	if err != nil {
+		return content.PageMeta{}, err
+	}
+	return content.PageMeta{ID: id, Name: name, Summary: summary}, nil
+}
+
+// checkImportDashboards kiểm mọi tệp trang rồi trả khoá "id" của từng tệp theo thứ tự; lỗi nêu mọi tệp sai. Hai tệp
+// cùng "id" là lỗi: tệp sau sẽ đè tệp trước mà người viết không biết.
+func checkImportDashboards(files []importFile) ([]string, error) {
+	ids := make([]string, len(files))
+	seen := map[string]string{}
+	var errs []error
+	for i, f := range files {
+		meta, err := checkPage(f.data)
+		if err == nil {
+			if other, ok := seen[meta.ID]; ok {
+				err = fmt.Errorf("id: %q is already used by %s", meta.ID, other)
+			}
+			ids[i], seen[meta.ID] = meta.ID, f.path
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", f.path, err))
+		}
+	}
+	return ids, errors.Join(errs...)
+}
+
 // importContent chạy `siemctl content import <dir>`; args là phần đứng sau "import". Cần tài khoản quản trị
-// PostgreSQL. Lỗi của tệp là *UsageError và không ghi gì. Lỗi giữa lúc nạp bảng tra thì luật, parser và những bảng
-// trước đó đã vào: lời báo nói rõ bảng nào chưa; chạy lại cùng lệnh thì phần đã vào không đổi gì.
+// PostgreSQL. Lỗi của tệp là *UsageError và không ghi gì. Lỗi giữa lúc nạp bảng tra thì luật, parser, trang và những
+// bảng trước đó đã vào: lời báo nói rõ bảng nào chưa; chạy lại cùng lệnh thì phần đã vào không đổi gì.
 func importContent(ctx context.Context, args, env []string, out, errOut io.Writer) error {
 	if len(args) != 1 || args[0] == "" || args[0][0] == '-' {
 		return &UsageError{Err: fmt.Errorf("content import needs a directory; %s", usage)}
@@ -365,10 +407,10 @@ func importContent(ctx context.Context, args, env []string, out, errOut io.Write
 		return refuseImport(err)
 	}
 	for _, name := range set.skipped {
-		_, _ = fmt.Fprintf(errOut, "skipped %s: only rules/, parsers/ and lookups/ are imported\n", visible(name))
+		_, _ = fmt.Fprintf(errOut, "skipped %s: only rules/, parsers/, lookups/ and dashboards/ are imported\n", visible(name))
 	}
-	if len(set.rules)+len(set.parsers)+len(set.lookups) == 0 {
-		return &UsageError{Err: fmt.Errorf("%s has nothing to import: no files in rules/, parsers/ or lookups/", dir)}
+	if len(set.rules)+len(set.parsers)+len(set.lookups)+len(set.dashboards) == 0 {
+		return &UsageError{Err: fmt.Errorf("%s has nothing to import: no files in rules/, parsers/, lookups/ or dashboards/", dir)}
 	}
 
 	var rules []detect.Rule
@@ -377,6 +419,7 @@ func importContent(ctx context.Context, args, env []string, out, errOut io.Write
 		rules, rulesErr = checkImportRules(set.rules)
 	}
 	ids, parsersErr := checkImportParsers(ctx, set.parsers)
+	pageIDs, pagesErr := checkImportDashboards(set.dashboards)
 	conn, closeConn, err := adminConn(ctx, env, errOut)
 	if err != nil {
 		return err
@@ -387,12 +430,13 @@ func importContent(ctx context.Context, args, env []string, out, errOut io.Write
 		return err
 	}
 	tables, tablesErr := readImportTables(ctx, conn, definitions, set.lookups)
-	// Gom lỗi của cả ba loại: người viết sửa một lượt.
-	if err := errors.Join(rulesErr, parsersErr, tablesErr); err != nil {
+	// Gom lỗi của cả bốn loại: người viết sửa một lượt.
+	if err := errors.Join(rulesErr, parsersErr, pagesErr, tablesErr); err != nil {
 		return refuseImport(err)
 	}
 
-	if err := importRulesAndParsers(ctx, conn, env, rules, set.parsers, ids, out); err != nil {
+	batch := importBatch{rules: rules, parsers: set.parsers, parserIDs: ids, pages: set.dashboards, pageIDs: pageIDs}
+	if err := importInOneTransaction(ctx, conn, env, batch, out); err != nil {
 		return err
 	}
 	for i, table := range tables {
@@ -401,7 +445,7 @@ func importContent(ctx context.Context, args, env []string, out, errOut io.Write
 			for _, t := range tables[i:] {
 				left = append(left, t.Name())
 			}
-			return fmt.Errorf("rules, parsers and %d lookup tables are in; not loaded: %s: %w", i, strings.Join(left, ", "), err)
+			return fmt.Errorf("rules, parsers, dashboards and %d lookup tables are in; not loaded: %s: %w", i, strings.Join(left, ", "), err)
 		}
 	}
 	return nil
@@ -413,12 +457,20 @@ func refuseImport(err error) error {
 	return &UsageError{Err: fmt.Errorf("nothing was written:\n%s", visibleLines(err.Error()))}
 }
 
-// importRulesAndParsers ghi luật (như `rule sync` không -prune) và parser (như `parser add`/`update`) trong một giao
-// dịch, mỗi mục đổi một dòng kiểm toán trong chính giao dịch đó. ids[i] là id của parsers[i]. Không gì đổi thì không
-// có dòng nào. Kết quả chỉ in sau COMMIT.
-func importRulesAndParsers(ctx context.Context, conn *pgx.Conn, env []string, rules []detect.Rule,
-	parsers []importParser, ids []string, out io.Writer,
-) error {
+// importBatch là thứ đã kiểm xong, ghi chung một giao dịch. parserIDs[i] là id của parsers[i], pageIDs[i] là khoá "id"
+// của pages[i].
+type importBatch struct {
+	rules     []detect.Rule
+	parsers   []importParser
+	parserIDs []string
+	pages     []importFile
+	pageIDs   []string
+}
+
+// importInOneTransaction ghi luật (như `rule sync` không -prune), parser (như `parser add`/`update`) và trang (chia sẻ,
+// không chủ) trong một giao dịch, mỗi mục đổi một dòng kiểm toán trong chính giao dịch đó. Không gì đổi thì không có
+// dòng nào. Kết quả chỉ in sau COMMIT.
+func importInOneTransaction(ctx context.Context, conn *pgx.Conn, env []string, batch importBatch, out io.Writer) error {
 	opts := detect.SyncOptions{}
 	var err error
 	if opts.Shipped, err = detect.Shipped(shipped.Rules, "rules"); err != nil {
@@ -430,9 +482,9 @@ func importRulesAndParsers(ctx context.Context, conn *pgx.Conn, env []string, ru
 	err = audit.Do(ctx, conn, func(tx pgx.Tx) (audit.Entry, error) {
 		var entries []audit.Entry
 		report = nil // audit.Do có thể chạy lại hàm này
-		if len(rules) > 0 {
+		if len(batch.rules) > 0 {
 			var err error
-			if plan, err = detect.Sync(ctx, tx, rules, actor, opts); err != nil {
+			if plan, err = detect.Sync(ctx, tx, batch.rules, actor, opts); err != nil {
 				return audit.Entry{}, err
 			}
 			for _, c := range plan.Changes {
@@ -442,9 +494,9 @@ func importRulesAndParsers(ctx context.Context, conn *pgx.Conn, env []string, ru
 			plan.Kept = nil
 		}
 		store := parserStore(tx)
-		for i, p := range parsers {
+		for i, p := range batch.parsers {
 			action, write := actionParserUpdate, store.Update
-			if _, err := store.Source(ctx, ids[i]); errors.Is(err, content.ErrUnknown) {
+			if _, err := store.Source(ctx, batch.parserIDs[i]); errors.Is(err, content.ErrUnknown) {
 				action, write = actionParserAdd, store.Add
 			} else if err != nil {
 				return audit.Entry{}, err
@@ -466,6 +518,24 @@ func importRulesAndParsers(ctx context.Context, conn *pgx.Conn, env []string, ru
 			})
 			report = append(report, fmt.Sprintf("parser %s %s is revision %d", saved.Name, saved.Version, saved.Revision))
 		}
+		pages := content.NewDashboardStore(tx, checkPage)
+		for i, f := range batch.pages {
+			page, created, err := pages.Import(ctx, content.Dashboard{Key: dashboard.NewKey(), Source: string(f.data)})
+			if errors.Is(err, content.ErrDashboardUnchanged) {
+				continue
+			}
+			if err != nil {
+				return audit.Entry{}, fmt.Errorf("%s: %w", f.path, err)
+			}
+			action, verb := dashboard.ActionUpdate, "updated"
+			if created {
+				action, verb = dashboard.ActionCreate, "added"
+			}
+			entries = append(entries, dashboard.ChangeEntry(actor, action, dashboard.Origin{},
+				dashboard.Stored{Key: page.Key, Name: page.Name, Shared: true, Source: page.Source},
+				map[string]string{"file_id": batch.pageIDs[i]}))
+			report = append(report, fmt.Sprintf("dashboard %s %s as %s", batch.pageIDs[i], verb, page.Key))
+		}
 		if len(entries) == 0 {
 			return audit.Entry{}, audit.ErrNoChange
 		}
@@ -479,7 +549,7 @@ func importRulesAndParsers(ctx context.Context, conn *pgx.Conn, env []string, ru
 	if refused, ok := errors.AsType[*detect.RefusedError](err); ok {
 		return refuseImport(refused)
 	}
-	for _, rejected := range []error{content.ErrInvalid, content.ErrShipped, content.ErrExists, content.ErrTooMany} {
+	for _, rejected := range []error{content.ErrInvalid, content.ErrShipped, content.ErrExists, content.ErrTooMany, content.ErrInstallFull} {
 		if errors.Is(err, rejected) {
 			return refuseImport(err)
 		}

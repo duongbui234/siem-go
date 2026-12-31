@@ -434,11 +434,12 @@ Mọi lần tạo, sửa, xoá, chia sẻ ghi kiểm toán `dashboard.*` với m
 
 ### 3.10 Chia sẻ, xuất, nhập (ticket 59)
 
-- `POST /dashboards/{id}/share` (`shared=true|false`). Số trên trang chia sẻ tính theo quyền người xem, vì ô là câu tìm thường; cache đã khoá theo phạm vi nguồn.
-- `GET /dashboards/{id}/export`: `Content-Disposition: attachment; filename="<id trong YAML>.yaml"` (`id` đã qua regex), thân là `source`. Trang đi kèm cũng xuất được.
-- `GET/POST /dashboards/import`: tải một tệp tối đa 64 KiB; **luôn tạo trang mới** của người nhập, chưa chia sẻ.
-- REST: `GET /v1/dashboards` kể thêm trang thấy được (`owner`, `shared`, `mine`); `GET /v1/dashboards/{id}` chạy được trang người dùng; `GET /v1/dashboards/{id}/source` trả `application/yaml`.
-- `siemctl content import` (ticket 45) nhận thêm `dashboards/*.yaml`, bỏ câu báo "chưa nhận": tạo hay cập nhật trang chia sẻ không chủ có cùng `id`; kiểm mọi tệp trước khi ghi tệp nào (cùng bước một của ticket 45). Migration của ticket 59 cấp `SELECT, INSERT, UPDATE` trên `siem.dashboards` cho role mà lệnh đó dùng để ghi parser, nếu không phải `siem_api`. Không có lệnh `content export`: xuất làm trên web hay REST.
+- `POST /dashboards/{id}/share` (`shared=true|false`, chữ khác là 400). Chỉ chủ bật được; chủ hay người có `users.write` tắt được. Trang không chủ không tắt được (409): không ai còn mở được nó, nên chỉ xoá. Đã đúng trạng thái thì không ghi gì. Chia sẻ không tăng `revision` và không đổi `updated_at`, nên form sửa đang mở vẫn lưu được và "Sửa lần cuối" vẫn là giờ đổi nội dung. Tắt chia sẻ trang của người khác thì về danh sách (trang đó không còn mở được với người tắt). Số trên trang chia sẻ tính theo quyền người xem, vì ô là câu tìm thường; cache đã khoá theo phạm vi nguồn.
+- `GET /dashboards/{id}/export`: `Content-Disposition: attachment; filename="<id trong YAML>.yaml"` (`id` đã qua regex của trang; không qua thì dùng mã trang), thân là `source` đúng từng byte. Ai mở được trang thì xuất được; trang đi kèm cũng xuất được.
+- `GET/POST /dashboards/import`: form multipart, một tệp ở phần `file`, tối đa 64 KiB (thân tối đa 68 KiB, quá là 413), đọc theo luồng nên không có tệp tạm. **Luôn tạo trang mới** của người nhập, chưa chia sẻ, dù `id` trùng trang nào. Chữ của tệp được giữ nguyên (cả chú thích), nên xuất lại ra đúng tệp đã nhập. Tệp sai là 422 kèm lý do; quá trần số trang là 409.
+- REST: `GET /v1/dashboards` kể thêm trang thấy được (`owner`, `shared`, `mine`); `GET /v1/dashboards/{id}` chạy được trang người dùng; `GET /v1/dashboards/{id}/source` trả `application/yaml`, cùng quyền như xem. Không có đường ghi.
+- `siemctl content import` (ticket 45) nhận thêm `dashboards/*.yaml`: tạo hay cập nhật **trang chia sẻ không chủ** có cùng khoá `id` (cột `file_id`, duy nhất giữa các trang không chủ). Tệp đổi thì thay nội dung, giữ mã trang cũ và tăng `revision`; y hệt thì không ghi gì; trang riêng của người dùng cùng `id` không bị đụng. Mọi tệp được kiểm trước khi ghi tệp nào (cùng bước một của ticket 45); hai tệp cùng `id` là lỗi. Luật, parser và trang ghi trong một giao dịch, mỗi trang đổi một dòng `dashboard.create` hay `dashboard.update`. Lệnh dùng tài khoản quản trị nên không cần cấp thêm quyền. Không có lệnh `content export`: xuất làm trên web hay REST. Trang bỏ khỏi thư mục không bị xoá.
+- Người qua được quyền của đường mà việc đòi là chủ trang (sửa, xoá, chia sẻ trang của người khác) nhận 403 và để một dòng "bị từ chối" trong kiểm toán, có trần như mọi dòng loại đó. Trang riêng của người khác thì 404 và không ghi.
 - Không có liên kết công khai: mọi đường ở trên đòi đăng nhập.
 
 Trang đi kèm không được mang mã bắt đầu bằng `u-`, hay mã `new`, `import` (test).
@@ -494,6 +495,7 @@ CREATE TABLE siem.dashboards (
     owner_id   uuid REFERENCES siem.users (user_id),
     shared     boolean NOT NULL DEFAULT false,
     revision   int NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    file_id    text NOT NULL CHECK (file_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'),   -- khoá "id" trong tệp
     name       text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 128),
     source     text NOT NULL CHECK (octet_length(source) <= 65536),
     summary    jsonb NOT NULL,
@@ -502,8 +504,9 @@ CREATE TABLE siem.dashboards (
     CHECK (owner_id IS NOT NULL OR shared)
 );
 CREATE INDEX dashboards_owner ON siem.dashboards (owner_id);
+CREATE UNIQUE INDEX dashboards_ownerless_file ON siem.dashboards (file_id) WHERE owner_id IS NULL;
 GRANT SELECT, INSERT, DELETE ON siem.dashboards TO siem_api;
-GRANT UPDATE (shared, revision, name, source, summary, updated_at) ON siem.dashboards TO siem_api;
+GRANT UPDATE (shared, revision, file_id, name, source, summary, updated_at) ON siem.dashboards TO siem_api;
 ```
 
 ### 4.2 ClickHouse

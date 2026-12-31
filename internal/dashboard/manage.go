@@ -30,6 +30,9 @@ const (
 	ActionCreate = "dashboard.create"
 	ActionUpdate = "dashboard.update"
 	ActionDelete = "dashboard.delete"
+	// ActionShare và ActionUnshare là hai việc đổi người xem được một trang, nên có tên riêng để lọc nhật ký.
+	ActionShare   = "dashboard.share"
+	ActionUnshare = "dashboard.unshare"
 )
 
 // copySuffix nối vào tên của bản chép để nó khác bản gốc trong danh sách.
@@ -40,6 +43,8 @@ var (
 	ErrNotOwner = errors.New("only the owner of the page may do this")
 	// ErrStale là trang đã được sửa hay xoá ở chỗ khác kể từ lúc người này mở nó: không ghi đè.
 	ErrStale = errors.New("the page was changed since it was opened")
+	// ErrOwnerless là bỏ chia sẻ một trang không chủ: không ai còn mở được nó, nên chỉ xoá được.
+	ErrOwnerless = errors.New("a page without an owner is always shared; delete it instead")
 	// ErrNotCopyable là trang dùng thứ trang người dùng không được có (lưới ATT&CK, biến bắt buộc).
 	ErrNotCopyable = errors.New("this page uses features that only the pages shipped with siem-go may use")
 )
@@ -130,6 +135,9 @@ type UserPages interface {
 	Add(ctx context.Context, p Stored, note Note) error
 	// Update đổi tệp của trang p.Key khi chủ còn là p.OwnerID và bản còn là p.Revision. Lỗi ErrStale, ErrNoPage.
 	Update(ctx context.Context, p Stored, note Note) error
+	// SetShared bật hay tắt chia sẻ mà không đổi nội dung. Trang đã đúng vậy thì không ghi gì, kể cả dòng kiểm toán, và
+	// trả nil. Lỗi ErrNoPage.
+	SetShared(ctx context.Context, key string, shared bool, note Note) error
 	// Delete xoá trang. Lỗi ErrNoPage.
 	Delete(ctx context.Context, key string, note Note) error
 }
@@ -143,6 +151,8 @@ type Access struct {
 	UpdatedAt time.Time // lần sửa gần nhất; zero khi đi kèm
 
 	CanEdit, CanDelete, CanCopy, CanExport bool
+	// CanShare: chủ của một trang đang riêng. CanUnshare: chủ hay người có users.write, trên một trang đang chia sẻ có chủ.
+	CanShare, CanUnshare bool
 }
 
 // Listed là một dòng của danh sách trang.
@@ -182,10 +192,11 @@ func visible(by auth.Principal, st Stored) bool { return st.Shared || owns(by, s
 
 // accessOf tính quyền của by trên trang người dùng st mà by đã được mở (visible).
 func accessOf(by auth.Principal, st Stored, page Page) Access {
-	mine := owns(by, st)
+	mine, admin := owns(by, st), by.Allows(auth.UsersWrite)
 	return Access{
 		Shared: st.Shared, Mine: mine, Owner: st.Owner, UpdatedAt: st.UpdatedAt,
-		CanEdit: mine, CanDelete: mine || by.Allows(auth.UsersWrite), CanCopy: copyable(page), CanExport: true,
+		CanEdit: mine, CanDelete: mine || admin, CanCopy: copyable(page), CanExport: true,
+		CanShare: mine && !st.Shared, CanUnshare: st.Shared && st.OwnerID != uuid.Nil && (mine || admin),
 	}
 }
 
@@ -368,7 +379,7 @@ func (s *Service) Update(ctx context.Context, by auth.Principal, id string, revi
 	}
 	st, err := s.owned(ctx, by, id)
 	if err != nil {
-		return err
+		return s.refused(ctx, by, ActionUpdate, id, from, err)
 	}
 	old, err := decode([]byte(st.Source), false)
 	if err != nil {
@@ -429,6 +440,63 @@ func withSuffix(name string) string {
 	return strings.TrimSpace(name) + copySuffix
 }
 
+// SetShared bật (shared) hay tắt việc chia sẻ trang id. Chia sẻ là cho mọi người có events.search; số trên trang vẫn
+// tính theo quyền của người xem (T-90). Chỉ chủ bật được; chủ hay người có users.write tắt được. Trả visible: by còn mở
+// được trang sau việc này không, để web biết đưa họ đi đâu. Trang đã đúng vậy thì không làm gì. Lỗi: ErrForbidden,
+// ErrNoPage (cả trang riêng của người khác với người thường), ErrNotOwner, ErrOwnerless, hay lỗi kho.
+func (s *Service) SetShared(ctx context.Context, by auth.Principal, id string, shared bool, from Origin) (bool, error) {
+	if err := s.writable(by); err != nil {
+		return false, err
+	}
+	st, err := s.stored(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	action := ActionUnshare
+	if shared {
+		action = ActionShare
+	}
+	mine, admin := owns(by, st), by.Allows(auth.UsersWrite)
+	switch {
+	case mine:
+	case !admin && !st.Shared:
+		return false, ErrNoPage
+	case !admin || shared:
+		return false, s.refused(ctx, by, action, id, from, ErrNotOwner)
+	}
+	if !shared && st.OwnerID == uuid.Nil {
+		return false, ErrOwnerless
+	}
+	visibleAfter := mine || shared
+	if st.Shared == shared {
+		return visibleAfter, nil
+	}
+	if err := s.cfg.Users.SetShared(ctx, id, shared, note(by, action, from, nil)); err != nil {
+		return false, err
+	}
+	return visibleAfter, nil
+}
+
+// Import tạo một trang riêng mới của by từ tệp data và trả mã của nó. Luôn là trang mới, dù "id" trong tệp trùng trang
+// nào: tệp của người khác không đè được gì. Chữ của tệp được giữ nguyên (cả chú thích YAML), nên xuất lại ra đúng tệp đã
+// nhập. Lỗi: ErrForbidden, *InvalidError, *LimitError, hay lỗi kho.
+func (s *Service) Import(ctx context.Context, by auth.Principal, data []byte, from Origin) (string, error) {
+	if err := s.writable(by); err != nil {
+		return "", err
+	}
+	page, err := ParseUser(data)
+	if err != nil {
+		return "", &InvalidError{Err: err}
+	}
+	key := NewKey()
+	err = s.cfg.Users.Add(ctx, Stored{Key: key, OwnerID: by.UserID, Source: string(data)},
+		note(by, ActionCreate, from, map[string]string{"imported": page.FileID}))
+	if err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
 // Delete xoá trang id: chủ của nó, hay người có users.write (kể cả trang riêng mà họ không mở được). Người khác thấy
 // trang chia sẻ thì ErrNotOwner, còn trang riêng của người khác trông như không tồn tại. Trang đi kèm không xoá được.
 func (s *Service) Delete(ctx context.Context, by auth.Principal, id string, from Origin) error {
@@ -437,15 +505,27 @@ func (s *Service) Delete(ctx context.Context, by auth.Principal, id string, from
 	}
 	st, err := s.stored(ctx, id)
 	if err != nil {
-		return err
+		return s.refused(ctx, by, ActionDelete, id, from, err)
 	}
 	switch admin := by.Allows(auth.UsersWrite); {
 	case !admin && !visible(by, st):
 		return ErrNoPage
 	case !admin && !owns(by, st):
-		return ErrNotOwner
+		return s.refused(ctx, by, ActionDelete, id, from, ErrNotOwner)
 	}
 	return s.cfg.Users.Delete(ctx, id, note(by, ActionDelete, from, nil))
+}
+
+// refused trả err, và khi err là ErrNotOwner thì ghi trước một dòng "bị từ chối": người này qua được quyền của đường
+// nhưng việc action đòi là chủ trang, như kho luật ghi khi một việc đòi hơn quyền của đường (T-90). ErrNoPage không ghi:
+// với người đó trang không tồn tại.
+func (s *Service) refused(ctx context.Context, by auth.Principal, action, id string, from Origin, err error) error {
+	if errors.Is(err, ErrNotOwner) {
+		s.cfg.Denials.Denied(ctx, by.Actor, audit.Entry{
+			Actor: by.Actor, Action: action, Object: id, ClientIP: from.ClientIP, RequestID: from.RequestID,
+		})
+	}
+	return err
 }
 
 // stored trả dòng kho của trang id mà chưa xét quyền. Trang đi kèm là ErrNotOwner: nó không có chủ nào sửa được.

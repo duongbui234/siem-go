@@ -19,11 +19,12 @@ import (
 
 // REST của trang dashboard (LLD 11b mục 2.7). Hợp đồng: thêm trường được, đổi hay bỏ trường thì sang /v2.
 
-// Dashboards mở trang dashboard thay cho một người đã qua kiểm quyền: danh sách và xem, không có đường ghi (ADR-0063).
-// *dashboard.Service cài nó.
+// Dashboards mở trang dashboard thay cho một người đã qua kiểm quyền: danh sách, xem và lấy tệp, không có đường ghi
+// (ADR-0063). *dashboard.Service cài nó.
 type Dashboards interface {
 	List(ctx context.Context, by auth.Principal) ([]dashboard.Listed, error)
 	View(ctx context.Context, by auth.Principal, req dashboard.Request, from dashboard.Origin) (dashboard.Result, error)
+	Source(ctx context.Context, by auth.Principal, id string) (dashboard.File, error)
 }
 
 // DashboardEditor là việc ghi trên trang người dùng, chỉ trang web dùng: mọi POST của web qua kiểm CSRF, còn REST không
@@ -33,6 +34,8 @@ type DashboardEditor interface {
 	Create(ctx context.Context, by auth.Principal, d dashboard.Draft, from dashboard.Origin) (string, error)
 	Update(ctx context.Context, by auth.Principal, id string, revision int, d dashboard.Draft, from dashboard.Origin) error
 	Copy(ctx context.Context, by auth.Principal, id string, from dashboard.Origin) (string, error)
+	SetShared(ctx context.Context, by auth.Principal, id string, shared bool, from dashboard.Origin) (bool, error)
+	Import(ctx context.Context, by auth.Principal, data []byte, from dashboard.Origin) (string, error)
 	Delete(ctx context.Context, by auth.Principal, id string, from dashboard.Origin) error
 }
 
@@ -90,6 +93,8 @@ const (
 	ActionDashboardCreate = dashboard.ActionCreate
 	ActionDashboardUpdate = dashboard.ActionUpdate
 	ActionDashboardDelete = dashboard.ActionDelete
+	// ActionDashboardShare là tên của đường bật và tắt chia sẻ; dòng kiểm toán của lượt tắt mang "dashboard.unshare".
+	ActionDashboardShare = dashboard.ActionShare
 
 	DashboardCodeBusy        = dashboard.CodeBusy
 	DashboardCodeBadVariable = dashboard.CodeBadVariable
@@ -115,6 +120,7 @@ var (
 	ErrDashboardNotOwner    = dashboard.ErrNotOwner
 	ErrDashboardStale       = dashboard.ErrStale
 	ErrDashboardNotCopyable = dashboard.ErrNotCopyable
+	ErrDashboardOwnerless   = dashboard.ErrOwnerless
 )
 
 // Trần của một trang, để form biết lúc nào thôi thêm ô và biến.
@@ -133,12 +139,13 @@ func (a auditRecorder) Record(ctx context.Context, e audit.Entry) error {
 	return audit.Do(ctx, a.db, func(pgx.Tx) (audit.Entry, error) { return e, nil })
 }
 
-// dashboardRoutes là các đường của trang dashboard. Cả hai cần quyền tìm sự kiện, vì số của một ô là kết quả một câu
-// tìm. Xem trang có Action để lần bị từ chối ghi đúng việc.
+// dashboardRoutes là các đường của trang dashboard. Cả ba cần quyền tìm sự kiện, vì số của một ô là kết quả một câu
+// tìm. Xem trang có Action để lần bị từ chối ghi đúng việc. Không có đường ghi (ADR-0063).
 func (h *Handler) dashboardRoutes() []Route {
 	return []Route{
 		{Pattern: "GET /v1/dashboards", Perm: auth.EventsSearch, Handler: h.adapt(h.listDashboards)},
 		{Pattern: "GET /v1/dashboards/{id}", Perm: auth.EventsSearch, Action: dashboard.ViewAction, Handler: h.adapt(h.viewDashboard)},
+		{Pattern: "GET /v1/dashboards/{id}/source", Perm: auth.EventsSearch, Handler: h.named(h.dashboardSource)},
 	}
 }
 
@@ -257,6 +264,26 @@ func (h *Handler) viewDashboard(r *http.Request, by Caller) ([]byte, *apiError) 
 		out.Panels[i] = panelJSON(p)
 	}
 	return encode(out)
+}
+
+// dashboardSource là GET /v1/dashboards/{id}/source: tệp YAML của trang đúng như đang lưu (hay như trong binary), để
+// sao lưu hay chuyển trang sang bản cài khác. Trang riêng của người khác là 404 như mọi đường. Không chạy câu nào, nên
+// không cần đường đọc sự kiện sẵn sàng.
+func (h *Handler) dashboardSource(w http.ResponseWriter, r *http.Request, by Caller) {
+	res := w.(*response)
+	if r.URL.RawQuery != "" {
+		h.reply(res, r, nil, badParameter("This path takes no parameters"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	file, err := h.dashboards.Source(ctx, by.Principal, r.PathValue("id"))
+	if err != nil {
+		h.reply(res, r, nil, h.dashboardProblem(r.Context(), err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml")
+	_, _ = w.Write(file.Data) //nolint:gosec // G705: không phải HTML, kèm nosniff; lỗi ghi nghĩa là client đã đi
 }
 
 // panelJSON đổi một ô sang JSON; giờ viết UTC như mọi giờ của REST.

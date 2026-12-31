@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -30,6 +31,8 @@ type memPages struct {
 	book  *book
 	fail  error                // khác nil: mọi lần ghi hỏng như PostgreSQL chết
 	names map[uuid.UUID]string // tên đăng nhập của chủ
+	// denied là các lần bị từ chối mà dịch vụ báo (Denied).
+	denied []string
 }
 
 // newMemPages trả kho rỗng ghi kiểm toán vào book.
@@ -107,6 +110,27 @@ func (m *memPages) Update(_ context.Context, row dashboard.Stored, note dashboar
 	return m.put(old, note)
 }
 
+// SetShared cài dashboard.UserPages; như kho thật, đã đúng vậy thì không ghi gì và trang không chủ không bỏ chia sẻ được.
+func (m *memPages) SetShared(_ context.Context, key string, shared bool, note dashboard.Note) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail != nil {
+		return m.fail
+	}
+	row, ok := m.rows[key]
+	switch {
+	case !ok:
+		return dashboard.ErrNoPage
+	case row.Shared == shared:
+		return nil
+	case !shared && row.OwnerID == uuid.Nil:
+		return errors.New("check constraint: a page without an owner must be shared")
+	}
+	row.Shared = shared
+	m.rows[key] = row
+	return m.book.Record(context.Background(), note(row))
+}
+
 // Delete cài dashboard.UserPages.
 func (m *memPages) Delete(_ context.Context, key string, note dashboard.Note) error {
 	m.mu.Lock()
@@ -122,6 +146,13 @@ func (m *memPages) Delete(_ context.Context, key string, note dashboard.Note) er
 	return m.book.Record(context.Background(), note(row))
 }
 
+// Denied cài dashboard.Denials: giữ "ai việc trang" của mỗi lần bị từ chối vào denied.
+func (m *memPages) Denied(_ context.Context, _ string, e audit.Entry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.denied = append(m.denied, e.Actor+" "+e.Action+" "+e.Object)
+}
+
 // member là một người có UserID, để làm chủ trang.
 func member(login string, perms ...string) auth.Principal {
 	if len(perms) == 0 {
@@ -130,12 +161,18 @@ func member(login string, perms ...string) auth.Principal {
 	return auth.UserPrincipal(auth.User{ID: uuid.New(), Login: login}, auth.NewRole("thu-"+login, perms, nil, false))
 }
 
-// userService dựng dịch vụ có kho trang người dùng và trang đi kèm "thu".
+// userService dựng dịch vụ có kho trang người dùng và trang đi kèm "thu", trên một kho sự kiện rỗng.
 func userService(t testing.TB, records *book, pages *memPages) *dashboard.Service {
 	t.Helper()
+	return userServiceOn(t, &eventStore{}, records, pages)
+}
+
+// userServiceOn như userService nhưng đếm sự kiện của events, cho bài so số theo quyền người xem.
+func userServiceOn(t testing.TB, events *eventStore, records *book, pages *memPages) *dashboard.Service {
+	t.Helper()
 	svc, err := dashboard.New(dashboard.Config{
-		Pages: []dashboard.Page{mustPage(t, page)}, Users: pages,
-		Reader: search.Reader{Store: query.Store{Scanner: &eventStore{}}, Limits: search.DefaultLimits(install.Single)},
+		Pages: []dashboard.Page{mustPage(t, page)}, Users: pages, Denials: pages,
+		Reader: search.Reader{Store: query.Store{Scanner: events}, Limits: search.DefaultLimits(install.Single)},
 		Audit:  records, Lane: 1, Log: slog.New(slog.DiscardHandler), Metrics: prometheus.NewRegistry(),
 	})
 	if err != nil {
@@ -198,7 +235,9 @@ func TestDashboard_Audited(t *testing.T) {
 	if res.Page.ID != id || len(res.Panels) != 2 || res.Panels[0].State != dashboard.StateDone {
 		t.Fatalf("View = %+v", res)
 	}
-	want := dashboard.Access{Mine: true, CanEdit: true, CanDelete: true, CanCopy: true, CanExport: true, UpdatedAt: stored.UpdatedAt}
+	want := dashboard.Access{
+		Mine: true, CanEdit: true, CanDelete: true, CanCopy: true, CanExport: true, CanShare: true, UpdatedAt: stored.UpdatedAt,
+	}
 	if res.Access != want {
 		t.Errorf("Access = %+v, muốn %+v", res.Access, want)
 	}
@@ -344,6 +383,7 @@ func TestDashboard_PrivatePageHidden_T90(t *testing.T) {
 	svc := userService(t, records, pages)
 	ctx := t.Context()
 	owner, other, admin := member("an"), member("binh"), member("qt", "events.search", "users.write")
+	pages.names[owner.UserID] = "an"
 	id := create(t, svc, owner, "Riêng của An")
 
 	for _, by := range []auth.Principal{other, admin} {
@@ -397,6 +437,64 @@ func TestDashboard_PrivatePageHidden_T90(t *testing.T) {
 	if last.Panels != 2 || len(last.Vars) != 1 || last.Vars[0].Name != "may" || last.Vars[0].Field != query.FieldDeviceHostname {
 		t.Errorf("danh sách của chủ thiếu tóm tắt: %+v", last)
 	}
+	// share gọi SetShared và so cả hai kết quả: còn mở được không, và lỗi.
+	share := func(by auth.Principal, shared, wantVisible bool, want error) {
+		t.Helper()
+		visible, err := svc.SetShared(ctx, by, id, shared, dashboard.Origin{})
+		if visible != wantVisible || !errors.Is(err, want) {
+			t.Errorf("%s đặt shared=%v: (%v, %v), muốn (%v, %v)", by.Actor, shared, visible, err, wantVisible, want)
+		}
+	}
+	// Trang còn riêng: người thường không đụng được việc chia sẻ, admin không bật được hộ chủ.
+	share(other, true, false, dashboard.ErrNoPage)
+	share(other, false, false, dashboard.ErrNoPage)
+	share(admin, true, false, dashboard.ErrNotOwner)
+	before := records.actions()
+	share(admin, false, false, nil) // đã riêng sẵn: không làm gì, không dòng nào
+	if got := records.actions(); !slices.Equal(got, before) {
+		t.Errorf("việc không đổi gì vẫn ghi kiểm toán: %v", got[len(before):])
+	}
+
+	share(owner, true, true, nil)
+	res, err := svc.View(ctx, other, dashboard.Request{Page: id}, dashboard.Origin{})
+	if err != nil {
+		t.Fatalf("người khác xem trang chia sẻ: %v", err)
+	}
+	want := dashboard.Access{Shared: true, Owner: "an", UpdatedAt: res.Access.UpdatedAt, CanCopy: true, CanExport: true}
+	if res.Access != want {
+		t.Errorf("Access của người khác = %+v, muốn %+v", res.Access, want)
+	}
+	if _, err := svc.Source(ctx, other, id); err != nil {
+		t.Errorf("người khác xuất trang chia sẻ: %v", err)
+	}
+	// Chia sẻ là cho xem, không cho sửa, xoá hay tắt chia sẻ.
+	if err := svc.Update(ctx, other, id, 1, twoPanels("Đè"), dashboard.Origin{}); !errors.Is(err, dashboard.ErrNotOwner) {
+		t.Errorf("người khác sửa trang chia sẻ: %v, muốn ErrNotOwner", err)
+	}
+	if err := svc.Delete(ctx, other, id, dashboard.Origin{}); !errors.Is(err, dashboard.ErrNotOwner) {
+		t.Errorf("người khác xoá trang chia sẻ: %v, muốn ErrNotOwner", err)
+	}
+	share(other, false, false, dashboard.ErrNotOwner)
+	// Người qua được quyền của đường mà không phải chủ để lại dấu; trang riêng của người khác thì không, vì với họ nó
+	// không tồn tại.
+	wantDenied := []string{
+		"qt dashboard.share " + id, "binh dashboard.update " + id, "binh dashboard.delete " + id, "binh dashboard.unshare " + id,
+	}
+	if !slices.Equal(pages.denied, wantDenied) {
+		t.Errorf("lần bị từ chối = %q, muốn %q", pages.denied, wantDenied)
+	}
+
+	// Admin tắt chia sẻ, rồi chính họ và người khác lại không mở được.
+	share(admin, false, false, nil)
+	for _, by := range []auth.Principal{other, admin} {
+		if _, err := svc.View(ctx, by, dashboard.Request{Page: id}, dashboard.Origin{}); !errors.Is(err, dashboard.ErrNoPage) {
+			t.Errorf("%s xem sau khi tắt chia sẻ: %v, muốn ErrNoPage", by.Actor, err)
+		}
+	}
+	if got := records.actions(); !slices.Contains(got, dashboard.ActionShare) || got[len(got)-1] != dashboard.ActionUnshare {
+		t.Errorf("kiểm toán %v, muốn có share rồi unshare", got)
+	}
+
 	if err := svc.Delete(ctx, other, id, dashboard.Origin{}); !errors.Is(err, dashboard.ErrNoPage) {
 		t.Errorf("người khác xoá: %v, muốn ErrNoPage", err)
 	}
@@ -405,6 +503,109 @@ func TestDashboard_PrivatePageHidden_T90(t *testing.T) {
 	}
 	if len(pages.rows) != 0 {
 		t.Errorf("còn %d trang", len(pages.rows))
+	}
+}
+
+// handWritten là một tệp trang viết tay, có chú thích và "id" trùng trang đi kèm: thứ người ta gửi nhau.
+const handWritten = `# Đăng nhập theo máy, chép từ tài liệu nội bộ.
+id: thu
+name: Đăng nhập theo máy
+panels:
+  - title: Tổng
+    viz: number
+    query: "* | stats count()"
+    size: {w: 3, h: 2}
+`
+
+// TestDashboard_ExportImportRoundTrip: tệp xuất ra đúng là tệp đang lưu (cả chú thích), nhập lại cho đúng trang đó; nhập
+// luôn tạo trang mới của người nhập, chưa chia sẻ, không đè trang nào dù trùng "id"; tệp sai không tạo gì.
+func TestDashboard_ExportImportRoundTrip(t *testing.T) {
+	t.Parallel()
+	records := &book{}
+	pages := newMemPages(records)
+	svc := userService(t, records, pages)
+	ctx := t.Context()
+	an, binh := member("an"), member("binh")
+	// export trả tệp của trang id như by tải về.
+	export := func(by auth.Principal, id string) dashboard.File {
+		t.Helper()
+		file, err := svc.Source(ctx, by, id)
+		if err != nil {
+			t.Fatalf("Source %s: %v", id, err)
+		}
+		return file
+	}
+	// imported nhập data và trả mã trang mới.
+	imported := func(by auth.Principal, data []byte) string {
+		t.Helper()
+		id, err := svc.Import(ctx, by, data, dashboard.Origin{})
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, data)
+		}
+		if row := pages.rows[id]; row.OwnerID != by.UserID || row.Shared || !dashboard.IsKey(id) {
+			t.Fatalf("trang nhập = %+v, muốn trang riêng của người nhập", row)
+		}
+		return id
+	}
+
+	// Trang tạo từ form: xuất, xoá, nhập lại; tệp và trang như cũ.
+	id := create(t, svc, an, "Từ form")
+	file := export(an, id)
+	if file.ID != id {
+		t.Errorf("tên tệp = %q, muốn %q", file.ID, id)
+	}
+	before, err := svc.Editing(ctx, an, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, an, id, dashboard.Origin{}); err != nil {
+		t.Fatal(err)
+	}
+	again := imported(an, file.Data)
+	if got := export(an, again); string(got.Data) != string(file.Data) || got.ID != id {
+		t.Errorf("xuất lại khác: id %q\n%s", got.ID, got.Data)
+	}
+	after, err := svc.Editing(ctx, an, again)
+	if err != nil || fmt.Sprintf("%+v", after.Draft) != fmt.Sprintf("%+v", before.Draft) {
+		t.Errorf("trang nhập lại = %+v, %v; muốn %+v", after.Draft, err, before.Draft)
+	}
+
+	// Tệp viết tay: giữ nguyên chú thích, "id" trùng trang đi kèm chỉ là tên tệp, trang đi kèm không đổi.
+	mine := imported(an, []byte(handWritten))
+	theirs := imported(binh, []byte(handWritten))
+	if mine == theirs {
+		t.Errorf("hai lần nhập ra cùng mã %s", mine)
+	}
+	if got := export(an, mine); string(got.Data) != handWritten || got.ID != "thu" {
+		t.Errorf("xuất tệp viết tay: id %q\n%s", got.ID, got.Data)
+	}
+	if got := export(an, "thu"); string(got.Data) != page {
+		t.Errorf("trang đi kèm đổi sau khi nhập:\n%s", got.Data)
+	}
+	// Trang đi kèm xuất được và nhập thành trang của mình.
+	copied := imported(an, export(an, "thu").Data)
+	if res, err := svc.View(ctx, an, dashboard.Request{Page: copied}, dashboard.Origin{}); err != nil || len(res.Panels) == 0 {
+		t.Errorf("trang đi kèm nhập lại: %+v, %v", res, err)
+	}
+
+	stored := len(pages.rows)
+	for name, data := range map[string]string{
+		"rỗng":          "",
+		"khoá lạ":       handWritten + "mau: do\n",
+		"câu sai":       strings.Replace(handWritten, "stats count()", "stats nope()", 1),
+		"biến bắt buộc": "id: a\nname: a\nvars: [{name: u, label: u, field: user.name, required: true}]\npanels: []\n",
+		"quá 64 KiB":    handWritten + "#" + strings.Repeat("x", 64<<10) + "\n",
+		"không UTF-8":   handWritten + "# \xff\n",
+		"hai tài liệu":  handWritten + "---\nid: b\n",
+		"bí danh YAML":  "id: a\nname: &n a\nlicense: *n\npanels: []\n",
+	} {
+		var invalid *dashboard.InvalidError
+		if _, err := svc.Import(ctx, an, []byte(data), dashboard.Origin{}); !errors.As(err, &invalid) {
+			t.Errorf("%s: %v, muốn InvalidError", name, err)
+		}
+	}
+	if len(pages.rows) != stored {
+		t.Errorf("tệp sai vẫn tạo %d trang", len(pages.rows)-stored)
 	}
 }
 
@@ -420,6 +621,22 @@ func TestDashboard_Writers(t *testing.T) {
 		if _, err := svc.Create(ctx, by, twoPanels("x"), dashboard.Origin{}); !errors.Is(err, dashboard.ErrForbidden) {
 			t.Errorf("%q tạo: %v, muốn ErrForbidden", by.Actor, err)
 		}
+		if _, err := svc.Import(ctx, by, []byte(handWritten), dashboard.Origin{}); !errors.Is(err, dashboard.ErrForbidden) {
+			t.Errorf("%q nhập: %v, muốn ErrForbidden", by.Actor, err)
+		}
+		if _, err := svc.SetShared(ctx, by, "thu", true, dashboard.Origin{}); !errors.Is(err, dashboard.ErrForbidden) {
+			t.Errorf("%q chia sẻ: %v, muốn ErrForbidden", by.Actor, err)
+		}
+	}
+	// Trang không chủ (siemctl content import tạo) luôn chia sẻ: chỉ xoá được, và chỉ người quản người dùng.
+	nobody := dashboard.Stored{Key: dashboard.NewKey(), Shared: true, Revision: 1, Source: handWritten}
+	pages.rows[nobody.Key] = nobody
+	admin := member("qt", "events.search", "users.write")
+	if _, err := svc.SetShared(ctx, admin, nobody.Key, false, dashboard.Origin{}); !errors.Is(err, dashboard.ErrOwnerless) {
+		t.Errorf("tắt chia sẻ trang không chủ: %v, muốn ErrOwnerless", err)
+	}
+	if _, err := svc.SetShared(ctx, member("an"), nobody.Key, false, dashboard.Origin{}); !errors.Is(err, dashboard.ErrNotOwner) {
+		t.Errorf("người thường tắt chia sẻ trang không chủ: %v, muốn ErrNotOwner", err)
 	}
 	an := member("an")
 	if err := svc.Update(ctx, an, "thu", 1, twoPanels("x"), dashboard.Origin{}); !errors.Is(err, dashboard.ErrNotOwner) {
