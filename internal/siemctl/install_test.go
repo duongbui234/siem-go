@@ -93,3 +93,34 @@ func TestResolveInstallNoRandom(t *testing.T) {
 		t.Errorf("resolveInstall = %v, muốn bọc %v", err, broken)
 	}
 }
+
+// TestParseInstaller_Demo: -demo không gõ -dir thì vào thư mục riêng của bản thử, không bao giờ rơi vào /etc/siem-go; gõ
+// -dir thì giữ đúng thư mục đó; -demo đi với -adopt là lỗi cú pháp.
+func TestParseInstaller_Demo(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		dir     string
+		wantErr bool
+	}{
+		{name: "bản thật", args: nil, dir: defaultInstallDir},
+		{name: "bản thử", args: []string{"--demo"}, dir: defaultDemoDir},
+		{name: "bản thử, thư mục gõ", args: []string{"-demo", "-dir", "/srv/thu"}, dir: "/srv/thu"},
+		{name: "bản thử không tiếp quản", args: []string{"-demo", "-adopt"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o, err := parseInstaller(tt.args, "v1.2.3")
+			if tt.wantErr {
+				if _, usage := errors.AsType[*UsageError](err); !usage {
+					t.Fatalf("parseInstaller = %v, muốn UsageError", err)
+				}
+				return
+			}
+			if err != nil || o.Dir != tt.dir || o.Demo != (tt.dir != defaultInstallDir) {
+				t.Errorf("parseInstaller = %+v, %v; muốn thư mục %s", o, err, tt.dir)
+			}
+		})
+	}
+}

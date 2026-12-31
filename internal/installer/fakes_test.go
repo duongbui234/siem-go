@@ -106,8 +106,9 @@ type fakeDocker struct {
 
 	// admin, passwords, tokens là phần trạng thái của kho mà hai lệnh trả bí mật đụng tới.
 	admin     bool
-	passwords int // số mật khẩu đầu đã cấp
-	tokens    int // số token sự kiện thử đã cấp
+	passwords int      // số mật khẩu đầu đã cấp
+	tokens    int      // số token đã cấp
+	sources   []string // nguồn đã tạo bằng `source create`
 	// stale là container siem-go cũ: "up" không thay được nó.
 	stale    string
 	image    string // mã image của container siem-go đang chạy
@@ -185,9 +186,16 @@ func (d *fakeDocker) Compose(ctx context.Context, call Call) error {
 			d.passwords++
 			_, _ = fmt.Fprintf(call.Stdout, "MATKHAUDAUTIEN%06d\n", d.passwords)
 		}
-	case slices.Contains(args, "setup"):
+	case slices.Contains(args, "setup"), slices.Contains(args, "token") && slices.Contains(args, "create"):
 		d.tokens++
 		_, _ = fmt.Fprintf(call.Stdout, "sgt_token-thu-%06d\n", d.tokens)
+	case slices.Contains(args, "source") && slices.Contains(args, "create"):
+		d.sources = append(d.sources, args[slices.Index(args, "create")+1])
+	case slices.Contains(args, "source") && slices.Contains(args, "list"):
+		_, _ = fmt.Fprintln(call.Stdout, "SOURCE  PARSER")
+		for _, s := range d.sources {
+			_, _ = fmt.Fprintln(call.Stdout, s+"  sshd")
+		}
 	}
 	if args[0] != "up" {
 		return nil
@@ -207,8 +215,11 @@ func (d *fakeDocker) up(call Call, args []string) {
 	}
 	if len(named) == 0 {
 		named = all[:4]
-		if setting(call, "COMPOSE_PROFILES") == profileDaily {
+		switch setting(call, "COMPOSE_PROFILES") {
+		case profileDaily:
 			named = append(named, serviceVector)
+		case profileDemo:
+			named = append(named, serviceLoggen)
 		}
 		// Bật cả hai profile (cách chạy bản script): loggen cũng lên.
 		if slices.Contains(call.Args, profileDemo) {

@@ -40,6 +40,14 @@ const (
 	defaultPostgresImage = "siem-go-postgres:local"
 )
 
+// Mặc định riêng của bản thử (-demo, LLD 13 mục 3.10): một bản tách hẳn bản thật bằng tên dự án, dải mạng và cổng, để
+// hai bản chạy cạnh nhau trên một máy. Thư mục mặc định của nó do siemctl chọn.
+const (
+	demoProject    = "siem-go-demo"
+	demoSubnet     = "10.91.85"
+	demoPortOffset = 100
+)
+
 // Tên biến trong compose.env. Những biến deploy/single/compose.yaml đọc thì mang đúng tên nó đòi.
 const (
 	keyProject        = "SINGLE_PROJECT"
@@ -60,6 +68,8 @@ const (
 	keyAdminPort  = "SINGLE_ADMIN_PORT"
 	// keyProfiles là profile Compose đang bật, ví dụ hang-ngay (Vector) hay demo (loggen).
 	keyProfiles = "COMPOSE_PROFILES"
+	// keyLoggenImage chỉ có ở bản thử. Không nằm trong managedKeys nên được giữ nguyên qua mọi lần ghi lại.
+	keyLoggenImage = "SINGLE_LOGGEN_IMAGE"
 )
 
 // Profile Compose mà bản cài có thể bật.
@@ -162,6 +172,12 @@ func resolve(o Options, rec map[string]string, completed bool) (settings, error)
 		ips:           slices.Clone(o.IPs),
 		geoipDownload: !o.NoGeoIPDownload,
 	}
+	if o.Demo && rec == nil {
+		s.project = cmp.Or(o.Project, demoProject)
+		s.subnet = cmp.Or(o.Subnet, demoSubnet)
+		s.offset = demoPortOffset
+		s.extra = []pair{{keyProfiles, profileDemo}, {keyLoggenImage, "siem-go-loggen:" + o.Version}}
+	}
 	if o.PortOffset != nil {
 		s.offset = *o.PortOffset
 	}
@@ -259,6 +275,9 @@ func (s settings) value(key string) string {
 // profiles trả các profile Compose đang bật của bản cài.
 func (s settings) profiles() []string { return splitList(s.value(keyProfiles)) }
 
+// demo báo đây là bản thử: profile demo, nơi có loggen gửi log giả (T-88).
+func (s settings) demo() bool { return slices.Contains(s.profiles(), profileDemo) }
+
 // appServices trả các service chạy liên tục ngoài ba kho: siem-go, rồi Vector và loggen nếu profile của chúng bật.
 // Đây là những container nâng cấp thay, còn ba kho thì để yên.
 func (s settings) appServices() []string {
@@ -266,7 +285,7 @@ func (s settings) appServices() []string {
 	if slices.Contains(s.profiles(), profileDaily) {
 		services = append(services, serviceVector)
 	}
-	if slices.Contains(s.profiles(), profileDemo) {
+	if s.demo() {
 		services = append(services, serviceLoggen)
 	}
 	return services
@@ -399,16 +418,34 @@ func readRecord(dir string) (map[string]string, error) {
 
 // readInstalled trả phiên bản ghi trong tệp installed, hay rỗng khi bản cài chưa xong lần nào.
 func readInstalled(dir string) (string, error) {
+	version, _, err := readMark(dir)
+	return version, err
+}
+
+// readMark đọc tệp installed: phiên bản, và bản cài đó có phải bản thử không (dòng "demo", xem installedMark). Chưa có
+// tệp thì version rỗng.
+func readMark(dir string) (version string, demo bool, err error) {
 	data, err := os.ReadFile(filepath.Join(dir, installedFile)) //nolint:gosec // G304: tệp trong thư mục cài người chạy chỉ ra
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", nil
+		return "", false, nil
 	case err != nil:
-		return "", fmt.Errorf("read the install marker: %w", err)
+		return "", false, fmt.Errorf("read the install marker: %w", err)
 	}
-	version, _, _ := strings.Cut(string(data), "\n")
-	if version = strings.TrimSpace(version); version == "" {
-		return "", fmt.Errorf("%s is empty", filepath.Join(dir, installedFile))
+	lines := strings.Split(string(data), "\n")
+	if version = strings.TrimSpace(lines[0]); version == "" {
+		return "", false, fmt.Errorf("%s is empty", filepath.Join(dir, installedFile))
 	}
-	return version, nil
+	return version, slices.Contains(lines[1:], profileDemo), nil
+}
+
+// checkDemoMark đòi compose.env và tệp installed nói cùng một điều về bản thử. Không khớp là có người sửa tay
+// COMPOSE_PROFILES: thêm demo vào bản thật thì loggen đổ log giả vào đó (T-88). Bản chưa cài xong thì chưa có gì để so.
+func checkDemoMark(dir string, s settings) error {
+	version, demo, err := readMark(dir)
+	if err != nil || version == "" || demo == s.demo() {
+		return err
+	}
+	return fmt.Errorf("%s: compose.env and the %s file disagree on whether this is a demo installation; "+
+		"a real installation must not have %q in %s", dir, installedFile, profileDemo, keyProfiles)
 }

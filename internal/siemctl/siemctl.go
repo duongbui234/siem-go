@@ -61,7 +61,7 @@ import (
 )
 
 const usage = `usage: siemctl migrate up|down [-config path] [-new-store]
-       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]... [-no-geoip-download] [-adopt [-without-backup]]
+       siemctl install [-dir path] [-project name] [-subnet a.b.c] [-port-offset n] [-image ref] [-postgres-image ref] [-name host]... [-ip address]... [-no-geoip-download] [-adopt [-without-backup]] [-demo]
        siemctl upgrade [-dir path] [-image ref] [-postgres-image ref] [-stores]
        siemctl doctor [-dir path]
        siemctl compose [-dir path] <docker compose arguments>...

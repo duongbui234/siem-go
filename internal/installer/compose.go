@@ -149,6 +149,11 @@ func composeEnvironment(base []string, dir string, s settings) ([]string, error)
 	set("SINGLE_INGEST_KEY", string(ingestKey))
 	set(smokeTokenName, strings.TrimSpace(string(smoke)))
 	set("SINGLE_API_KEY", apiKey)
+	// Bản thật không bao giờ đưa token của loggen cho Compose, kể cả khi secrets/ còn giữ nó từ bản cài bằng script: ai
+	// đó bật profile demo bằng tay thì loggen cũng không gửi được gì vào (T-88).
+	if !s.demo() {
+		optional["SINGLE_LOGGEN_TOKEN"] = ""
+	}
 	for _, name := range optionalSecrets {
 		set(name, optional[name])
 	}
@@ -292,5 +297,8 @@ func loadInstalled(dir string) (string, settings, error) {
 		return "", settings{}, fmt.Errorf("no installation in %s; run siemctl install first, or point -dir at it", dir)
 	}
 	s, err := resolve(Options{}, rec, false)
-	return dir, s, err
+	if err != nil {
+		return dir, s, err
+	}
+	return dir, s, checkDemoMark(dir, s)
 }

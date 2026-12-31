@@ -56,6 +56,9 @@ func (in *Installer) preflight(ctx context.Context) error {
 	docker := in.checkDocker(ctx, c)
 	if docker {
 		in.checkImages(ctx, c)
+		if in.set.demo() {
+			in.checkLoggenImage(ctx, c, in.opts.Version)
+		}
 	}
 	in.checkCPU(c)
 	in.checkMemory(c)
@@ -143,6 +146,24 @@ func (in *Installer) checkImages(ctx context.Context, c *checks) {
 		c.fail("image %s: chưa có trên máy; dựng bằng: make image-postgres", in.set.postgresImage)
 	default:
 		c.pass("image %s", in.set.postgresImage)
+	}
+}
+
+// checkLoggenImage đòi image loggen của bản thử. Nó là image riêng để không bao giờ nằm trong bản thật. Lúc cài,
+// want là phiên bản phải mang; lúc nâng cấp want rỗng: loggen chỉ sinh log giả nên giữ image cũ được, miễn nó còn đó,
+// vì thiếu nó thì cả đổi lẫn quay lui đều hỏng.
+func (in *Installer) checkLoggenImage(ctx context.Context, c *checks, want string) {
+	image := in.set.value(keyLoggenImage)
+	label, found, err := in.docker.ImageVersion(ctx, image)
+	switch {
+	case err != nil:
+		c.fail("image %s: không đọc được (%v)", image, err)
+	case !found:
+		c.fail("image %s: chưa có trên máy; dựng bằng: make image-loggen LOGGEN_IMAGE=%s", image, image)
+	case want != "" && label != want:
+		c.fail("image %s mang phiên bản %q, siemctl là %q; dựng lại từ cùng mã nguồn", image, label, want)
+	default:
+		c.pass("image %s, phiên bản %s", image, label)
 	}
 }
 

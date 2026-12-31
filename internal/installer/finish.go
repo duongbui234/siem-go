@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	platforminstall "github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -229,12 +230,75 @@ func (in *Installer) markInstalled() error {
 	if in.completed {
 		return nil
 	}
-	return in.write(installedFile, installedMark(in.opts.Version), 0o644)
+	return in.write(installedFile, installedMark(in.opts.Version, in.set.demo()), 0o644)
 }
 
-// installedMark là nội dung tệp installed: phiên bản, rồi giờ.
-func installedMark(version string) []byte {
-	return []byte(version + "\n" + time.Now().UTC().Format(time.RFC3339) + "\n")
+// installedMark là nội dung tệp installed: phiên bản, rồi giờ, rồi dòng "demo" nếu là bản thử (checkDemoMark).
+func installedMark(version string, demo bool) []byte {
+	mark := version + "\n" + time.Now().UTC().Format(time.RFC3339) + "\n"
+	if demo {
+		mark += profileDemo + "\n"
+	}
+	return []byte(mark)
+}
+
+// startDemo tạo nguồn gia-lap cùng token của nó (một lần) rồi bật loggen. Chỉ chạy ở bản thử, sau khi sự kiện thử đã đạt.
+// Token cất trong secrets/ như mọi bí mật; mất tệp thì lần chạy sau cấp token mới.
+//
+// Lô đầu của loggen có thể nhận 401 vì cửa nhận chưa đọc token vừa cấp; loggen thoát và restart: always dựng lại nó.
+// Đã thấy đúng như vậy một lần khi chạy thật (một lần khởi động lại), rồi log vào đều. Không chờ cho hết 401: chỉ là
+// bản thử, và không có cách hỏi cửa nhận "đã thấy token chưa" mà không tự gửi một sự kiện.
+func (in *Installer) startDemo(ctx context.Context) error {
+	in.say("Bản thử: nguồn " + platforminstall.DemoSource + " và loggen gửi log giả vào")
+	rel := "secrets/SINGLE_LOGGEN_TOKEN"
+	switch _, err := os.Stat(filepath.Join(in.dir, rel)); {
+	case errors.Is(err, fs.ErrNotExist):
+		token, err := in.newDemoToken(ctx)
+		if err != nil {
+			return err
+		}
+		if err := in.write(rel, []byte(token), 0o600); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	}
+	args := []string{"up", "-d", "--no-deps"}
+	if !in.completed {
+		args = append(args, "--force-recreate")
+	}
+	if err := in.compose(ctx, in.out, append(args, serviceLoggen)...); err != nil {
+		return fmt.Errorf("start loggen: %w", err)
+	}
+	return nil
+}
+
+// newDemoToken tạo nguồn gia-lap nếu chưa có rồi xin token cho nó, như deploy/single/up.sh làm cho bản cài script.
+func (in *Installer) newDemoToken(ctx context.Context) (string, error) {
+	list, err := in.capture(ctx, "run", "--rm", "-T", "siemctl", "source", "list")
+	if err != nil {
+		return "", fmt.Errorf("list the sources: %w", err)
+	}
+	exists := false
+	for line := range strings.Lines(list) {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == platforminstall.DemoSource {
+			exists = true
+		}
+	}
+	if !exists {
+		if err := in.compose(ctx, in.out, "run", "--rm", "-T", "siemctl", "source", "create", platforminstall.DemoSource, "-parser", "sshd"); err != nil {
+			return "", fmt.Errorf("create the demo source: %w", err)
+		}
+	}
+	out, err := in.capture(ctx, "run", "--rm", "-T", "siemctl", "token", "create", platforminstall.DemoSource)
+	if err != nil {
+		return "", fmt.Errorf("create the demo token: %w", err)
+	}
+	token := strings.TrimSpace(out)
+	if !oneWord.MatchString(token) {
+		return "", errors.New("create the demo token: `token create` printed no token")
+	}
+	return token, nil
 }
 
 // webAddresses trả các địa chỉ mở web: loopback khi bản cài không mở cho máy khác, không thì mọi tên và địa chỉ đã
@@ -268,6 +332,12 @@ func (in *Installer) summary() {
 	if in.wroteConfig {
 		in.sayGeoIP()
 	}
+	if in.set.demo() {
+		in.say("")
+		in.say("Đây là bản THỬ: loggen đang gửi log GIẢ vào. Đừng cho nguồn thật gửi vào bản này.")
+		in.say("Gỡ cả bản thử: " + siemctl + "compose down --volumes, rồi xoá " + in.dir)
+		return
+	}
 	in.say("")
 	in.say("Bản cài này không chịu được mất máy, và CHƯA có sao lưu nào: hỏng đĩa là mất hết. Khai chỗ lưu ngoài máy:")
 	in.say("  deploy/single/storage.sh " + in.dir + ", rồi bật sao lưu định kỳ:")
@@ -278,6 +348,7 @@ func (in *Installer) summary() {
 	in.say("  1. Nguồn log đầu tiên:  " + siemctl + "source create <tên> -parser sshd -tz " + zoneOrBlank(in.machine.TimeZone()))
 	in.say("                          " + siemctl + "token create <tên>")
 	in.say("  2. Kênh báo tin:        " + siemctl + "notify add <tên> -kind telegram -target <chat id>")
+	in.say("  Danh sách IP xấu và luật còn chỉ ghi nhận: xem trang /todo trên web.")
 }
 
 // zoneOrBlank trả múi giờ của máy để điền vào lệnh gợi ý, hay chỗ trống cho người điền.

@@ -20,14 +20,18 @@ import (
 	"github.com/duongbui234/siem-go/internal/web"
 )
 
-// fakeHealth là api.HealthStore trả một bản chụp dựng sẵn.
+// fakeHealth là api.HealthStore trả số dựng sẵn.
 type fakeHealth struct {
 	snapshot api.HealthSnapshot
+	todo     api.TodoFacts
 	err      error
 }
 
 // Health cài api.HealthStore.
 func (f fakeHealth) Health(context.Context) (api.HealthSnapshot, error) { return f.snapshot, f.err }
+
+// Todo cài api.HealthStore.
+func (f fakeHealth) Todo(context.Context) (api.TodoFacts, error) { return f.todo, f.err }
 
 // noHealth là bàn đọc sức khoẻ cho những bài không nói về nó.
 func noHealth() *api.HealthDesk { return api.NewHealthDesk(fakeHealth{}, platforminstall.Single) }
@@ -277,7 +281,8 @@ func TestWeb_Health_WatchStopped(t *testing.T) {
 }
 
 // TestWeb_Health_Profile: kiểu một máy và kiểu lab (ba bản trên một máy) nói thẳng là không chịu được mất máy; kiểu ba
-// máy thì không, cũng không tự khoe là chịu được.
+// máy thì không, cũng không tự khoe là chịu được. Bản chụp khai đủ nơi sao lưu để lời nhắc sao lưu, cũng có chữ "mất
+// máy", không lẫn vào.
 func TestWeb_Health_Profile(t *testing.T) {
 	t.Parallel()
 	for profile, fragile := range map[platforminstall.Profile]bool{
@@ -285,7 +290,9 @@ func TestWeb_Health_Profile(t *testing.T) {
 	} {
 		t.Run(string(profile), func(t *testing.T) {
 			t.Parallel()
-			h, _ := newHealth(t, admin(), fakeHealth{snapshot: fullSnapshot()}, profile)
+			snapshot := fullSnapshot()
+			snapshot.Backup = platforminstall.BackupPlaces{Database: true, Events: true}
+			h, _ := newHealth(t, admin(), fakeHealth{snapshot: snapshot}, profile)
 			got := sectionText(t, h, "install")
 			wantAll(t, got, "Kiểu cài:")
 			if strings.Contains(got, "mất máy") != fragile {

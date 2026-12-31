@@ -183,6 +183,9 @@ func (in *Installer) checkUpgrade(ctx context.Context, current settings, from st
 	c := &checks{in: in}
 	if in.checkDocker(ctx, c) {
 		in.checkImages(ctx, c)
+		if next.demo() {
+			in.checkLoggenImage(ctx, c, "")
+		}
 	}
 	if c.failed > 0 {
 		return plan, fmt.Errorf("the machine fails %d of the upgrade requirements", c.failed)
@@ -457,7 +460,7 @@ func (in *Installer) finishUpgrade(p progress) error {
 	if err := in.writeHostFiles(); err != nil {
 		return err
 	}
-	if err := in.write(installedFile, installedMark(p.To), 0o644); err != nil {
+	if err := in.write(installedFile, installedMark(p.To, in.set.demo()), 0o644); err != nil {
 		return err
 	}
 	if err := in.pruneUpgrades(); err != nil {

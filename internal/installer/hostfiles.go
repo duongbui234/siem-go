@@ -41,6 +41,10 @@ func (in *Installer) writeHostFiles() error {
 	if err := in.write(hostWrapper, wrapperScript(in.dir), 0o755); err != nil {
 		return err
 	}
+	// Bản thử không có unit: tên unit trùng với bản thật, cài vào systemd là đè mất lịch sao lưu của bản thật.
+	if in.set.demo() {
+		return nil
+	}
 	units, err := unitFiles(in.dir)
 	if err != nil {
 		return err

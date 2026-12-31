@@ -170,6 +170,13 @@ SINGLE_DIR ?=
 image: ## Dựng image siem-go từ Dockerfile, mang mã commit (tên: IMAGE=siem-go:local)
 	docker build --build-arg VERSION="$$(git describe --tags --always --dirty)" -t $(IMAGE) .
 
+# Bộ sinh log giả, chỉ cho bản thử (siemctl install -demo). Image riêng, không bao giờ nằm trong image của siem-go (T-88).
+LOGGEN_IMAGE ?= siem-go-loggen:local
+
+.PHONY: image-loggen
+image-loggen: ## Dựng image loggen cho bản thử, mang mã commit (tên: LOGGEN_IMAGE=siem-go-loggen:local)
+	docker build --target loggen --build-arg VERSION="$$(git describe --tags --always --dirty)" -t $(LOGGEN_IMAGE) .
+
 # Cho lab, bài thử và kiểu một máy dựng tay. Bản cài hằng ngày đặt tên theo nội dung thư mục (scripts/single-upgrade.sh), để lên bản mới
 # của siem-go không kéo theo một lần khởi động lại PostgreSQL.
 .PHONY: image-postgres

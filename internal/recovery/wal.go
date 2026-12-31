@@ -45,6 +45,16 @@ type WAL struct {
 	Pending bool          // có đoạn đã đầy mà chưa ra được
 }
 
+// Archiving cho biết PostgreSQL có đang đẩy WAL ra ngoài máy không (archive_mode), tức sao lưu đã khai. Role nào cũng
+// hỏi được.
+func Archiving(ctx context.Context, db lease.DB) (bool, error) {
+	var on bool
+	if err := db.QueryRow(ctx, "SELECT current_setting('archive_mode') <> 'off'").Scan(&on); err != nil {
+		return false, fmt.Errorf("read the archive mode: %w", err)
+	}
+	return on, nil
+}
+
 // ReadWAL hỏi PostgreSQL.
 func ReadWAL(ctx context.Context, db lease.DB) (WAL, error) {
 	var (

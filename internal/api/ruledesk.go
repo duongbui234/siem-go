@@ -402,7 +402,7 @@ func (d *RuleDesk) SetMode(ctx context.Context, by Caller, id, to string, expect
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	if strings.HasPrefix(id, sigmaPrefix) && detect.ModeDraft.CanBecome(mode) {
+	if strings.HasPrefix(id, SigmaPrefix) && detect.ModeDraft.CanBecome(mode) {
 		current, _, err := d.rules.Get(ctx, id)
 		if err != nil {
 			return RuleModeChange{}, refused(ruleProblem(err))

@@ -22,9 +22,11 @@ import (
 // noData là chữ của một ô chưa có số.
 const noData = "chưa có dữ liệu"
 
-// Health là việc đọc sức khoẻ mà trang cần. *api.HealthDesk cài nó. Mọi lỗi trả về là *api.Refused.
+// Health là việc đọc sức khoẻ mà trang /health và /todo cần. *api.HealthDesk cài nó. Mọi lỗi trả về là *api.Refused.
 type Health interface {
 	Read(ctx context.Context, by api.Caller) (api.HealthView, error)
+	// Todo trả những việc còn lại của bản cài, rỗng khi không còn việc nào.
+	Todo(ctx context.Context) ([]api.TodoItem, error)
 }
 
 // healthData là dữ liệu của trang /health. Mọi trường đã là chữ: mẫu không tính gì.
@@ -32,6 +34,7 @@ type healthData struct {
 	At      string // giờ đọc PostgreSQL
 	Install string // kiểu cài
 	Fragile bool   // bản cài không chịu được mất máy
+	Backup  string // khác rỗng: còn thiếu nơi chép sao lưu ra ngoài máy. Không có nút tắt (LLD 13 mục 3.10)
 
 	Watch      string // khác rỗng: danh sách sự cố không nói về bây giờ, và vì sao
 	IssueCount string
@@ -140,7 +143,7 @@ func healthPage(v api.HealthView, zone *time.Location) healthData {
 		}
 		return "Số của lúc " + localtime.Format(j.LastOK, zone) + "."
 	}
-	data := healthData{At: at(v.At), Fragile: v.Profile != install.Cluster, Install: installNames[v.Profile], Through: noData}
+	data := healthData{At: at(v.At), Fragile: v.Profile != install.Cluster, Install: installNames[v.Profile], Backup: v.Backup.Warning(), Through: noData}
 	if !v.Through.IsZero() {
 		data.Through = "Log nhận trước " + localtime.Format(v.Through, zone) + " đã vào kho."
 	}

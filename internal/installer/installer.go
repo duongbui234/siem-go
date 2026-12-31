@@ -37,6 +37,8 @@ type Options struct {
 	// bản đó không khai sao lưu nào.
 	Adopt         bool
 	WithoutBackup bool
+	// Demo (-demo): dựng bản thử riêng có loggen gửi log giả vào. Không bao giờ đè lên bản thật, và ngược lại (T-88).
+	Demo bool
 	// Binary là đường dẫn của siemctl đang chạy, để chép vào bin/ của bản cài. Rỗng thì không chép (test).
 	Binary string
 }
@@ -44,6 +46,9 @@ type Options struct {
 // Validate kiểm các cờ đã gõ, trước khi nhìn tới máy hay thư mục cài.
 func (o Options) Validate() error {
 	_, err := resolve(o, nil, false)
+	if o.Demo && o.Adopt {
+		err = errors.Join(err, errors.New("-demo, -adopt: a demo is a new installation, not one to take over"))
+	}
 	if o.Dir == "" {
 		return errors.Join(errors.New("-dir: empty"), err)
 	}
@@ -101,6 +106,9 @@ func (in *Installer) Run(ctx context.Context) (err error) {
 		return err
 	}
 	if script {
+		if in.opts.Demo {
+			return fmt.Errorf("-demo: %s holds a real installation; a demo is a separate one, use another -dir; nothing was changed", dir)
+		}
 		return in.adopt(ctx, dir)
 	}
 	done, err := in.unfinished(dir)
@@ -142,6 +150,11 @@ func (in *Installer) Run(ctx context.Context) (err error) {
 	}
 	if err := in.smoke(ctx); err != nil {
 		return err
+	}
+	if in.set.demo() {
+		if err := in.startDemo(ctx); err != nil {
+			return err
+		}
 	}
 	if err := in.writeHostFiles(); err != nil {
 		return err
@@ -204,6 +217,9 @@ func (in *Installer) prepare(dir string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkDemoRequest(dir, rec, in.opts.Demo); err != nil {
+		return err
+	}
 	done, err := readInstalled(dir)
 	if err != nil {
 		return err
@@ -216,7 +232,27 @@ func (in *Installer) prepare(dir string) error {
 	if err != nil {
 		return fmt.Errorf("%w; nothing was changed", err)
 	}
+	if err := checkDemoMark(dir, set); err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
+	}
 	in.dir, in.set, in.completed = dir, set, done != ""
+	return nil
+}
+
+// checkDemoRequest giữ bản thử và bản thật không đè nhau (T-88): thư mục đã có bản ghi thì -demo phải khớp với loại của
+// nó. Chạy trước mọi việc ghi. Đòi người chạy gõ -demo cả lúc chạy lại, để một lệnh cài thường trỏ nhầm thư mục bản thử
+// không lặng lẽ tiếp tục dựng bản thử đó.
+func checkDemoRequest(dir string, rec map[string]string, demo bool) error {
+	if rec == nil {
+		return nil
+	}
+	recorded := slices.Contains(splitList(rec[keyProfiles]), profileDemo)
+	switch {
+	case demo && !recorded:
+		return fmt.Errorf("-demo: %s holds a real installation; a demo is a separate one, use another -dir; nothing was changed", dir)
+	case !demo && recorded:
+		return fmt.Errorf("%s holds a demo installation; run: siemctl install -demo -dir %s; nothing was changed", dir, dir)
+	}
 	return nil
 }
 

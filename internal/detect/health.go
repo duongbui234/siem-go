@@ -146,6 +146,19 @@ WHERE r.removed_at IS NULL`
 WHERE n <= $1 ORDER BY rule_id, n`
 )
 
+// CountRules trả hai số của bảng luật cho trang việc cần làm: idle là số luật không sinh cảnh báo (chỉ ghi nhận, nháp
+// hay tạm dừng), vì phần lớn luật đi kèm cài ở chế độ chỉ ghi nhận; prefixed là số luật có mã mở đầu bằng prefix, người
+// gọi truyền tiền tố của kho luật đi kèm để biết kho đã được dùng chưa. Một câu đọc, nên hai số cùng một thời điểm.
+// Dùng starts_with chứ không dùng LIKE: trong LIKE thì "_" và "%" của prefix là ký tự đại diện. db đăng nhập bằng
+// siem_api hay siem_app.
+func CountRules(ctx context.Context, db DB, prefix string) (idle, prefixed int, err error) {
+	const q = `SELECT count(*) FILTER (WHERE mode <> $1), count(*) FILTER (WHERE starts_with(rule_id, $2)) FROM siem.rules`
+	if err := db.QueryRow(ctx, q, string(ModeAlert), prefix).Scan(&idle, &prefixed); err != nil {
+		return 0, 0, fmt.Errorf("count the rules: %w", err)
+	}
+	return idle, prefixed, nil
+}
+
 // ReadHealth trả sức khoẻ của mọi luật trong bảng luật, theo mã. db đăng nhập bằng siem_api hay siem_app. Giờ dùng để
 // xét là now() của PostgreSQL, cùng đồng hồ với lúc ghi. Đọc hai câu, không khoá gì: một luật đang chạy dở cho số của
 // lần trước.

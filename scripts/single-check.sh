@@ -19,7 +19,7 @@ set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 export SINGLE_PROJECT=siem-go-single-check SINGLE_IMAGE=siem-go:single-check
-export SINGLE_NET=10.91.85 SINGLE_PORT_OFFSET=10000
+export SINGLE_NET=10.91.87 SINGLE_PORT_OFFSET=10000
 ingest=127.0.0.1:18445 api=127.0.0.1:18087 admin=127.0.0.1:19465
 
 skip() { echo "KHÔNG CHẠY: $1" >&2; exit 1; }

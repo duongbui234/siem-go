@@ -24,6 +24,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -241,6 +242,7 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 		Alerts: f, Triage: f, Searches: searches, Rules: rules, Exceptions: exceptions, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
 		Dashboards: dashboards, Coverage: coverage,
 		Sources: api.NewSourceDesk(sources, nil, &fakeDenials{}),
+		Health:  api.NewHealthDesk(&fakeHealthStore{}, install.Single),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
 	if err != nil {
@@ -298,6 +300,7 @@ func TestRoutes_Setup(t *testing.T) {
 			who := auth.UserPrincipal(tt.user, admin)
 			h, err := api.NewHandler(api.HandlerConfig{
 				Alerts: f, Triage: f, Searches: &fakeSearches{}, Rules: &fakeRules{}, Denials: denials, Log: slog.New(slog.DiscardHandler),
+				Health:  api.NewHealthDesk(&fakeHealthStore{}, install.Single),
 				Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 			})
 			if err != nil {

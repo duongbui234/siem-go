@@ -20,9 +20,10 @@ import (
 // gọi đầu (sync.OnceValues). Dùng đồng thời được; kho trả về không đổi. Lỗi là binary hỏng và lặp lại ở mọi lần gọi.
 type Library func() (*sigma.Catalog, error)
 
-// sigmaPrefix đứng đầu mã của mọi luật dịch từ Sigma. Cổng rời nháp xét theo mã, không theo nội dung: nó chặn nhầm lẫn,
-// không chặn người cố ý chép luật sang mã khác (ADR-0058).
-const sigmaPrefix = "sigma-"
+// SigmaPrefix đứng đầu mã của mọi luật dịch từ Sigma. Cổng rời nháp xét theo mã, không theo nội dung: nó chặn nhầm lẫn,
+// không chặn người cố ý chép luật sang mã khác (ADR-0058). Xuất ra để gói app đếm được luật lấy từ kho cho trang việc
+// cần làm.
+const SigmaPrefix = "sigma-"
 
 // DetailUnprovenSigma là câu từ chối của cổng rời nháp. Trang đổi nó sang tiếng Việt, nên là hằng có tên.
 const DetailUnprovenSigma = "This rule comes from SigmaHQ and has not fired on any of their samples. Keep it a draft, add a " +
@@ -232,7 +233,7 @@ func (d *RuleDesk) LibraryAdd(ctx context.Context, by Caller, id string) (RuleCh
 // không có mẫu "match" dạng dòng thô nào chạy đạt (ADR-0058). Không đọc được kho hay không có bộ chạy mẫu thì coi như
 // chưa được: cổng đóng khi không biết.
 func (d *RuleDesk) unprovenSigma(file string, rule detect.Rule) bool {
-	if !strings.HasPrefix(rule.ID, sigmaPrefix) {
+	if !strings.HasPrefix(rule.ID, SigmaPrefix) {
 		return false
 	}
 	if d.library != nil {
@@ -256,7 +257,7 @@ func unproven(title string) *apiError {
 // upstreamChange so câu của phiên bản 1 của luật id với câu trong kho đang đi kèm; nil khi giống nhau, khi luật không lấy
 // từ kho (bản 1 không trỏ về SigmaHQ), hay khi không đọc được. versions xếp mới nhất trước.
 func (d *RuleDesk) upstreamChange(id string, versions []detect.Revision) *UpstreamChange {
-	if d.library == nil || !strings.HasPrefix(id, sigmaPrefix) || len(versions) == 0 {
+	if d.library == nil || !strings.HasPrefix(id, SigmaPrefix) || len(versions) == 0 {
 		return nil
 	}
 	c, err := d.library()

@@ -3,6 +3,9 @@
 <section id="install">
 <h2>Bản cài</h2>
 <p>Kiểu cài: {{.Install}}.{{if .Fragile}} <strong>Bản cài này không chịu được mất máy.</strong>{{end}}</p>
+{{- with .Backup}}
+<p class="notice" role="alert">Sao lưu: {{.}}. <a href="/todo">Việc cần làm</a></p>
+{{- end}}
 </section>
 <section id="issues">
 <h2>Sự cố đang mở</h2>

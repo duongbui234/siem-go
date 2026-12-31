@@ -19,6 +19,9 @@ import (
 // Profile là kiểu cài: quyết định số bản sao và các bảo đảm mà chương trình đòi (ADR-0030).
 type Profile string
 
+// DemoSource là nguồn mà loggen của bản thử gửi vào (cùng tên với bản cài bằng script). Đó không phải nguồn thật.
+const DemoSource = "gia-lap"
+
 // Ba kiểu cài.
 const (
 	// Single là một máy, mỗi thứ một bản: không chịu được mất máy.

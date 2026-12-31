@@ -1,0 +1,14 @@
+{{define "content" -}}
+<p>Những gì bản cài này còn thiếu để làm được việc của một SIEM. Danh sách tính từ trạng thái đang có: làm xong thì dòng đó tự biến mất.</p>
+{{- range .Items}}
+<section>
+<h2>{{.Title}}</h2>
+<p{{if .Warning}} class="notice" role="alert"{{end}}>{{.Detail}}</p>
+{{- with .Page}}
+<p><a href="{{.}}">Mở trang {{.}}</a></p>
+{{- end}}
+</section>
+{{- else}}
+<p>Không còn việc nào.</p>
+{{- end}}
+{{- end}}

@@ -128,6 +128,7 @@ type HealthSnapshot struct {
 	// UnlinkedKeys là khoá còn sống của người chưa nối với nhà cung cấp danh tính, khi bản cài đăng nhập qua nó: những
 	// khoá không tự chết khi người đó nghỉ (TD-63).
 	UnlinkedKeys []HealthKey
+	Backup       install.BackupPlaces // nơi chép ra ngoài máy đã khai
 }
 
 // HealthKey là một khoá API trên trang sức khoẻ: ai, tên gì, tới bao giờ. Không mang chuỗi khoá.
@@ -136,9 +137,10 @@ type HealthKey struct {
 	Expires     time.Time
 }
 
-// HealthStore đọc HealthSnapshot từ PostgreSQL. Chỉ đọc. Dùng đồng thời được.
+// HealthStore đọc HealthSnapshot và TodoFacts từ PostgreSQL. Chỉ đọc. Dùng đồng thời được.
 type HealthStore interface {
 	Health(ctx context.Context) (HealthSnapshot, error)
+	Todo(ctx context.Context) (TodoFacts, error)
 }
 
 // Trạng thái của một thứ siem-go dựa vào.

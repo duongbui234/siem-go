@@ -32,6 +32,9 @@ RUN install -d -m 0700 -o 65532 -g 65532 /out/state
 # Image riêng cho bộ sinh log giả của bản cài hằng ngày (docker build --target loggen). Nó không nằm trong
 # image của siem-go: một thứ sinh ra kịch bản tấn công không có việc gì trong bản cài thật.
 FROM scratch AS loggen
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="siem-go-loggen" org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="MIT"
 COPY --from=build /out/loggen /
 USER 65532:65532
 ENTRYPOINT ["/loggen"]

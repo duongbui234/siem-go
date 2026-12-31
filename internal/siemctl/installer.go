@@ -36,8 +36,11 @@ func runInstall(ctx context.Context, args, env []string, out, errOut io.Writer) 
 	return installer.New(opts, env, installer.Host{}, installer.CLI{Env: env}, out).Run(ctx)
 }
 
-// defaultInstallDir là thư mục cài khi không gõ -dir.
-const defaultInstallDir = "/etc/siem-go"
+// defaultInstallDir là thư mục cài khi không gõ -dir; defaultDemoDir là của bản thử (-demo).
+const (
+	defaultInstallDir = "/etc/siem-go"
+	defaultDemoDir    = "/etc/siem-go-demo"
+)
 
 // parseInstaller đọc cờ của `siemctl install` và kiểm chúng, chưa nhìn tới máy. Cờ không gõ để trống, để bộ cài lấy
 // từ bản ghi của lần trước rồi mới tới mặc định. version là phiên bản của siemctl đang chạy. Lỗi là *UsageError.
@@ -57,15 +60,23 @@ func parseInstaller(args []string, version string) (installer.Options, error) {
 	flags.BoolVar(&o.NoGeoIPDownload, "no-geoip-download", false, "do not download the DB-IP GeoIP databases every month")
 	flags.BoolVar(&o.Adopt, "adopt", false, "take over an installation made by deploy/single/setup.sh")
 	flags.BoolVar(&o.WithoutBackup, "without-backup", false, "take over even though that installation has no off-host backup")
+	flags.BoolVar(&o.Demo, "demo", false, "build a separate demo installation fed with fake logs (default -dir "+defaultDemoDir+")")
 	if err := parseFlags(flags, args, 0); err != nil {
 		return installer.Options{}, err
 	}
 	// "-port-offset 0" gõ tường minh khác với không gõ: nó được so với bản ghi.
+	typedDir := false
 	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "port-offset" {
+		switch f.Name {
+		case "port-offset":
 			o.PortOffset = &offset
+		case "dir":
+			typedDir = true
 		}
 	})
+	if o.Demo && !typedDir {
+		o.Dir = defaultDemoDir
+	}
 	o.Names, o.IPs = names, ips
 	if err := o.Validate(); err != nil {
 		return installer.Options{}, &UsageError{Err: err}

@@ -328,6 +328,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	if cfg.Parsers != nil {
 		parsers = NewParserDesk(cfg.Parsers(pool), s.denials)
 	}
+	var healthDesk *HealthDesk
+	if cfg.Health != nil {
+		healthDesk = NewHealthDesk(cfg.Health(pool), cfg.Install.Profile)
+	}
 	var web Web
 	if cfg.Web != nil {
 		deps := WebDeps{
@@ -338,7 +342,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 			Sources:    sources,
 			Parsers:    parsers,
 			Dashboards: s.dashboards,
-			Health:     NewHealthDesk(cfg.Health(pool), cfg.Install.Profile),
+			Health:     healthDesk,
 			Coverage:   coverageDesk,
 			TLS:        tlsConfig != nil,
 		}
@@ -349,7 +353,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	s.handler, err = NewHandler(HandlerConfig{
 		Web: web, Key: s.keys.Key, CursorKey: cursorKey,
 		Alerts: alert.NewStore(pool), Rules: NewRules(pool), ShippedRules: shippedRules, Samples: cfg.Samples, Library: library, Exceptions: NewExceptions(pool), Searches: s.searches, Triage: NewTriage(pool), Denials: s.denials, Log: log, Seconds: seconds,
-		Sources: sources, Dashboards: s.dashboards, Coverage: coverageDesk, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
+		Sources: sources, Health: healthDesk, Dashboards: s.dashboards, Coverage: coverageDesk, Ready: s.verified.Load, StoreUp: s.reportStore, Streams: streams, CertCovers: covers,
 	})
 	if err != nil {
 		return nil, err

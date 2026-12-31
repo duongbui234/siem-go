@@ -14,8 +14,11 @@ import (
 	"github.com/duongbui234/siem-go/internal/auth"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/monitor"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/reconcile"
+	"github.com/duongbui234/siem-go/internal/recovery"
 	"github.com/duongbui234/siem-go/internal/source"
 )
 
@@ -25,10 +28,45 @@ import (
 var _ api.HealthStore = healthReader{}
 
 // healthReader cài api.HealthStore trên pool siem_api. oidc là bản cài đăng nhập qua nhà cung cấp: lúc đó trang kể thêm
-// khoá của người chưa nối. Dùng đồng thời được.
+// khoá của người chưa nối. events là cấu hình đã khai kho đối tượng cho bản lưu sự kiện. Dùng đồng thời được.
 type healthReader struct {
-	db   *pgxpool.Pool
-	oidc bool
+	db     *pgxpool.Pool
+	oidc   bool
+	events bool
+}
+
+// backup đọc hai nơi chép ra ngoài máy: của PostgreSQL thì hỏi nó, của sự kiện thì theo cấu hình.
+func (h healthReader) backup(ctx context.Context) (install.BackupPlaces, error) {
+	database, err := recovery.Archiving(ctx, h.db)
+	return install.BackupPlaces{Database: database, Events: h.events}, err
+}
+
+// Todo cài api.HealthStore: những số mà trang việc cần làm xét.
+func (h healthReader) Todo(ctx context.Context) (api.TodoFacts, error) {
+	var none api.TodoFacts
+	backup, err := h.backup(ctx)
+	if err != nil {
+		return none, err
+	}
+	sources, err := h.sources(ctx)
+	if err != nil {
+		return none, err
+	}
+	lists, err := lookup.NewStore(h.db, nil).FeedStates(ctx)
+	if err != nil {
+		return none, err
+	}
+	idle, fromLibrary, err := detect.CountRules(ctx, h.db, api.SigmaPrefix)
+	if err != nil {
+		return none, err
+	}
+	out := api.TodoFacts{Backup: backup, Sources: sources, IdleRules: idle, FromLibrary: fromLibrary}
+	for _, l := range lists {
+		if l.Enabled {
+			out.Lists++
+		}
+	}
+	return out, nil
 }
 
 // Health cài api.HealthStore. Vài câu đọc rời nhau, không chung giao dịch: trang chỉ hiển thị, lệch nhau một nhịp thì
@@ -55,7 +93,12 @@ func (h healthReader) Health(ctx context.Context) (api.HealthSnapshot, error) {
 	if err != nil {
 		return none, err
 	}
+	backup, err := h.backup(ctx)
+	if err != nil {
+		return none, err
+	}
 	out := api.HealthSnapshot{
+		Backup:  backup,
 		At:      time.Now(),
 		Certs:   healthCerts(certs),
 		Watch:   healthJob(monitor.JobName, jobs),

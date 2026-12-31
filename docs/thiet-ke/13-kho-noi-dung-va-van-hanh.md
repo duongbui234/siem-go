@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 31/12/2026 (ticket 50):** mục 3.10: việc `idle-rules` thêm điều kiện của kho luật; đường `GET /v1/todo` theo ADR-0066 (chấp nhận cùng ngày, ddevtk).
+
 **Thay đổi 30/12/2026 (LLD 14, ticket 57):** mục 3.3, 3.4 thêm CloudTrail, Kubernetes audit và nguồn qua thẳng đọc JSON.
 
 **Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (chấp nhận cùng ngày, ddevtk).
@@ -486,9 +488,24 @@ Lỗi in ra là loại lỗi và gợi ý, không in chuỗi lỗi gốc của t
 
 ### 3.10 Demo và việc cần làm (ticket 50)
 
-`install --demo` dựng bản **riêng**: thư mục `/etc/siem-go-demo`, dự án `siem-go-demo`, cổng lệch 100, dải `10.91.85`, profile `demo` có `loggen`. Tệp `installed` ghi `demo`. `--demo` trên thư mục đã có bản thật bị từ chối, và ngược lại; `loggen` chỉ tồn tại dưới profile `demo` (T-88).
+`install --demo` dựng bản **riêng**: thư mục `/etc/siem-go-demo` (khi không gõ `-dir`), dự án `siem-go-demo`, cổng lệch 100, dải `10.91.85`, profile `demo` có `loggen`. Tệp `installed` ghi thêm dòng `demo`; `compose.env` ghi `COMPOSE_PROFILES=demo` và `SINGLE_LOGGEN_IMAGE`. Cài xong và các phép kiểm khói qua rồi thì `install` tạo nguồn `gia-lap` (parser `sshd`), cấp token vào `secrets/SINGLE_LOGGEN_TOKEN` và dựng `loggen`.
 
-Trang `/todo` và `GET /v1/todo` tính từ trạng thái sẵn có, không bảng mới: chưa có nơi chép sao lưu ngoài máy (giữ sức khoẻ **vàng**, không tắt được); chưa có nguồn thật; chưa bật danh sách xấu; chưa thêm luật nào từ kho.
+Hai loại bản cài không đổi sang nhau (T-88). `install` từ chối: `-demo` trên thư mục đã có bản thật hay bản cài bằng script; không `-demo` trên thư mục của bản thử; `-demo` cùng `-adopt`. `installed` và `compose.env` nói khác nhau về việc này thì mọi lệnh đọc bản cài đều dừng. `loggen` chỉ tồn tại dưới profile `demo`, và với bản không phải demo `siemctl` còn đặt `SINGLE_LOGGEN_TOKEN` rỗng cho lệnh Compose.
+
+Khác bản thật ở hai điểm nữa: **không** ghi unit systemd (tên unit trùng với bản thật, nên bản thử không tự sao lưu theo lịch và không tự chạy lại phần dựng sau khi máy khởi động ngoài `restart` của Compose); và cần thêm image `siem-go-loggen:<phiên bản>`, dựng bằng `make image-loggen LOGGEN_IMAGE=…`, preflight kiểm có image đúng phiên bản. `upgrade` giữ image `loggen` cũ, chỉ đòi nó còn: `loggen` là thứ sinh log giả, không đi theo bản phát hành.
+
+Trang `/todo` và `GET /v1/todo` (quyền `health.read`, không tham số, trả `{"items":[{key,title,detail,page?,warning?}]}`) tính từ trạng thái sẵn có, không bảng mới, không nút bỏ qua:
+
+| `key` | Còn khi | Đọc từ |
+|---|---|---|
+| `offsite-backup` | PostgreSQL chưa đẩy WAL ra ngoài (`archive_mode` tắt), hoặc chưa khai `archive.endpoint` | PostgreSQL và cấu hình; cùng câu với `doctor` |
+| `first-source` | chưa nguồn nào ngoài `smoke` và `gia-lap` đã gửi log | `siem.source_seen` |
+| `blocklist` | chưa bật danh sách tải nào | `siem.feeds` |
+| `idle-rules` | chưa thêm luật nào từ kho (trang `/library`), hay còn luật ở chế độ khác `alert` (trang `/rules`) | `siem.rules` |
+
+Hàng cuối gộp hai tình huống dưới một khoá, vì [ADR-0066](../adr/0066-duong-rest-viec-can-lam.md) chốt bốn khoá. "Chưa thêm luật nào từ kho" là chưa có luật nào mang mã `sigma-…` và đứng trước: bản vừa cài luôn có luật đi kèm chỉ ghi nhận, nên xét theo thứ tự kia thì không ai được chỉ tới kho.
+
+Lời nhắc sao lưu còn hiện ở `/health`, khung vàng trong phần "Bản cài", đến khi khai đủ cả hai. Trang `/todo` chỉ dẫn link tới trang mà người xem mở được.
 
 ### 3.11 Chia việc song song
 

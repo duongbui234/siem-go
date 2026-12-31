@@ -11,6 +11,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/normalize"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 )
 
 // Seam: healthReader (api.HealthStore thật) trên PostgreSQL của lab bằng role siem_api, với những dòng đúng dạng mà jobs
@@ -112,5 +113,54 @@ func TestHealthReader_AsAPIRole(t *testing.T) {
 	}
 	if len(got.Jobs) != 6 || got.Jobs[1].Name != "disk-check" || got.Jobs[5].Name != "store-check" {
 		t.Errorf("Jobs = %+v", got.Jobs)
+	}
+}
+
+// TestHealthReader_Todo: siem_api đọc được mọi thứ mà trang việc cần làm xét: nguồn đã gửi log, số danh sách đang bật,
+// số luật chưa sinh cảnh báo, số luật lấy từ kho, và PostgreSQL có đang đẩy WAL ra ngoài không.
+func TestHealthReader_Todo(t *testing.T) {
+	t.Parallel()
+	_, admin, conn := sourceWorld(t)
+	ctx, by := t.Context(), api.Caller{Actor: "qt-1"}
+	empty, err := healthReader{db: admin.db}.Todo(ctx)
+	if err != nil || len(empty.Sources) != 0 || empty.Lists != 0 || empty.IdleRules != 0 || empty.FromLibrary != 0 {
+		t.Fatalf("bản chưa có gì = %+v, %v", empty, err)
+	}
+
+	in := api.SourceSettings{ID: "web-1", Parser: normalize.ParserNames()[0], Timezone: "UTC", SilentAfter: time.Hour}
+	if err := admin.Create(ctx, by, in); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO siem.source_seen (source_id, last_at) VALUES ('web-1', '2026-12-28 09:00:00+00')`,
+		`INSERT INTO siem.rules (rule_id, version, mode) VALUES ('bao', 1, 'alert'), ('ghi', 1, 'record'), ('sigma-nhap', 1, 'draft')`,
+		`INSERT INTO siem.feeds (name, enabled, accepted_by, accepted_at, accepted_terms) VALUES
+			('dang_bat', true, 'qt-1', now(), 'd'), ('da_tat', false, 'qt-1', now(), 'd')`,
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	var archiving bool
+	if err := conn.QueryRow(ctx, "SELECT current_setting('archive_mode') <> 'off'").Scan(&archiving); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := healthReader{db: admin.db, events: true}.Todo(ctx)
+	if err != nil {
+		t.Fatalf("Todo: %v", err)
+	}
+	if want := (install.BackupPlaces{Database: archiving, Events: true}); got.Backup != want {
+		t.Errorf("Backup = %+v, muốn %+v", got.Backup, want)
+	}
+	if got.Lists != 1 || got.IdleRules != 2 || got.FromLibrary != 1 {
+		t.Errorf("Lists = %d, IdleRules = %d, FromLibrary = %d; muốn 1, 2 và 1", got.Lists, got.IdleRules, got.FromLibrary)
+	}
+	if len(got.Sources) != 1 || got.Sources[0].ID != "web-1" || got.Sources[0].LastSeen == nil {
+		t.Errorf("Sources = %+v", got.Sources)
+	}
+	view, err := healthReader{db: admin.db, events: true}.Health(ctx)
+	if err != nil || view.Backup != got.Backup {
+		t.Errorf("trang sức khoẻ đọc nơi sao lưu = %+v, %v; muốn %+v", view.Backup, err, got.Backup)
 	}
 }

@@ -671,7 +671,7 @@ func (in *Installer) finishAdopt(p progress) error {
 		return err
 	}
 	if !exists(filepath.Join(in.dir, installedFile)) {
-		if err := in.write(installedFile, installedMark(p.To), 0o644); err != nil {
+		if err := in.write(installedFile, installedMark(p.To, false), 0o644); err != nil {
 			return err
 		}
 	}

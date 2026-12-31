@@ -123,6 +123,8 @@ type HandlerConfig struct {
 	Exceptions Exceptions
 	// Sources làm việc trên nguồn, chung với trang; nil thì cổng không có đường /v1/sources.
 	Sources *SourceDesk
+	// Health đọc việc cần làm; nil thì cổng không có đường /v1/todo.
+	Health *HealthDesk
 	// Triage nhận và đóng cảnh báo cùng dòng kiểm toán.
 	Triage Triage
 	// Denials ghi lần người đã đăng nhập bị từ chối vì thiếu quyền. Bắt buộc.
@@ -166,6 +168,7 @@ type Handler struct {
 	// exceptionDesk làm việc trên ngoại lệ, chung với trang; nil thì không có đường /v1/exceptions.
 	exceptionDesk *ExceptionDesk
 	sourceDesk    *SourceDesk // nil thì không có đường /v1/sources
+	health        *HealthDesk // nil thì không có đường /v1/todo
 	triage        Triage
 	denials       Denials
 	session       func(*http.Request) (auth.Principal, error) // không nil
@@ -245,7 +248,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 	if h.storeUp == nil {
 		h.storeUp = func(bool) {}
 	}
-	h.sourceDesk = cfg.Sources
+	h.sourceDesk, h.health = cfg.Sources, cfg.Health
 	if cfg.Exceptions != nil {
 		h.exceptionDesk = NewExceptionDesk(cfg.Exceptions, cfg.Rules, nil, cfg.Denials)
 	}
@@ -330,6 +333,9 @@ func (h *Handler) table() []Route {
 	}
 	if h.exceptionDesk != nil {
 		routes = append(routes, h.exceptionRoutes()...)
+	}
+	if h.health != nil {
+		routes = append(routes, h.todoRoutes()...)
 	}
 	if h.web != nil {
 		for _, r := range h.web.Routes() {

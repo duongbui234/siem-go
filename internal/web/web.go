@@ -358,6 +358,7 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /profiles/{kind}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.profilePage},
 		{Pattern: "GET /profiles/{kind}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.profilePanels},
 		{Pattern: "GET /health", Perm: auth.HealthRead, Handler: s.health},
+		{Pattern: "GET /todo", Perm: auth.HealthRead, Handler: s.todo},
 		{Pattern: "GET /admin", Perm: auth.UsersWrite, Handler: s.admin},
 		{Pattern: "POST /admin/users", Perm: auth.UsersWrite, Action: auth.ActionUserCreate, Handler: s.createUser},
 		{Pattern: "POST /admin/users/{login}/role", Perm: auth.UsersWrite, Action: auth.ActionUserRole, Handler: s.setRole},

@@ -23,6 +23,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 	"github.com/duongbui234/siem-go/internal/platform/config"
+	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 	"github.com/duongbui234/siem-go/internal/platform/pgdb/pgmigrate"
@@ -535,13 +536,8 @@ func backupFindings(s backupState) []installer.Finding {
 	add := func(level installer.Level, detail, hint string) {
 		found = append(found, finding(installer.CheckBackup, level, detail, hint))
 	}
-	switch {
-	case !s.wal && !s.events:
-		add(installer.Yellow, "chưa khai nơi chép ra ngoài máy: mất máy là mất hết", declare)
-	case !s.wal:
-		add(installer.Yellow, "PostgreSQL chưa được sao lưu ra ngoài máy (chỉ sự kiện được xuất)", declare)
-	case !s.events:
-		add(installer.Yellow, "sự kiện chưa được xuất ra ngoài máy (chỉ PostgreSQL được sao lưu)", declare)
+	if warning := (install.BackupPlaces{Database: s.wal, Events: s.events}).Warning(); warning != "" {
+		add(installer.Yellow, warning, declare)
 	}
 	if !s.wal {
 		return found
