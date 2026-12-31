@@ -1,6 +1,6 @@
 # 48: `siemctl upgrade` tự quay lui khi hỏng, và tiếp quản bản cài bằng script
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 **Loại:** feat
 **Khu vực:** siemctl, ops
 **Thiết kế:** mục 3B.10 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -14,7 +14,7 @@
 
 - [x] `TestUpgrade_SmokeFail_Rollback`
 - [x] `TestInstall_AdoptsScriptInstall`: số sự kiện, token, kênh gửi còn nguyên
-- [ ] Thử trên bản khôi phục trước khi đụng bản đang giữ log thật (công cụ và bước đã có; **chủ máy phải chạy**, xem dưới)
+- [x] Thử trên bản khôi phục trước khi đụng bản đang giữ log thật (01/01/2027, xem dưới)
 - [ ] Không còn hai đường cài song song; tài liệu vận hành sửa theo
 
 ## Comments
@@ -33,3 +33,9 @@ Chưa làm, nên ticket chưa đóng:
 - Diễn tập trên bản chép của **bản đang giữ log thật**, rồi tiếp quản nó: việc của chủ máy, theo tiep-quan.md mục 3 và 4.
 - Xoá `setup.sh`, `up.sh`, `single-upgrade.sh`: chờ bước trên (LLD 13 mục 3.8, TD-108).
 - Unit systemd chưa chạy bằng `sudo`; `-stores` chỉ thử với Docker giả; đường "đòi khôi phục thử 48 giờ" chỉ thử câu SQL trên dữ liệu thật và bằng Docker giả.
+
+**01/01/2027.** ddevtk nhờ Claude diễn tập trên bản chép của `/etc/siem-go`. Bản thật dừng 13 giây để chép volume rồi chạy lại nguyên bản cũ. Bản chép tiếp quản lên `v0.1.0-289-g33238fe` đạt: số sự kiện không giảm, `doctor` 0 đỏ (2 vàng đúng dự kiến: không sao lưu, còn tệp `*.pre-adopt`), 36 luật chạy, 3 luật cảnh báo như trước, lần đầu thấy gom bù xong, GeoIP tải được khi thêm `enrich.geoip.download`.
+
+Sửa một lỗi: `single-restore-copy.sh` từ chối mọi bản cài ở `/etc/siem-go` vì đường dẫn chứng chỉ trong container.
+
+Còn lại, cần chủ máy quyết: tiếp quản bản thật (tiep-quan.md mục 4; chạy `restore verify` trước, lần đạt gần nhất là 26/12/2026), gõ các lệnh `sudo systemctl`, rồi xoá ba script cũ. Chưa ai đăng nhập web của bản chép.

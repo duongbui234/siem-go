@@ -106,6 +106,10 @@ left=$(
     [ -f "$f" ] || continue
     text=$(grep -v '^[[:space:]]*#' "$f" || true)
     text=${text//"$copy"/}
+    # siem.yaml chỉ được đọc trong container, nơi compose.yaml gắn <thư mục cài>/certs/public vào /etc/siem-go/certs.
+    # Bản cài ở /etc/siem-go (mặc định) thì chuỗi đó trùng tên thư mục thật mà không trỏ vào nó; chỉ bỏ đúng tiền tố
+    # này, mọi đường dẫn khác của bản thật vẫn làm script dừng.
+    [ "$f" != siem.yaml ] || text=${text//"/etc/siem-go/certs/"/}
     for p in $old_ports; do
       if grep -qE "(:|PORT=)$p([^0-9]|\$)" <<<"$text"; then echo "$f: còn cổng $p"; fi
     done

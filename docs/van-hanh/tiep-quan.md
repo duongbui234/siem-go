@@ -5,7 +5,7 @@
 - Bản cài **mới** thì dùng `siemctl install` ([LLD 11b](../thiet-ke/11b-cai-bang-mot-lenh.md)), không cần trang này.
 - Bản cài do `deploy/single/setup.sh` dựng (ví dụ `/etc/siem-go`) thì **tiếp quản** một lần, sau đó nâng cấp bằng `siemctl upgrade`.
 
-**Đã thử tới đâu (30/12/2026):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. **Chưa thử:** trên bản chép của bản cài đang giữ log thật (việc của mục 3), các unit systemd với `sudo`, và `-stores`.
+**Đã thử tới đâu (01/01/2027):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. Ngày 01/01/2027, diễn tập theo mục 3 trên **bản chép của bản cài đang giữ log thật** (`d598136` lên `v0.1.0-289-g33238fe`) đạt: bản thật dừng 13 giây để chép khoảng 3 GB volume, tiếp quản mất khoảng 30 giây, số sự kiện không giảm, `doctor` không mục đỏ, 36 luật chạy không lỗi. **Chưa thử:** tiếp quản chính bản thật, đăng nhập web của bản chép, các unit systemd với `sudo`, và `-stores`.
 
 ## 1. Trước khi làm
 
@@ -16,10 +16,9 @@ git switch main && git pull
 v=$(git describe --tags --always)
 make image IMAGE=siem-go:$v
 id=$(docker create siem-go:$v) && docker cp $id:/siemctl ./siemctl && docker rm $id
-./siemctl version
 ```
 
-`git describe` phải ra một tên không có đuôi `-dirty`: thứ chạy mỗi ngày phải là thứ CI đã thấy.
+`git describe` phải ra một tên không có đuôi `-dirty`: thứ chạy mỗi ngày phải là thứ CI đã thấy. Máy mà `docker build` không phân giải được tên miền thì thay dòng `make image` bằng `docker build --network host --build-arg VERSION=$v -t siem-go:$v .`. Lệnh chỉ xem ở mục 3 in phiên bản của image trước khi đổi gì.
 
 Bản cài có khai sao lưu ngoài máy (`pgbackrest.conf`) thì tiếp quản đòi một lần khôi phục thử đạt trong 48 giờ:
 
@@ -79,7 +78,7 @@ Kiểm bản sao:
   'clickhouse-client -u siem_admin --password "$(cat /run/secrets/password)" -q "SELECT source_id, count() FROM siem.events GROUP BY source_id ORDER BY 1"'
 ```
 
-- đăng nhập web của bản sao (cổng web cộng 1000) bằng tài khoản đang dùng.
+- đăng nhập web của bản sao bằng tài khoản đang dùng: cổng web cộng 1000, HTTP thường (bản cài mặc định: `http://127.0.0.1:9087`).
 
 Xong thì gỡ:
 
@@ -98,6 +97,18 @@ rm -rf /var/tmp/siem-go-tap
 Người chạy phải là người đã cài (chủ của thư mục). Đạt thì gõ các lệnh `sudo systemctl …` mà lệnh in ra, để unit mới có hiệu lực và hai timer sao lưu được bật.
 
 Sau vài ngày ổn thì xoá `/etc/siem-go/*.pre-adopt`: chúng còn giữ bí mật.
+
+**Luật mới** của bản mới vào ở chế độ ghi: lần diễn tập có 36 luật, số luật cảnh báo vẫn là 3 như trước, nên kênh báo không nhận thêm tin. Ba luật "chưa từng thấy" chỉ nói "mới" khi lịch sử đủ 14 ngày; lịch sử được gom bù từ dữ liệu đang có.
+
+**GeoIP** không tự bật: bản cài bằng script cũ không có mục `enrich` trong `siem.yaml`, tiếp quản giữ nguyên tệp, mà thiếu mục đó thì mặc định tắt. Muốn có thì thêm vào `/etc/siem-go/siem.yaml`:
+
+```yaml
+enrich:
+  geoip:
+    download: true
+```
+
+rồi `/etc/siem-go/siemctl compose restart siem-go`. siem-go tải cả tệp DB-IP Lite từ download.db-ip.com, không địa chỉ nào trong log rời máy; lần diễn tập tải và nạp xong trong khoảng 30 giây.
 
 | Kết cục | Mã thoát | Làm gì |
 |---|---|---|

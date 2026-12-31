@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 01/01/2027 (ticket 48):** mục 4.3: diễn tập tiếp quản trên bản chép của bản cài đang giữ log thật đạt; sửa chốt kiểm của `single-restore-copy.sh` từ chối mọi bản cài ở `/etc/siem-go`.
+
 **Thay đổi 31/12/2026 (ticket 50):** mục 3.10: việc `idle-rules` thêm điều kiện của kho luật; đường `GET /v1/todo` theo ADR-0066 (chấp nhận cùng ngày, ddevtk).
 
 **Thay đổi 31/12/2026 (ADR-0065, trả TD-106):** mục 3.1, 3.2 và 12: ca lớp 0 của `cef`, `leef`, `fortigate`, `suricata`, `auditd` mang giờ của thiết bị ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.12).
@@ -589,6 +591,7 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, �
 | `storage.sh`, `backup run`, xuất bản lưu, `restore verify` trên bản đã tiếp quản | SeaweedFS tạm làm kho S3 | Đạt |
 | Nạp tay bản dump trước nâng cấp | `pg_restore --clean --if-exists --single-transaction` | Đạt, sau đó `smoke` đạt |
 | Unit systemd sinh ra | `systemd-analyze verify`, **không** cài bằng `sudo` | Không lỗi |
+| Tiếp quản trên bản chép của **bản đang giữ log thật** (01/01/2027) | `single-restore-copy.sh /etc/siem-go`, rồi `install -adopt` lên `v0.1.0-289-g33238fe` | Đạt, `doctor` không mục đỏ. Lần chạy đầu script từ chối: đường dẫn chứng chỉ **trong container** (`/etc/siem-go/certs/`) trùng thư mục cài mặc định; chốt kiểm nay bỏ đúng tiền tố đó. Script không có bài tự động, và các lần thử trước dùng thư mục khác nên không lộ |
 
 ## 5. Trần
 
