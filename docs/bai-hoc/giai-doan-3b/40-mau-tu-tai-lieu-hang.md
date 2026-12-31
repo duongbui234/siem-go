@@ -85,6 +85,6 @@ Kết quả: lớp 4001, `dst_endpoint` = `203.0.113.53:53`, `unmapped.action = 
 
 1. Tên máy không chứa được `[`, nên `tên[số]:` chỉ có một cách đọc. Trước đó dòng như vậy luôn lỗi hay đọc sai.
 2. `eventtime`: số epoch không lẫn múi giờ; giờ RFC 3164 thiếu năm và múi.
-3. Giờ nhận. Cảnh báo là lớp 0, mà ca lớp 0 không được `set` gì, kể cả `time` (TD-106).
+3. Lúc viết bài: giờ nhận, vì ca lớp 0 không được `set` gì, kể cả `time` (TD-106). Từ 31/12/2026 ([ADR-0065](../../adr/0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md), [bài 40b](40b-gio-cua-thiet-bi.md)): giờ `timestamp` của chính dòng đó.
 
 </details>

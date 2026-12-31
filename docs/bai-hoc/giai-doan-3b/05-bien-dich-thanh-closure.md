@@ -1,6 +1,6 @@
 # Bài 05: Biên dịch một tệp cấu hình thành closure
 
-> Mã đã đổi ở ticket 12: tra ô nay là `c.slot(from)`, lấy và trả khung là `Program.frame` và `Program.release`, vòng thử ca là `Program.apply` ([bài 12](12-xml-theo-luong.md)).
+> Mã đã đổi ở ticket 12: tra ô nay là `c.slot(from)`, lấy và trả khung là `Program.frame` và `Program.release`, vòng thử ca là `Program.apply` ([bài 12](12-xml-theo-luong.md)). Từ ADR-0065 vòng chạy các bước ghi là `caseProgram.run`, dùng chung cho ca có lớp và ca lớp 0 ([bài 40b](40b-gio-cua-thiet-bi.md)).
 
 ## 1. Ticket này làm gì
 

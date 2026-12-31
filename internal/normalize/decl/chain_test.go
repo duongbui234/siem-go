@@ -228,6 +228,108 @@ func TestDecl_TimeForms(t *testing.T) {
 	}
 }
 
+// TestDecl_ClasslessTime: ca lớp 0 đặt time (ADR-0065) ra Base Event mang giờ của dòng, ở cả ba đường đọc; trường giờ
+// vẫn nằm ở unmapped, đích khác không được ghi. Trường vắng hay rỗng thì giữ giờ header; trường có mà không đọc được là
+// lỗi (normalizer ghi parse_error) và Base Event chỉ còn phần header, để thiết bị đổi dạng giờ không trôi qua im lặng.
+func TestDecl_ClasslessTime(t *testing.T) {
+	t.Parallel()
+	const (
+		caseJSON = "cases:\n  - name: ca\n    when: {field: kind, exists: true}\n    class: 0\n    set:\n      time: {from: at, as: time}\n"
+		caseText = "cases:\n  - name: ca\n    when: {field: msg, regex: '^x(?: at=(?P<at>\\S*))?$'}\n    class: 0\n    set:\n      time: {from: at, as: time}\n"
+		caseWin  = "cases:\n  - name: ca\n    when: {field: event_key, eq: Security/P/1}\n    class: 0\n    set:\n      time: {from: At, as: time}\n"
+		// Giờ header của mọi dòng syslog dưới đây, khác giờ trong dòng để thấy giờ nào được lấy.
+		head = "<86>1 2026-12-30T09:00:00Z web-01 app - - - "
+	)
+	lineTime := time.Date(2026, 12, 30, 7, 30, 0, 0, time.UTC).UnixMilli()
+	headTime := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC).UnixMilli()
+	window := func(at string) string {
+		return `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='P'/>` +
+			`<EventID>1</EventID><Channel>Security</Channel><TimeCreated SystemTime='2026-12-30T09:00:00Z'/></System>` +
+			`<EventData><Data Name='At'>` + at + `</Data></EventData></Event>`
+	}
+	tests := []struct {
+		name, src, line string
+		want            int64 // giờ của sự kiện, 0 khi dòng không có giờ nào
+		broken          bool
+		kept            string // khoá unmapped còn giữ trường giờ, rỗng khi không xét
+	}{
+		{
+			name: "json đặt giờ của dòng", src: chainHead("[syslog, json]") + caseJSON,
+			line: head + `{"kind":"a","at":"2026-12-30T07:30:00Z"}`, want: lineTime, kept: "at",
+		},
+		{
+			name: "json không header", src: chainHead("[json]") + caseJSON,
+			line: `{"kind":"a","at":"2026-12-30T07:30:00Z"}`, want: lineTime, kept: "at",
+		},
+		{name: "trường vắng giữ giờ header", src: chainHead("[syslog, json]") + caseJSON, line: head + `{"kind":"a"}`, want: headTime},
+		{name: "trường rỗng giữ giờ header", src: chainHead("[syslog, json]") + caseJSON, line: head + `{"kind":"a","at":""}`, want: headTime},
+		{name: "trường vắng, không header", src: chainHead("[json]") + caseJSON, line: `{"kind":"a"}`},
+		{
+			name: "giờ hỏng", src: chainHead("[syslog, json]") + caseJSON,
+			line: head + `{"kind":"a","at":"hôm qua"}`, want: headTime, broken: true, kept: "at",
+		},
+		{name: "chỉ syslog, nhóm regex", src: header + caseText, line: head + "x at=2026-12-30T07:30:00Z", want: lineTime},
+		{name: "chỉ syslog, nhóm không khớp", src: header + caseText, line: head + "x", want: headTime},
+		{name: "chỉ syslog, giờ hỏng", src: header + caseText, line: head + "x at=sai", want: headTime, broken: true},
+		{name: "windows_event", src: chainHead("[windows_event]") + caseWin, line: window("2026-12-30T07:30:00Z"), want: lineTime, kept: "At"},
+		{name: "windows_event, trường rỗng giữ TimeCreated", src: chainHead("[windows_event]") + caseWin, line: window("-"), want: headTime},
+		{name: "windows_event, giờ hỏng", src: chainHead("[windows_event]") + caseWin, line: window("sai"), want: headTime, broken: true, kept: "At"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ev, err := parse(t, tt.src, tt.line)
+			if broken := errors.Is(err, parsers.ErrSyntax); broken != tt.broken || (err != nil && !broken) {
+				t.Fatalf("lỗi = %v, muốn hỏng = %v", err, tt.broken)
+			}
+			if ev.ClassUID != ocsf.ClassBase || ev.Time != tt.want || ev.User != nil {
+				t.Errorf("lớp %d, giờ %d, người %v; muốn lớp 0, giờ %d, không người", ev.ClassUID, ev.Time, ev.User, tt.want)
+			}
+			if tt.kept != "" && ev.Unmapped[tt.kept] == "" {
+				t.Errorf("trường giờ %q không còn ở unmapped: %v", tt.kept, ev.Unmapped)
+			}
+		})
+	}
+}
+
+// TestProgram_CaseOf: cổng kiểm hỏi một nhánh có phải ca lớp 0 đặt time không; nhánh khác trả ok = false.
+func TestProgram_CaseOf(t *testing.T) {
+	t.Parallel()
+	p := compile(t, chainHead("[json]")+`mask: ['pw=(\S+)']
+cases:
+  - name: co-gio
+    when: {field: a, eq: x}
+    class: 0
+    set:
+      time: {from: t, as: time}
+  - name: khong
+    when: {field: a, eq: y}
+    class: 0
+  - name: bo
+    when: {field: a, eq: z}
+    drop: true
+  - name: co-lop
+    when: {field: a, exists: true}
+    class: 4001
+    activity: 6
+    set:
+      time: {from: t, as: time}
+      dst_endpoint.port: {from: p, map: {"1": 1}}
+`)
+	got := map[string][2]bool{}
+	for _, branch := range append(p.Branches(), "case \"khong-co\"") {
+		deviceTime, ok := p.CaseOf(branch)
+		got[branch] = [2]bool{deviceTime, ok}
+	}
+	want := map[string][2]bool{
+		`mask 1`: {}, `case "co-gio"`: {true, true}, `case "khong"`: {false, true}, `case "bo"`: {false, true},
+		`case "co-lop"`: {false, true}, `case "co-lop": map value "1" of dst_endpoint.port`: {}, `case "khong-co"`: {},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("CaseOf sai (-muốn +được):\n%s", diff)
+	}
+}
+
 // splitSource là parser tách mảng Records: một ca 6003, một ca bỏ, một ca lấy mẫu.
 func splitSource(read string) string {
 	return chainHead(read) + `split_array: Records

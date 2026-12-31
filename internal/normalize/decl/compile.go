@@ -369,8 +369,8 @@ func (c *compiler) include(item *yaml.Node) ([]caseProgram, error) {
 	return list, nil
 }
 
-// oneCase biên dịch một ca. Ca có bước drop và ca lớp 0 có hình riêng, ít khoá hơn; ca còn lại phải đủ when, class,
-// activity, set. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca khác không
+// oneCase biên dịch một ca. Ca có bước drop và ca lớp 0 (ở đó set chỉ nhận time) có hình riêng, ít khoá hơn; ca còn
+// lại phải đủ when, class, activity, set. Trường mà set đọc phải là trường của bộ đọc hay nhóm của regex của chính ca đó: nhóm của ca khác không
 // bao giờ có giá trị lúc chạy.
 func (c *compiler) oneCase(n *yaml.Node) (caseProgram, error) {
 	var cp caseProgram
@@ -545,13 +545,14 @@ func (c *compiler) dropCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgr
 	return err
 }
 
-// classlessCase biên dịch một ca lớp 0, "đọc được, chưa có lớp OCSF" (ADR-0050): chỉ có name, when và class. Dòng khớp
-// thành Base Event không có parse_error, giữ đúng phần bộ đọc đã đọc được, nên activity, set hay sample đều là lỗi: ai
-// viết chúng đang nghĩ ca này làm việc khác. Parser đọc chữ phải liệt kê từng dạng dòng nó hiểu chứ không viết ca nhận
-// hết, để dòng đăng nhập đổi dạng vẫn mang syntax. Trình biên dịch không kiểm được điều đó; cổng 4 chỉ bắt được ca rộng
-// tới mức nhận cả dòng rác.
+// classlessCase biên dịch một ca lớp 0, "đọc được, chưa có lớp OCSF" (ADR-0050): name, when, class, và nếu muốn thì
+// keeps hay set chỉ có time (ADR-0065). Dòng khớp thành Base Event không có parse_error, giữ đúng phần bộ đọc đã đọc
+// được, nên activity, sample hay một đích khác time đều là lỗi: ai viết chúng đang nghĩ ca này làm việc khác, và ca lớp
+// 0 không có lớp nên không có gì để kiểm trường bắt buộc (ADR-0032, cổng 3). Parser đọc chữ phải liệt kê từng dạng dòng
+// nó hiểu chứ không viết ca nhận hết, để dòng đăng nhập đổi dạng vẫn mang syntax. Trình biên dịch không kiểm được điều
+// đó; cổng 4 chỉ bắt được ca rộng tới mức nhận cả dòng rác.
 func (c *compiler) classlessCase(n *yaml.Node, m map[string]*yaml.Node, cp *caseProgram) error {
-	for _, key := range []string{"activity", "set", "sample"} {
+	for _, key := range []string{"activity", "sample"} {
 		if m[key] != nil {
 			return at(m[key], "case %q has class 0 (read, but no class yet), so it cannot have %q", cp.name, key)
 		}
@@ -559,10 +560,40 @@ func (c *compiler) classlessCase(n *yaml.Node, m map[string]*yaml.Node, cp *case
 	if m["when"] == nil {
 		return at(n, "case %q: missing key %q", cp.name, "when")
 	}
-	if _, err := c.condition(m["when"], cp); err != nil {
+	groups, err := c.condition(m["when"], cp)
+	if err != nil {
+		return err
+	}
+	if err := c.deviceTime(m["set"], cp, groups); err != nil {
 		return err
 	}
 	return c.keeps(m["keeps"], cp)
+}
+
+// deviceTime biên dịch khoá set của một ca lớp 0, khi có (ADR-0065): đúng một đích là time, và chỉ from cùng as. Thiếu
+// khoá thì ca giữ giờ header. split, map, const không nhận: ADR chốt "with from and as", và auditd lấy giây trong
+// "audit(…)" bằng nhóm regex của when. Trường đã đọc không bị "tiêu thụ" nên vẫn nằm ở unmapped như trước.
+func (c *compiler) deviceTime(n *yaml.Node, cp *caseProgram, groups []string) error {
+	if n == nil {
+		return nil
+	}
+	names, specs, err := entries(n)
+	if err != nil {
+		return err
+	}
+	if len(names) != 1 || names[0].Value != "time" {
+		return at(n, "case %q has class 0 (read, but no class yet), so set can only give %q", cp.name, "time")
+	}
+	if _, err := fields(specs[0], "from", "as"); err != nil {
+		return err
+	}
+	readable := func(name string) bool { return slices.Contains(groups, name) || c.readerField(name) }
+	s, err := c.step(cp.branch, names[0], specs[0], readable)
+	if err != nil {
+		return err
+	}
+	cp.steps, cp.writes = []step{s}, []string{"time"}
+	return nil
 }
 
 // sampling đọc bước sample {one_in: N} và trả N: giữ một trong N dòng khớp ca.

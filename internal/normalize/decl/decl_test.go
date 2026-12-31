@@ -25,6 +25,11 @@ func oneCase(when, set string) string {
 	return header + "cases:\n  - name: ca\n    when: " + when + "\n    class: 3002\n    activity: 1\n    set:\n" + set
 }
 
+// classless dựng một tệp parser một ca lớp 0 với điều kiện when và các dòng của set (ADR-0065).
+func classless(when, set string) string {
+	return header + "cases:\n  - name: ca\n    when: " + when + "\n    class: 0\n    set:\n" + set
+}
+
 // compile biên dịch src và dừng bài nếu hỏng.
 func compile(t testing.TB, src string) *decl.Program {
 	t.Helper()
@@ -110,7 +115,15 @@ func TestCompile_Rejects(t *testing.T) {
 		{"sample keeps all", oneCase(msg, ok) + "    sample: {one_in: 1}\n", "one_in must be between 2"},
 		{"sample too rare", oneCase(msg, ok) + "    sample: {one_in: 1000001}\n", "one_in must be between 2"},
 		{"sample unknown key", oneCase(msg, ok) + "    sample: {keep: 2}\n", `unknown key "keep"`},
-		{"class 0 with set", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    set: {}\n", `line 10: case "ca" has class 0 (read, but no class yet), so it cannot have "set"`},
+		{"class 0 with empty set", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    set: {}\n", `line 10: case "ca" has class 0 (read, but no class yet), so set can only give "time"`},
+		{"class 0 with another target", classless(msg, "      user.name: {from: a}\n"), `set can only give "time"`},
+		{"class 0 with time and another target", classless(msg, "      time: {from: a, as: time}\n      user.name: {from: a}\n"), `set can only give "time"`},
+		{"class 0 time const", classless(msg, "      time: {const: x}\n"), `unknown key "const"`},
+		{"class 0 time split", classless(msg, "      time: {from: a, as: time, split: {by: x, take: 1}}\n"), `unknown key "split"`},
+		{"class 0 time map", classless(msg, "      time: {from: a, map: {x: 1}}\n"), `unknown key "map"`},
+		{"class 0 time without as", classless(msg, "      time: {from: a}\n"), `field "time" wants as: time`},
+		{"class 0 time without from", classless(msg, "      time: {as: time}\n"), "exactly one of from, const"},
+		{"class 0 time from nothing", classless(msg, "      time: {from: b, as: time}\n"), `nothing provides "b"`},
 		{"class 0 with activity", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    activity: 1\n", `cannot have "activity"`},
 		{"class 0 with sample", header + "cases:\n  - name: ca\n    when: " + msg + "\n    class: 0\n    sample: {one_in: 2}\n", `cannot have "sample"`},
 		{"class 0 without when", header + "cases:\n  - name: ca\n    class: 0\n", `missing key "when"`},

@@ -2,10 +2,10 @@
 # tài liệu định dạng, mẫu tự viết.
 #
 # Dòng có dst thành Network Activity 4001; còn lại lớp 0, vì OCSF đòi dst_endpoint cho 4001. Khoá không dùng tới nằm ở
-# unmapped.<tên>. devTime đọc được khi là số epoch hay một dạng trong danh sách của as: time; dạng khác thì cả dòng mang
-# parse_error.
+# unmapped.<tên>. Cả hai loại lấy giờ từ devTime (ADR-0065). devTime đọc được khi là số epoch hay một dạng trong danh sách
+# của as: time; dạng khác thì cả dòng mang parse_error.
 id: leef
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [syslog, leef]
@@ -29,5 +29,7 @@ cases:
   - name: chua-co-lop
     when: {field: eventId, exists: true}
     class: 0
-    keeps: [vendor, product, productVersion, eventId, usrName, role]
+    set:
+      time: {from: devTime, as: time}
+    keeps: [vendor, product, productVersion, eventId, usrName, role, devTime]
 core: [dst_endpoint.ip]

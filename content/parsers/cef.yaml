@@ -2,10 +2,11 @@
 # Dạng: CEF:0|hãng|sản phẩm|bản|mã|tên|mức|src=… dst=… . CHƯA THỬ với thiết bị thật: tệp và mẫu viết theo tài liệu định
 # dạng, mẫu tự viết.
 #
-# Dòng có dst thành Network Activity 4001. Dòng chỉ có src hay dhost ở lại lớp 0: OCSF đòi dst_endpoint cho 4001. Mọi
-# khoá không dùng tới nằm ở unmapped.<tên>, kể cả act.
+# Dòng có dst thành Network Activity 4001. Dòng chỉ có src hay dhost ở lại lớp 0: OCSF đòi dst_endpoint cho 4001. Cả hai
+# loại lấy giờ từ rt (ADR-0065); rt không đọc được thì dòng mang parse_error. Mọi khoá không dùng tới nằm ở unmapped.<tên>,
+# kể cả act.
 id: cef
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [syslog, cef]
@@ -32,5 +33,7 @@ cases:
   - name: chua-co-lop
     when: {field: name, exists: true}
     class: 0
-    keeps: [deviceVendor, deviceProduct, deviceVersion, signatureId, name, severity, msg]
+    set:
+      time: {from: rt, as: time}
+    keeps: [deviceVendor, deviceProduct, deviceVersion, signatureId, name, severity, msg, rt]
 core: [dst_endpoint.ip]

@@ -118,6 +118,8 @@ type parsed struct {
 	child   int            // vị trí của sự kiện trong các sự kiện của dòng, từ 0
 	total   int            // số sự kiện của dòng
 	flat    map[string]any
+	// timed là tên nhánh của ca đã nhận sự kiện này khi ca đó là ca lớp 0 đặt time (ADR-0065), rỗng khi không phải.
+	timed string
 }
 
 // label là cách gọi sự kiện trong lời báo: "sample 3", thêm "event 2" khi dòng sinh nhiều sự kiện.
@@ -161,7 +163,18 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	results := make([]parsed, 0, len(list))
 	for i, s := range list {
 		number := i + 1
-		events, err := r.parse(s.Line, s.ReceivedAt, func(branch string) { r.visited[branch] = true })
+		// lines là tên nhánh ca của từng phần tử đã đọc, đúng thứ tự: dòng thường một phần tử, dòng tách mỗi phần tử một
+		// ca (apply báo ca trước cả khi bỏ hay sample). at của parse nói sự kiện nào ứng với phần tử nào.
+		var lines []string
+		events, at, err := r.parse(s.Line, s.ReceivedAt, func(branch string) {
+			r.visited[branch] = true
+			if deviceTime, ok := program.CaseOf(branch); ok {
+				lines = append(lines, "")
+				if deviceTime {
+					lines[len(lines)-1] = branch
+				}
+			}
+		})
 		switch {
 		case s.Dropped:
 			if !errors.Is(err, parsers.ErrDropped) {
@@ -180,6 +193,9 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 					sample: s, want: s.wants()[child], visible: string(masked), number: number,
 					child: child, total: len(events), flat: flatten(ev),
 				}
+				if at[child] < len(lines) {
+					p.timed = lines[at[child]]
+				}
 				checkRequired(&g[2], p)
 				checkOutcomeStated(&g[2], p)
 				checkExpected(&g[2], p.label(), p.want, p.flat)
@@ -191,13 +207,14 @@ func Run(ctx context.Context, source, samples, previous []byte) Report {
 	r.checkIPs(&g[3], results)
 	r.checkProcesses(&g[3], results)
 	checkTimes(&g[3], results)
+	checkDeviceTime(&g[2], &g[3], results)
 	for _, branch := range program.Branches() {
 		if !r.visited[branch] {
 			g[3].fail("no sample reaches %s", branch)
 		}
 	}
 	for i, line := range junk() {
-		switch events, err := r.parse(line, defaultReceived, nil); {
+		switch events, _, err := r.parse(line, defaultReceived, nil); {
 		case err == nil && classOf(events) == ocsf.ClassBase && program.ReadsStructure():
 			// Parser đọc cấu trúc được có ca lớp 0 nhận hết (ADR-0050): dòng hỏng định dạng thì bộ đọc đã báo lỗi, nên rác
 			// duy nhất tới được đây là sự kiện XML đúng cú pháp của kênh Application, và lớp 0 không biến nó thành đăng
@@ -229,17 +246,19 @@ type runner struct {
 }
 
 // parse chạy chương trình trên một dòng, giờ nhận và múi giờ cố định, và trả các sự kiện còn lại của dòng: một, hay
-// một mỗi phần tử khi parser tách được mảng. Mọi phần tử bị drop thì trả parsers.ErrDropped như một dòng bị drop; một
-// phần tử không đọc được thì cả dòng là lỗi, vì mẫu phải đọc được trọn. Panic thành lỗi và ghi vào cổng 2 mà không chép
-// giá trị panic, vì nó thường mang nguyên dòng. Quá giờ thì không chạy nữa.
-func (r *runner) parse(line string, received time.Time, visit func(string)) (events []ocsf.Event, err error) {
+// một mỗi phần tử khi parser tách được mảng. at cùng cỡ với events và nói sự kiện đó là phần tử thứ mấy của dòng (dòng
+// không tách thì 0), để người gọi ghép được sự kiện với ca đã nhận nó khi có phần tử bị bỏ. Mọi phần tử bị drop thì trả
+// parsers.ErrDropped như một dòng bị drop; một phần tử không đọc được thì cả dòng là lỗi, vì mẫu phải đọc được trọn.
+// Panic thành lỗi và ghi vào cổng 2 mà không chép giá trị panic, vì nó thường mang nguyên dòng. Quá giờ thì không chạy
+// nữa.
+func (r *runner) parse(line string, received time.Time, visit func(string)) (events []ocsf.Event, at []int, err error) {
 	if r.ctx.Err() != nil {
-		return nil, errors.New("out of time")
+		return nil, nil, errors.New("out of time")
 	}
 	defer func() {
 		if recover() != nil {
 			r.limits.fail("the parser panicked")
-			events, err = nil, errors.New("the parser panicked")
+			events, at, err = nil, nil, errors.New("the parser panicked")
 		}
 	}()
 	// Che như Normalizer làm, để mẫu được so với đúng thứ sẽ vào kho.
@@ -251,15 +270,15 @@ func (r *runner) parse(line string, received time.Time, visit func(string)) (eve
 			switch {
 			case errors.Is(part.Err, parsers.ErrDropped), errors.Is(part.Err, parsers.ErrSampled):
 			case part.Err != nil:
-				return nil, fmt.Errorf("element %d: %w", i+1, part.Err)
+				return nil, nil, fmt.Errorf("element %d: %w", i+1, part.Err)
 			default:
-				events = append(events, part.Event)
+				events, at = append(events, part.Event), append(at, i)
 			}
 		}
 		if len(events) == 0 {
-			return nil, parsers.ErrDropped
+			return nil, nil, parsers.ErrDropped
 		}
-		return events, nil
+		return events, at, nil
 	}
 	var ev ocsf.Event
 	if visit != nil {
@@ -268,9 +287,9 @@ func (r *runner) parse(line string, received time.Time, visit func(string)) (eve
 		ev, err = r.program.Parse(r.ctx, in)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []ocsf.Event{ev}, nil
+	return []ocsf.Event{ev}, []int{0}, nil
 }
 
 // classOf trả lớp đầu tiên khác "chưa có lớp" trong các sự kiện của một dòng, hay ocsf.ClassBase khi cả dòng là lớp 0.
@@ -394,6 +413,51 @@ func checkTimes(g *Result, results []parsed) {
 	}
 }
 
+// checkDeviceTime là phần của cổng 3 và 4 cho ca lớp 0 đặt time (ADR-0065). time là thứ duy nhất ca đó ghi, nên mọi mẫu
+// của nó phải nêu time (cổng 3, so đúng hay sai do checkExpected), và mỗi ca phải có ít nhất một mẫu mà giờ nêu khác giờ
+// nhận giả (cổng 4): giờ 0 nghĩa là parser không đọc được giờ nào và Normalizer sẽ lấy giờ nhận, nên cũng không tính.
+// Cổng không phân biệt giờ do set đọc với giờ của header syslog; mẫu của parser đi kèm chốt điều đó bằng cách viết hai
+// giờ khác nhau.
+func checkDeviceTime(stated, origin *Result, results []parsed) {
+	shown := map[string]bool{} // nhánh ca → có mẫu cho thấy giờ đọc từ dòng
+	var cases []string         // các ca đã thấy, theo thứ tự mẫu, để lời báo ổn định
+	for _, p := range results {
+		if p.timed == "" {
+			continue
+		}
+		if _, seen := shown[p.timed]; !seen {
+			shown[p.timed], cases = false, append(cases, p.timed)
+		}
+		want, ok := p.want["time"]
+		if !ok {
+			stated.fail("%s: this case sets time, so the sample must state it", p.label())
+			continue
+		}
+		if at, ok := millis(want); ok && at != 0 && at != p.sample.ReceivedAt.UnixMilli() {
+			shown[p.timed] = true
+		}
+	}
+	for _, c := range cases {
+		if !shown[c] {
+			origin.fail("%s sets time, but no sample states a time other than the receive time, so it is not seen to come from the line", c)
+		}
+	}
+}
+
+// millis đổi giá trị time mà mẫu nêu (chữ RFC 3339 hay số mili giây) sang mili giây epoch; ok là false khi không đổi
+// được, và checkExpected đã báo lỗi đó.
+func millis(v any) (int64, bool) {
+	switch t := v.(type) {
+	case string:
+		at, err := time.Parse(time.RFC3339Nano, t)
+		return at.UnixMilli(), err == nil
+	case json.Number:
+		n, err := t.Int64()
+		return n, err == nil
+	}
+	return 0, false
+}
+
 // classFields là các trường mà một dòng đổi khi nó từ "chưa có lớp" thành có lớp.
 var classFields = []string{"class_uid", "category_uid", "activity_id", "type_uid", "severity_id"}
 
@@ -414,7 +478,7 @@ func (r *runner) checkPrevious(g *Result, previous []byte) {
 		if s.Dropped {
 			continue // bản mới giữ lại dòng từng bỏ thì không mất gì
 		}
-		events, err := r.parse(s.Line, s.ReceivedAt, nil)
+		events, _, err := r.parse(s.Line, s.ReceivedAt, nil)
 		if err != nil {
 			g.fail("old sample %d: not read any more: %v", i+1, err)
 			continue

@@ -139,7 +139,7 @@ func (r *runner) changed(g *Result, p parsed, spans []span, change map[netip.Add
 // rerun chạy lại dòng line, là dòng của p đã bị đổi vài giá trị, và trả đúng sự kiện đứng ở chỗ của p. Số sự kiện khác
 // đi là lỗi, vì khi đó không biết cái nào ứng với cái nào.
 func (r *runner) rerun(line string, p parsed) (map[string]any, error) {
-	events, err := r.parse(line, p.sample.ReceivedAt, nil)
+	events, _, err := r.parse(line, p.sample.ReceivedAt, nil)
 	switch {
 	case err != nil:
 		return nil, err

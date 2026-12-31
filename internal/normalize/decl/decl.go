@@ -159,7 +159,7 @@ func (p *Program) Trace(_ context.Context, in parsers.Input, visit func(branch s
 
 // Parse đọc header syslog rồi thử các ca theo thứ tự trong tệp; ca đầu khớp thì dừng. Dòng không có header nào được coi
 // là MSG trần, vì bộ chuyển log đọc journald chỉ gửi phần thông điệp. Ca khớp là lớp 0 thì trả phần header làm Base Event
-// và không có lỗi. Không ca nào khớp, hay một giá trị không đổi được, thì trả parsers.ErrSyntax kèm phần header đã đọc để
+// và không có lỗi; ca đó đặt time thì giờ của dòng thay giờ header (ADR-0065). Không ca nào khớp, hay một giá trị không đổi được, thì trả parsers.ErrSyntax kèm phần header đã đọc để
 // Base Event còn máy và giờ.
 func (p *Program) Parse(_ context.Context, in parsers.Input) (ocsf.Event, error) {
 	return p.parse(in, nil)
@@ -196,7 +196,7 @@ func (p *Program) parse(in parsers.Input, visit func(string)) (ocsf.Event, error
 	case err != nil:
 		return syslog.BaseEvent(m), err
 	case c.class == ocsf.ClassBase:
-		return syslog.BaseEvent(m), nil
+		return withDeviceTime(syslog.BaseEvent(m), ev.Time), nil
 	}
 	return ev, nil
 }
@@ -255,7 +255,7 @@ func (p *Program) parseWindows(in parsers.Input, visit func(string)) (ocsf.Event
 	case err != nil:
 		return windowsBase(w), err
 	case c.class == ocsf.ClassBase:
-		return windowsBase(w), nil
+		return withDeviceTime(windowsBase(w), ev.Time), nil
 	}
 	for _, field := range w.Fields {
 		if !c.consumed[field.Name] {
@@ -311,8 +311,8 @@ func (p *Program) release(f *frame) {
 }
 
 // apply thử các ca theo thứ tự trong tệp và dựng sự kiện của ca đầu khớp. c là nil khi không ca nào khớp. Lỗi là
-// ErrDropped, ErrSampled, hay một giá trị không đổi được sang kiểu của trường. Ca lớp 0 khớp thì ev rỗng: người gọi dựng
-// Base Event từ phần bộ đọc đã đọc.
+// ErrDropped, ErrSampled, hay một giá trị không đổi được sang kiểu của trường. Ca lớp 0 khớp thì ev chỉ mang time khi ca
+// đặt nó (ADR-0065), còn lại rỗng: người gọi dựng Base Event từ phần bộ đọc đã đọc rồi đặt giờ đó bằng withDeviceTime.
 func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Event, err error) {
 	for i := range p.cases {
 		c = &p.cases[i]
@@ -329,7 +329,8 @@ func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Eve
 			return c, ev, parsers.ErrSampled
 		}
 		if c.class == ocsf.ClassBase {
-			return c, ev, nil
+			// Bước duy nhất mà ca lớp 0 có thể mang là time; không có thì ev.Time là 0, tức giữ giờ header.
+			return c, ev, c.run(f, &ev)
 		}
 		activity := c.activity
 		if c.byMethod {
@@ -345,14 +346,42 @@ func (p *Program) apply(f *frame, in parsers.Input) (c *caseProgram, ev ocsf.Eve
 			TypeUID:     ocsf.TypeUID(c.class, activity),
 			Time:        parsers.UnixMilli(f.time),
 		}
-		for _, s := range c.steps {
-			if err := s(f, &ev); err != nil {
-				return c, ev, err
-			}
-		}
-		return c, ev, nil
+		return c, ev, c.run(f, &ev)
 	}
 	return nil, ev, nil
+}
+
+// run chạy các bước ghi của ca lên ev theo thứ tự trong tệp và dừng ở lỗi đổi kiểu đầu tiên: khi đó ev dở dang và
+// người gọi bỏ nó, lấy Base Event.
+func (c *caseProgram) run(f *frame, ev *ocsf.Event) error {
+	for _, s := range c.steps {
+		if err := s(f, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withDeviceTime đặt giờ thiết bị at (mili giây epoch) lên Base Event của một ca lớp 0 (ADR-0065); at bằng 0 nghĩa là
+// ca không đặt time, hay trường của nó vắng hay rỗng, nên giờ header được giữ. Giờ này vẫn đi qua hàng rào T-28 của
+// Normalizer như mọi giờ khác trong log.
+func withDeviceTime(base ocsf.Event, at int64) ocsf.Event {
+	if at != 0 {
+		base.Time = at
+	}
+	return base
+}
+
+// CaseOf cho cổng kiểm biết branch (tên như Branches) có phải nhánh của một ca không, và ca đó có phải ca lớp 0 đặt
+// time không (ADR-0065): cổng đòi mẫu của ca như vậy nêu time, vì đó là thứ duy nhất ca ghi. Nhánh của bảng map hay của
+// mask trả ok là false. Thuần, dùng được từ nhiều goroutine.
+func (p *Program) CaseOf(branch string) (deviceTime, ok bool) {
+	for i := range p.cases {
+		if c := &p.cases[i]; c.branch == branch {
+			return c.class == ocsf.ClassBase && len(c.steps) > 0, true
+		}
+	}
+	return false, false
 }
 
 // matches xét mọi điều kiện của ca; tất cả đúng thì mới chép các nhóm regex ra ô, để một ca khớp nửa chừng không đổi gì

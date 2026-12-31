@@ -313,6 +313,7 @@ func (p *Program) parseChain(in parsers.Input, visit func(string)) (ocsf.Event, 
 
 // finish chọn ca cho các trường đã đọc và dựng sự kiện; dùng cho một dòng và cho từng phần tử được tách. Trường nào ca
 // không đọc thì vào unmapped đúng tên của nó; ca lớp 0 hay không ca nào khớp thì mọi trường vào unmapped của Base Event.
+// Ca lớp 0 đặt time (ADR-0065) thì Base Event mang giờ đó, còn trường giờ vẫn nằm ở unmapped.
 func (p *Program) finish(f *frame, in parsers.Input, l line) (ocsf.Event, error) {
 	f.time = l.header.Time
 	f.fields.Each(func(field parsers.Field) {
@@ -329,7 +330,7 @@ func (p *Program) finish(f *frame, in parsers.Input, l line) (ocsf.Event, error)
 	case err != nil:
 		return chainBase(l, &f.fields), err
 	case c.class == ocsf.ClassBase:
-		return chainBase(l, &f.fields), nil
+		return withDeviceTime(chainBase(l, &f.fields), ev.Time), nil
 	}
 	for _, field := range f.fields.All() {
 		if !c.consumed[field.Name] {

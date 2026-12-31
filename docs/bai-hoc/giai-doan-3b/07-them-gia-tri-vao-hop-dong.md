@@ -28,16 +28,17 @@ Dòng syslog:
     class: 0
 ```
 
-Lúc nạp, `compiler.classlessCase` (`decl/compile.go`) biên dịch ca này. Nó chỉ nhận `name`, `when`, `class`:
+Lúc nạp, `compiler.classlessCase` (`decl/compile.go`) biên dịch ca này. Nó chỉ nhận `name`, `when`, `class` (và `keeps`, rồi từ [ADR-0065](../../adr/0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md) thêm `set` chỉ có `time`, xem [bài 40b](40b-gio-cua-thiet-bi.md)):
 
 ```go
-for _, key := range []string{"activity", "set", "sample"} { // ca ket-noi không có khoá nào trong ba
+for _, key := range []string{"activity", "sample"} {       // ca ket-noi không có khoá nào trong hai
 	if m[key] != nil {
 		return at(m[key], "case %q has class 0 (read, but no class yet), so it cannot have %q", cp.name, key)
 	}
 }
 if m["when"] == nil { /* … */ }                             // có when
-_, err := c.condition(m["when"], cp)                        // dịch regex thành hàm so
+groups, err := c.condition(m["when"], cp)                   // dịch regex thành hàm so, trả tên các nhóm
+if err := c.deviceTime(m["set"], cp, groups); /* … */       // ket-noi không có set: không thêm bước nào
 ```
 
 **Bước 2: chọn ca.** `Program.parse` (`decl/decl.go`) đọc header syslog, được `host = "web-01"`, `app = "sshd"`, `msg = "Connection closed by 10.0.1.5 port 51514"`, rồi gọi `apply`:
@@ -50,7 +51,7 @@ for i := range p.cases {             // xac-thuc, hong-ten-co-dau-cach, sai-ten-
 	}
 	// … drop, sample: không có ở ca này
 	if c.class == ocsf.ClassBase {    // ket-noi khớp, ClassBase == 0 → vào nhánh này
-		return c, ev, nil             // ev còn rỗng: không set trường nào
+		return c, ev, c.run(f, &ev)   // không có bước nào: ev còn rỗng, lỗi nil
 	}
 	// … dựng sự kiện có lớp (đăng nhập đi đường này)
 }
@@ -69,7 +70,7 @@ case errors.Is(err, parsers.ErrDropped), errors.Is(err, parsers.ErrSampled):
 case err != nil:
 	return syslog.BaseEvent(m), err
 case c.class == ocsf.ClassBase: // đúng nhánh này
-	return syslog.BaseEvent(m), nil
+	return withDeviceTime(syslog.BaseEvent(m), ev.Time), nil // ev.Time = 0 → giữ giờ header
 }
 ```
 

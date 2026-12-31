@@ -8,6 +8,8 @@
 
 **Thay đổi 31/12/2026 (ticket 50):** mục 3.10: việc `idle-rules` thêm điều kiện của kho luật; đường `GET /v1/todo` theo ADR-0066 (chấp nhận cùng ngày, ddevtk).
 
+**Thay đổi 31/12/2026 (ADR-0065, trả TD-106):** mục 3.1, 3.2 và 12: ca lớp 0 của `cef`, `leef`, `fortigate`, `suricata`, `auditd` mang giờ của thiết bị ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.12).
+
 **Thay đổi 30/12/2026 (LLD 14, ticket 57):** mục 3.3, 3.4 thêm CloudTrail, Kubernetes audit và nguồn qua thẳng đọc JSON.
 
 **Thay đổi 30/12/2026 (ticket 46):** mục 3.6, 4.1, 5, 9 và 12 viết theo mã; thêm ADR-0067 (chấp nhận cùng ngày, ddevtk).
@@ -161,7 +163,7 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 - Mẫu thô của luật: `match` cần ít nhất một con khớp bộ lọc và mọi con khớp mang đủ thực thể; `no_match` cần không con nào khớp.
 - Trang thử parser hiện tối đa 20 con của một dòng.
 
-**Parser CEF, LEEF:** ca có `dst` ra lớp 4001; còn lại lớp 0. Dòng chỉ có `src` (hay `dhost`) ở lại lớp 0: OCSF đòi `dst_endpoint` cho 4001 và cổng 3 của ADR-0032 kiểm điều đó. `severity` 0 tới 3 thành `severity_id` 2, 4 tới 6 thành 3, 7 và 8 thành 4, 9 và 10 thành 5. `act` ở `unmapped.act`.
+**Parser CEF, LEEF:** ca có `dst` ra lớp 4001; còn lại lớp 0. Dòng chỉ có `src` (hay `dhost`) ở lại lớp 0: OCSF đòi `dst_endpoint` cho 4001 và cổng 3 của ADR-0032 kiểm điều đó. `severity` 0 tới 3 thành `severity_id` 2, 4 tới 6 thành 3, 7 và 8 thành 4, 9 và 10 thành 5. `act` ở `unmapped.act`. Cả hai ca lấy giờ từ `rt` (CEF), `devTime` (LEEF), ADR-0065; `cef`, `leef` lên 1.1.0.
 
 ### 3.2 Parser thiết bị, DNS, DHCP, auditd, PowerShell, System (ticket 40 tới 42)
 
@@ -181,14 +183,14 @@ Giữa hai khúc, `Service` còn đợi `events.norm` còn chỗ (cùng ngưỡn
 - *FortiGate.* Dạng mặc định thường không có header, chỉ `<PRI>date=…`; qua bộ chuyển log thì có thêm giờ và địa chỉ mà không đúng RFC 3164, nên `kv` đọc cả dòng. Giờ lấy `eventtime` trước: là số epoch (giây hay nano, tuỳ bản FortiOS), còn giờ header RFC 3164 thiếu năm và múi giờ. Đổi so với bản đầu của LLD (header trước).
 - *pfSense.* Gói `syslog` nhận thêm "giờ `tên[pid]:`" không có tên máy, không cần tuỳ chọn: tên máy không chứa `[` nên không nhập nhằng, và trước đó dòng như vậy là lỗi (`syslog3164` lên 1.2.0). Chín cột đầu có tên, phần sau theo vị trí (`c10`, …) vì đổi theo phiên bản IP. Ca lớp 0 chỉ nhận chương trình của pfSense; với chúng `csv` cắt thông điệp thành `unmapped.rulenr`, `c2`, …
 - *Suricata.* Suricata 7 ghi `dns.rrname`; Suricata 8 (version 3) ghi mảng `dns.queries`, đọc tên đầu tiên bằng `regex` trên chuỗi JSON của mảng, và bản trả lời có `src_ip` là máy chủ DNS nên hai đầu được đảo ([ghi chú đổi dạng DNS của Suricata 8](https://docs.suricata.io/en/suricata-8.0.2/upgrade/8.0-dns-logging-changes.html)).
-- Sự kiện lớp 0 không ghi được giờ riêng (ADR-0050): cảnh báo IDS và log UTM không có header syslog mang giờ nhận (TD-106).
+- Ca lớp 0 đặt `time` (ADR-0065): cảnh báo IDS, các sự kiện EVE khác (`tls`, `http`, …) và log UTM của FortiGate mang `timestamp`, `eventtime`; `suricata`, `fortigate` lên 1.1.0. Trước đó chúng mang giờ header, không có header thì giờ nhận (TD-106).
 
 **DNS, DHCP, auditd** (ticket 41). BIND, dnsmasq và ISC dhcpd đã thử với dòng thật của bản 9.20, 2.91, 4.4.3; auditd chỉ có dòng viết tay (TD-114).
 
 - *BIND.* Đọc cả syslog lẫn dòng của tệp log named (giờ lấy từ dòng). Truy vấn là activity 1, `query failed` là activity 2; truy vấn bị từ chối, chép vùng (`AXFR`, `IXFR`) và chép vùng hỏng là activity 1 với `status_id`. named không ghi dòng cho câu trả lời bình thường.
 - *dnsmasq.* Câu hỏi là activity 1, câu trả lời (`reply`, `cached`, `config`, tệp hosts) là activity 2 với `unmapped.answer`. `forwarded` là chính câu hỏi đó đi tiếp, trả lời tra ngược (tên là địa chỉ) và `reply error` không nêu tên: cả ba là lớp 0. Chỉ `log-queries=extra` cho dòng trả lời biết máy hỏi.
 - *DHCP.* `activity_id` theo OCSF: 1 Discover, 2 Offer, 3 Request, 4 Decline, 5 Ack, 6 Nak, 7 Release, 8 Inform. `src_endpoint` là máy xin địa chỉ, MAC ở `unmapped.mac`. Dòng của `dhclient` (phía máy khách) không đọc.
-- *auditd.* `USER_AUTH`, `USER_LOGIN` có `res` thành 3002: tên người từ `acct`, không có thì từ `ID` của phần diễn giải. Đăng nhập được mà bản `RAW` chỉ có `id=` thì ở lại lớp 0. Mọi trường của dòng ở `unmapped` với đúng tên auditd đặt. Một lần đăng nhập SSH sinh cả hai loại bản ghi nên bị đếm hai lần (TD-115).
+- *auditd.* `USER_AUTH`, `USER_LOGIN` có `res` thành 3002: tên người từ `acct`, không có thì từ `ID` của phần diễn giải. Đăng nhập được mà bản `RAW` chỉ có `id=` thì ở lại lớp 0. Mọi trường của dòng ở `unmapped` với đúng tên auditd đặt. Một lần đăng nhập SSH sinh cả hai loại bản ghi nên bị đếm hai lần (TD-115). Bản ghi lớp 0 mang giây của `audit(…)` (ADR-0065, `auditd` 1.1.0), nên `EXECVE`, `PATH` đứng cùng giờ với đăng nhập.
 
 **Kênh PowerShell và System.** `windows` 1.2.0 `include` cả hai, nên nguồn máy Windows vẫn khai một parser; hai ca chỉ nhận đúng kênh (và, với `Operational`, đúng bên phát), như mọi ca lớp 0 của Windows ([LLD 11](11-noi-dung-va-cai-dat.md) mục 3.10).
 
@@ -707,7 +709,7 @@ Cây xanh sau mỗi ticket: mọi thay đổi chỉ thêm, trừ việc xoá scr
 - Luật "qua thẳng" của kênh Windows chưa được kiểm tên trường bằng máy. Một tên sai thì luật vẫn dịch được và không bao giờ kêu; bảng tên có dấu cách của `windefend` là chỗ đã gặp.
 - Bản SigmaHQ đã ghim có một luật 295 KB (`driver_load_win_vuln_drivers.yml`), quá trần 64 KiB một mục của mục 5. Chốt ngày 30/12/2026: bỏ riêng mục đó kèm lý do và giữ trần; nâng trần không cứu được vì câu dịch ra cũng vượt trần 8 KiB của một câu. Cái mất: kho đi kèm không có luật bắt driver dễ bị lợi dụng theo băm; muốn có thì phải viết luật tra bảng.
 - Parser Windows chưa thử trên máy Windows thật (TD-79); số 4688 là đổi từ mẫu Sysmon.
-- FortiGate, pfSense, Suricata, CEF, LEEF chưa thử với thiết bị thật (TD-105); sự kiện lớp 0 không mang giờ thiết bị (TD-106).
+- FortiGate, pfSense, Suricata, CEF, LEEF chưa thử với thiết bị thật (TD-105).
 - Bộ dịch không có bộ tham chiếu để so.
 
 ## 12. Cần ddevtk xem

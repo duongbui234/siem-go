@@ -92,6 +92,30 @@ var masking = strings.Replace(good, "cases:\n", "mask: ['user=(\\S+) ']\ncases:\
 
 var maskedSamples = strings.NewReplacer(`"user.name":"an"`, `"user.name":"***"`, `"user.name":"binh"`, `"user.name":"***"`).Replace(goodSamples)
 
+// timed là good thêm một ca lớp 0 đặt time (ADR-0065): giờ viết trong dòng "closed <giờ> …" thay giờ header, và
+// timedSample là mẫu của nó, với giờ dòng khác cả giờ header lẫn giờ nhận giả.
+var timed = strings.Replace(good, "core:", `  - name: closed
+    when: {field: msg, regex: '^closed (?P<at>\S+) '}
+    class: 0
+    set:
+      time: {from: at, as: time}
+core:`, 1)
+
+const timedSample = `{"line":"<86>Dec  3 12:00:00 web-01 app[1]: closed 2026-12-03T09:00:00Z user=an","event":{"class_uid":0,"time":"2026-12-03T09:00:00Z","device.hostname":"web-01"}}
+`
+
+// timedSplit là splitting thêm một ca lớp 0 đặt time: phần tử "seen" đứng sau phần tử bị drop, để cổng phải ghép đúng
+// sự kiện với ca đã nhận nó.
+var timedSplit = strings.Replace(splitting, "core:", `  - name: seen
+    when: {field: kq, eq: seen}
+    class: 0
+    set:
+      time: {from: at, as: time}
+core:`, 1)
+
+const timedSplitSamples = splitSamples + `{"line":"{\"records\":[{\"kq\":\"ping\"},{\"kq\":\"seen\",\"at\":\"2026-12-03T09:00:00Z\"},{\"kq\":\"ok\",\"at\":\"2026-12-03T09:05:00Z\",\"user\":\"an\",\"src\":\"10.0.0.1\"}]}","events":[{"class_uid":0,"time":"2026-12-03T09:00:00Z"},{"class_uid":3002,"activity_id":1,"user.name":"an"}]}
+`
+
 // splitting là một parser tách mảng records: mỗi phần tử là một lần đăng nhập, phần tử ping bị drop. splitSamples là
 // hai dòng, dòng đầu ra hai sự kiện (và một phần tử bị drop), dòng sau ra một.
 const splitting = `id: demo-split
@@ -178,6 +202,23 @@ func TestGates_EachCatches(t *testing.T) {
 		{
 			name: "thêm split_array: không con nào ra đúng", source: splitting, samples: splitSamples,
 			old: fmt.Sprintf(wholeArray, "khac"), want: []int{6}, message: `old sample 1: user.name = "chi", want "khac"`,
+		},
+		{name: "ca lớp 0 đặt giờ: đúng", source: timed, samples: goodSamples + timedSample},
+		{
+			name: "ca lớp 0 đặt giờ: mẫu không nêu time", source: timed,
+			samples: goodSamples + strings.Replace(timedSample, `"time":"2026-12-03T09:00:00Z",`, "", 1),
+			want:    []int{3, 4}, message: "this case sets time, so the sample must state it",
+		},
+		{
+			name: "ca lớp 0 đặt giờ: chỉ có mẫu mang giờ nhận giả", source: timed,
+			samples: goodSamples + strings.NewReplacer("2026-12-03T09:00:00Z", "2026-12-31T23:59:59Z").Replace(timedSample),
+			want:    []int{4}, message: `case "closed" sets time, but no sample states a time other than the receive time`,
+		},
+		{name: "ca lớp 0 đặt giờ ở mảng, sau phần tử bị drop", source: timedSplit, samples: timedSplitSamples},
+		{
+			name: "ca lớp 0 đặt giờ ở mảng: phần tử đó không nêu time", source: timedSplit,
+			samples: strings.Replace(timedSplitSamples, `{"class_uid":0,"time":"2026-12-03T09:00:00Z"}`, `{"class_uid":0}`, 1),
+			want:    []int{3, 4}, message: "sample 3 event 1: this case sets time",
 		},
 		{
 			name: "tệp không biên dịch được", source: "id: demo\n", samples: goodSamples,

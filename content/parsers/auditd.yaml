@@ -7,8 +7,8 @@
 # unmapped.msg="audit(1767064800.123:456):".
 #
 # USER_LOGIN và USER_AUTH thành Authentication 3002; mọi dòng khác là "đọc được, chưa có lớp". Mọi trường của dòng ở
-# unmapped với đúng tên auditd đặt (unmapped.type, unmapped.exe, unmapped.a0, unmapped.key, …). Lớp chưa có nên dòng đó
-# mang giờ nhận hay giờ của header syslog, không phải giờ trong "audit(…)" (TD-106).
+# unmapped với đúng tên auditd đặt (unmapped.type, unmapped.exe, unmapped.a0, unmapped.key, …). Cả hai loại mang giờ của
+# "audit(giây:số)" (ADR-0065), nên EXECVE, PATH đứng cùng giờ với đăng nhập ngay trước chúng.
 #
 # Một lần đăng nhập SSH sinh cả USER_AUTH lẫn USER_LOGIN, nên luật đếm đăng nhập hỏng đếm một lần thử thành hai (TD-115).
 # Dùng log_format = ENRICHED (mặc định của bản đóng gói thường gặp): đăng nhập được của USER_LOGIN chỉ có tên người trong phần diễn giải;
@@ -16,7 +16,7 @@
 # giữ nguyên dạng hex ở đây. SADDR của bản ENRICHED ("SADDR={ saddr_fam=inet laddr=… }") không có nháy, nên tách thành
 # unmapped.saddr_fam, unmapped.laddr, unmapped.lport.
 id: auditd
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 # Bộ kv thứ hai đọc phần msg='…' của các dòng từ chương trình người dùng; nó mang tên msg_2 vì "msg=audit(…)" đứng trước.
@@ -77,8 +77,10 @@ cases:
   - name: ban-ghi
     when:
       - {field: type, exists: true}
-      - {field: msg, regex: '^audit\(\d+\.\d+:\d+\):$'}
+      - {field: msg, regex: '^audit\((?P<gio>\d+\.\d+):\d+\):$'}
     class: 0
+    set:
+      time: {from: gio, as: time}
     keeps: [type, msg, node, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, argc, name, nametype, item, inode, dev, mode, ouid, ogid,
       rdev, cwd, proctitle, saddr, arch, syscall, success, exit, items, ppid, pid, auid, uid, gid, euid, suid, fsuid, egid,
       sgid, fsgid, tty, ses, comm, exe, subj, key, op, acct, res, addr, hostname, terminal, unit, cmd, major, minor, data,

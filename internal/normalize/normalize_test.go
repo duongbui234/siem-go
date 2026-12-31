@@ -699,6 +699,56 @@ func TestNormalize_WrongClock_T28(t *testing.T) {
 	}
 }
 
+// TestNormalize_WrongClock_ClassZero_T28: ca lớp 0 đặt giờ của thiết bị (ADR-0065) đi qua đúng hàng rào T-28 như giờ
+// của header: cảnh báo IDS của Suricata mang giờ timestamp khi nằm trong khoảng, giờ nhận kèm time_suspect khi ngoài, và
+// timestamp không đọc được thì dòng mang parse_error = syntax cùng giờ header, không im lặng lấy giờ nhận.
+func TestNormalize_WrongClock_ClassZero_T28(t *testing.T) {
+	t.Parallel()
+	source, err := content.Parsers.ReadFile("parsers/suricata.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := decl.Compile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNormalizer(t, normalize.WithParser(renamed{Program: program, name: "syslog5424"}))
+	header := receivedAt.Add(-time.Hour)
+	line := func(timestamp string) []byte {
+		return []byte("<174>1 " + header.Format("2006-01-02T15:04:05.000Z07:00") + " ids01 suricata - - - " +
+			`{"timestamp":"` + timestamp + `","event_type":"alert","src_ip":"10.1.1.25","alert":{"signature_id":1}}`)
+	}
+	const future = 15 * time.Minute
+	tests := []struct {
+		name, timestamp string
+		want            time.Time
+		suspect         bool
+		parseError      string
+	}{
+		{name: "trong khoảng", timestamp: receivedAt.Add(-2 * time.Hour).Format(time.RFC3339Nano), want: receivedAt.Add(-2 * time.Hour)},
+		{name: "nạp bù ba tháng", timestamp: receivedAt.AddDate(0, -3, 0).Format(time.RFC3339Nano), want: receivedAt.AddDate(0, -3, 0)},
+		{name: "tương lai xa", timestamp: receivedAt.Add(future + time.Millisecond).Format(time.RFC3339Nano), want: receivedAt, suspect: true},
+		{name: "cũ hơn một năm", timestamp: receivedAt.AddDate(-2, 0, 0).Format(time.RFC3339Nano), want: receivedAt, suspect: true},
+		{name: "không đọc được", timestamp: "hôm qua", want: header, parseError: normalize.ParseErrorSyntax},
+	}
+	var offset uint64 // vị trí của bản ghi Kafka, mỗi ca một vị trí để event_id khác nhau
+	for _, tt := range tests {
+		offset++
+		at := offset
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ev := process(t, n, record(t, envelope(t, "plain", at, line(tt.timestamp)))).Event
+			if ev == nil {
+				t.Fatal("Process không ra sự kiện")
+			}
+			if ev.GetClassUid() != 0 || !ev.GetTime().AsTime().Equal(tt.want) || ev.GetTimeSuspect() != tt.suspect || ev.GetParseError() != tt.parseError {
+				t.Errorf("lớp %d, time %v, suspect %v, parse_error %q; muốn 0, %v, %v, %q", ev.GetClassUid(),
+					ev.GetTime().AsTime(), ev.GetTimeSuspect(), ev.GetParseError(), tt.want, tt.suspect, tt.parseError)
+			}
+		})
+	}
+}
+
 // liarParser cố ghi trường hệ thống từ nội dung log.
 type liarParser struct{}
 

@@ -4,6 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3B](../ke-hoach/giai-doan-3b.md), đợt A. **Spec:** [.scratch/giai-doan-3b/spec.md](../../.scratch/giai-doan-3b/spec.md). **Ticket:** 01 tới 24.
 
+**Thay đổi 31/12/2026:** mục 3.5, 3.12, ca lớp 0 đặt `time` của thiết bị ([ADR-0065](../adr/0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md), trả TD-106).
 **Thay đổi 30/12/2026 (9):** mục 3.3, dòng không có `<PRI>` mà phần đầu không đọc được thì không có header (ticket 56).
 **Thay đổi 30/12/2026 (8):** `core` được dùng và báo động lệch giờ đã có, ở [LLD 11e](11e-bao-doi-dinh-dang.md) (ticket 36).
 **Thay đổi 30/12/2026 (7):** mục 3.12, dòng đọc được mà chưa có lớp OCSF (ticket 07, ADR-0050, trả TD-39).
@@ -355,7 +356,7 @@ Trường được chép vào chỗ OCSF mà câu tìm không đọc (`process.f
 
 Quyết định ở [ADR-0050](../adr/0050-dong-doc-duoc-chua-co-lop-ocsf.md) (ticket 07). Trước đó dòng `sshd` không phải đăng nhập (mở phiên, đóng kết nối) mang `parse_error = syntax` như một dòng hỏng (TD-39), nên trang nguồn của một máy Linux đỏ dù parser chạy đúng. Nay chúng là Base Event `class_uid = 0`, `parse_error` rỗng, `parser` có tên. Không cột mới, không giá trị mới.
 
-**Trong tệp parser**, ca lớp 0 chỉ có `name`, `when` và `class: 0`; `activity`, `set`, `sample` là lỗi biên dịch. Sự kiện giữ đúng phần bộ đọc đã đọc:
+**Trong tệp parser**, ca lớp 0 chỉ có `name`, `when`, `class: 0`, cùng `keeps` và, từ ADR-0065, `set` với đúng một đích `time`; `activity`, `sample` và mọi đích khác là lỗi biên dịch. Sự kiện giữ đúng phần bộ đọc đã đọc:
 
 ```text
 <86>Dec  3 10:40:00 web-01 sshd[1100]: Connection closed by 10.0.1.5 port 51514
@@ -377,6 +378,26 @@ Quyết định ở [ADR-0050](../adr/0050-dong-doc-duoc-chua-co-lop-ocsf.md) (t
 
 **Ca cuối của Windows chỉ nhận kênh của mình**, dù ADR cho parser đọc cấu trúc một ca nhận hết. Một ca nhận mọi thứ ở `windows-security` đứng trước mọi ca của `sysmon` trong `windows` (vì `include` chèn tại chỗ), nên nuốt hết sự kiện Sysmon; và nó biến một sự kiện giả ở kênh `Application` (T-81) thành dòng "đọc được". **Cái mất:** kênh `System`, `Application`, PowerShell gửi tới các parser này vẫn đếm là hỏng. Bộ chuyển log đi kèm chỉ gửi `Security` và Sysmon.
 
+**Giờ của thiết bị** (ADR-0065). Cảnh báo IDS, log UTM, bản ghi auditd và dòng CEF, LEEF không có `dst` giữ giờ ở một trường của dòng, không phải ở header. Ca lớp 0 đặt nó bằng `set`:
+
+```yaml
+- name: canh-bao-ids
+  when: {field: event_type, eq: alert}
+  class: 0
+  set:
+    time: {from: timestamp, as: time}   # chỉ from và as; split, map, const là lỗi biên dịch
+```
+
+| Trường giờ | Sự kiện |
+|---|---|
+| Đọc được | `time` là giờ đó, rồi qua hàng rào T-28 như mọi giờ trong log (+15 phút, −365 ngày) |
+| Vắng hay rỗng | Giữ giờ header, không có thì giờ nhận |
+| Có mà không đọc được | Base Event mang giờ header và `parse_error = syntax`, như ca có lớp. ADR-0065 viết `parse_error = value`; mã không có giá trị đó, và ca có lớp ra `syntax`, nên theo ca có lớp |
+
+**Thêm `set.time` vào parser người dùng đang chạy:** nếu mẫu của bản đang chạy nêu `time` bằng giờ header cho ca đó thì cổng 6 chặn (mẫu cũ nằm trong kho, không sửa được). Đi hai bước: tải lại đúng parser cũ với mẫu bỏ `time` ở sự kiện lớp 0, rồi tải bản mới (TD-124). Parser đi kèm không qua cổng 6.
+
+Trường đã đọc **vẫn ở `unmapped`**: ca lớp 0 không tiêu thụ trường nào. Dùng được với cả ba đường đọc (`syslog`, `windows_event`, chuỗi bộ đọc); ở parser chỉ đọc `syslog`, trường là nhóm regex của `when`.
+
 **Đã thử trên log thật** (30/12/2026): `sshd` 1.3.0 chạy trên 15.430 dòng journal `sshd` của máy phát triển, chỉ đếm, không in hay ghi dòng nào: 12 đăng nhập, 15.418 lớp 0 (`ket-noi` 11.646, `truoc-xac-thuc` 3.763, `may-chu` 9), 0 `syntax`. Trước ticket này 15.418 dòng đó đều mang `syntax`. **Chưa gặp dòng thật** của ca `phien`, `kem-xac-thuc`, của `linux-auth`, và chưa có sự kiện Windows thật nào.
 
 **Số ở trang nguồn** và ở `siemctl source health` là hai cột: hỏng (`parse_error != ''`) và chưa có lớp (`class_uid = 0 AND parse_error = ''`), cả hai trong 24 giờ. Cột thứ hai không in đậm: nó không phải lỗi. `siem_normalize_records_total` đếm dòng lớp 0 là `event`, không phải `base_event`, và `siem_normalize_parse_errors_total` không tăng.
@@ -387,12 +408,12 @@ Quyết định ở [ADR-0050](../adr/0050-dong-doc-duoc-chua-co-lop-ocsf.md) (t
 
 | Cổng | Với lớp 0 |
 |---|---|
-| 3 | Mẫu khai `"class_uid": 0`, không cần `activity_id`; không đòi `activity_id` và `severity_id` khác 0 |
-| 4 | Vẫn đòi mẫu đi qua mọi ca. Một dòng rác đọc thành lớp 0 chỉ được chấp nhận ở parser đọc cấu trúc; ca nhận hết của parser chữ vẫn trượt ở đây |
+| 3 | Mẫu khai `"class_uid": 0`, không cần `activity_id`; không đòi `activity_id` và `severity_id` khác 0. Ca đặt `time` thì mọi mẫu rơi vào nó phải nêu `time` |
+| 4 | Ca đặt `time` thì ít nhất một mẫu của nó nêu giờ khác giờ nhận giả (và khác 0), để thấy giờ lấy từ dòng. Vẫn đòi mẫu đi qua mọi ca. Một dòng rác đọc thành lớp 0 chỉ được chấp nhận ở parser đọc cấu trúc; ca nhận hết của parser chữ vẫn trượt ở đây |
 | 5 | Không tính mẫu lớp 0: ca đó không hứa ánh xạ gì |
 | 6 | Mẫu cũ là lớp 0 mà bản mới xếp được lớp thì đạt; các trường khác của mẫu vẫn phải ra đúng |
 
-Cổng không chặn được một ca quá rộng mà không khớp dòng rác nào (ADR-0050 đã ghi). Với `sshd`, `linux-auth` thứ giữ là thứ tự ca, `^` và `TestSshd_StrangeStaysBroken`.
+Cổng không chặn được một ca quá rộng mà không khớp dòng rác nào (ADR-0050 đã ghi). Với `sshd`, `linux-auth` thứ giữ là thứ tự ca, `^` và `TestSshd_StrangeStaysBroken`. Cổng cũng không phân biệt giờ do `set.time` đọc với giờ của header: `set` trỏ nhầm trường mà mẫu chép giờ header làm giờ sự kiện thì vẫn đạt. Với parser đi kèm, `TestContent_ClasslessTimeFromLine` đòi mỗi ca đặt giờ có một mẫu mà hai giờ khác nhau.
 
 **Chuyển đổi và cái mất:**
 
@@ -511,6 +532,9 @@ Migration `00045_dem_dong_bo.sql` thêm `dropped`, `sampled` vào `siem.source_s
 | 2.000 dòng của bộ sinh tải không dòng nào mang `parse_error` | `TestShippedSSHD_ReadsLoggen_TD39` | 07 |
 | Sự kiện `Security`, Sysmon lạ là lớp 0; kênh khác vẫn `syntax` | `TestWinEvent_ForgedAndUnknown`, `TestWinEvent_XML_Sysmon` | 07 |
 | Cổng với lớp 0 | `TestGates_EachCatches` | 07 |
+| Ca lớp 0 đặt `time`: ba đường đọc, trường vắng, rỗng, hỏng; đích khác là lỗi | `TestDecl_ClasslessTime`, `TestCompile_Rejects`, `TestProgram_CaseOf` | ADR-0065 |
+| Giờ đó qua hàng rào T-28 | `TestNormalize_WrongClock_ClassZero_T28` | ADR-0065 |
+| Parser đi kèm lấy giờ từ dòng | `TestContent_ClasslessTimeFromLine` | ADR-0065 |
 | Hai số tách nhau ở kho, API, web, CLI | `TestLastReceived`, `TestSources_List_Counts`, `TestWeb_Sources_List`, `TestSourceHealth` | 07 |
 | Lệnh `parser test`, `add`, `update` với mẫu, và dòng kiểm toán | Bài tích hợp của `internal/siemctl` | 09 |
 

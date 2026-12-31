@@ -5,10 +5,10 @@
 # Authentication 3002; còn lại, kể cả log UTM (IPS, lọc web), là "đọc được, chưa có lớp". Trường không dùng tới nằm ở
 # unmapped.<tên của FortiGate>.
 #
-# Giờ lấy từ eventtime (số epoch, không lẫn múi giờ); không có thì giờ của header syslog. Sự kiện chưa có lớp không ghi
-# được giờ riêng (ADR-0050): dạng mặc định không có header thì mang giờ nhận.
+# Giờ lấy từ eventtime (số epoch, không lẫn múi giờ), kể cả ở sự kiện chưa có lớp (ADR-0065); không có thì giờ của
+# header syslog.
 id: fortigate
-version: 1.0.0
+version: 1.1.0
 author: siem-go
 license: MIT
 read: [syslog, kv]
@@ -54,5 +54,7 @@ cases:
   - name: chua-co-lop
     when: {field: type, exists: true}
     class: 0
+    set:
+      time: {from: eventtime, as: time}
     keeps: [date, time, devname, devid, eventtime, tz, logid, type, subtype, level, vd, logdesc, srcip, srcport, dstip, dstport, proto, action, attack, severity, msg, interface, status]
 core: [dst_endpoint.ip]
