@@ -1,0 +1,90 @@
+# Log stderr của PostgreSQL (LLD 14 mục 3.7), gửi trần hay trong header syslog, với log_line_prefix mặc định '%m [%p] ',
+# của Debian '%m [%p] %q%u@%d ', có hay không '%h ' theo sau. Cần log_connections = on để thấy đăng nhập được. Mẫu lấy từ
+# PostgreSQL 18.7 chạy trong container thử; chưa thử với máy chủ đang dùng.
+#
+# KHUYÊN DÙNG postgresql-json (log_destination = jsonlog) thay cho tệp này. PostgreSQL không thoát tên đăng nhập và tên
+# database trong log_line_prefix, nên khi prefix có %u hay %d, người CHƯA đăng nhập gửi được một tên có xuống dòng và
+# viết ra một dòng log giả (T-94). Phần đuôi neo cuối dòng của hai ca "được" và "kết nối" chặn dòng giả đăng nhập được
+# và kết nối, nhưng không chặn được một lần đăng nhập hỏng có giờ do kẻ đó chọn. Người đã đăng nhập còn viết được dòng bất
+# kỳ bằng RAISE LOG (T-92).
+#
+# Đăng nhập hỏng, được thành Authentication 3002; "connection received" thành Network Activity 4001 khi dòng có header
+# syslog (cần biết máy nhận), không thì "chưa có lớp". Mọi dòng khác là "chưa có lớp". Mỗi ca chỉ đọc một dòng: dòng tiếp
+# theo của một câu nhiều dòng mở đầu bằng tab. Tên database hay tên đăng nhập được có dấu cách thì dòng "authorized" không
+# được nhận là đăng nhập.
+id: postgresql
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  # Tên đăng nhập lấy tham lam tới dấu nháy cuối dòng: PostgreSQL không thoát nó, và với [^"]* một tên chứa '"' làm dòng
+  # hỏng lọt khỏi ca hỏng.
+  - name: dang-nhap-hong
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?) \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?:(?P<ip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|\[local\]|(?P<may>[A-Za-z0-9._-]+)) )?FATAL:  password authentication failed for user "(?P<user>.+)"$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: ts, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  # Tên lạ (có dấu cách, '@', ':' hay nháy) làm prefix không khớp: vẫn là đăng nhập hỏng, chỉ không lấy địa chỉ, vì prefix
+  # khi đó do người gửi viết một phần (T-92). .* đứng trước FATAL nhảy qua cả prefix.
+  - name: dang-nhap-hong-ten-la
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?) \[\d+\] .*FATAL:  password authentication failed for user "(?P<user>.+)"$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: ts, as: time}
+      user.name: {from: user}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  # Đuôi chỉ nhận đúng những gì máy chủ nối sau tên database: application_name, SSL, GSS. Một dòng giả nhét vào prefix
+  # không đủ 63 byte để viết cả database= và đuôi đó, còn phần đuôi thật đi sau nó thì không khớp (T-94).
+  - name: dang-nhap-duoc
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?) \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?:(?P<ip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|\[local\]|(?P<may>[A-Za-z0-9._-]+)) )?LOG:  connection authorized: user=(?P<user>\S+) database=(?P<db>\S+)(?: (?:application_name=|SSL enabled \(|GSS \().*)?$'}
+    class: 3002
+    activity: 1
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: ts, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: ip, as: ip}
+      src_endpoint.hostname: {from: may}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+      unmapped.database: {from: db}
+  # OCSF đòi dst_endpoint cho Network Activity và log không nêu máy của mình, nên chỉ dòng có header syslog mới thành lớp
+  # này; dòng trần rơi xuống dong-khac. "[local]" là kết nối qua Unix socket, không phải tên máy.
+  - name: ket-noi
+    when:
+      - {field: host, exists: true}
+      - {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?) \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+|\[local\]|[A-Za-z0-9._-]+) )?LOG:  connection received: host=(?:(?P<cip>\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)|(?P<may>[^\s\[]\S*))(?: port=(?P<cport>\d+))?$'}
+    class: 4001
+    activity: 1
+    set:
+      severity_id: {const: 1}
+      time: {from: ts, as: time}
+      src_endpoint.ip: {from: cip, as: ip}
+      src_endpoint.hostname: {from: may}
+      src_endpoint.port: {from: cport, as: port}
+      dst_endpoint.hostname: {from: host}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  - name: dong-khac
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?) \[\d+\] '}
+    class: 0
+    set:
+      time: {from: ts, as: time}
+  - name: dong-tiep
+    when: {field: msg, regex: '^\t'}
+    class: 0
+core: [user.name]

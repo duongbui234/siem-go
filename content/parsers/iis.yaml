@@ -1,0 +1,40 @@
+# Access log của IIS 10, dạng W3C với 15 cột mặc định, giờ UTC, gửi trần hay trong header syslog (LLD 14 mục 3.7). CHƯA THỬ
+# với IIS thật: tệp và mẫu viết theo tài liệu công khai của Microsoft về W3C extended log format.
+#
+# Trang IIS chọn bộ cột khác thì dòng thành Base Event (parse_error = syntax) và việc canh định dạng kêu: chép tệp này,
+# sửa regex theo dòng #Fields của trang. Các dòng chú thích "#Software", "#Fields" bị bỏ.
+#
+# Chuỗi truy vấn được nối sau đường dẫn để luật web (và cs-uri-query của Sigma) tìm ở một chỗ, như với nginx, Apache.
+# Chữ giữ đúng như IIS ghi: dấu cách trong User-Agent, Referer là "+". user.name bỏ phần miền; cả chuỗi ở unmapped.
+id: iis
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog]
+cases:
+  - name: chu-thich
+    when: {field: msg, prefix: "#"}
+    drop: true
+  - name: yeu-cau
+    when: {field: msg, regex: '^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (?P<sip>\S+) (?P<method>[A-Z]+) (?P<stem>\S+) (?:-|(?P<query>\S+)) (?P<port>\d+) (?:-|(?P<user>\S+)) (?P<cip>\S+) (?:-|(?P<ua>\S+)) (?:-|(?P<ref>\S+)) (?P<status>\d{3}) \d+ \d+ \d+\s*$'}
+    class: 4002
+    activity: {from: method, as: http_method}
+    set:
+      severity_id: {const: 1}
+      time: {from: ts, as: time_utc}
+      dst_endpoint.ip: {from: sip, as: ip}
+      dst_endpoint.port: {from: port, as: port}
+      src_endpoint.ip: {from: cip, as: ip}
+      user.name: {from: user, as: basename}
+      unmapped.cs_username: {from: user}
+      http_request.http_method: {from: method}
+      unmapped.cs_method: {from: method}
+      http_request.url.url_string: {from: stem, append: {from: query, sep: "?"}}
+      http_request.user_agent: {from: ua}
+      unmapped.cs_user_agent: {from: ua}
+      http_request.referrer: {from: ref}
+      unmapped.cs_referer: {from: ref}
+      http_response.code: {from: status, as: int}
+      device.hostname: {from: host}
+      metadata.product.name: {const: IIS}
+core: [src_endpoint.ip, http_response.code]

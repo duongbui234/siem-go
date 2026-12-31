@@ -1,0 +1,111 @@
+# Log jsonlog của PostgreSQL 15 trở lên (log_destination = jsonlog, cần logging_collector = on), một dòng một sự kiện, gửi
+# trần hay trong header syslog (LLD 14 mục 3.7). KHUYÊN DÙNG thay cho log stderr: JSON thoát ký tự xuống dòng, nên tên đăng
+# nhập hay câu SQL không viết được dòng giả (T-92, T-94), và địa chỉ máy gọi luôn có. Cần log_connections = on để thấy đăng
+# nhập được. Mẫu lấy từ PostgreSQL 18.7 chạy trong container thử; chưa thử với máy chủ đang dùng.
+#
+# Đăng nhập hỏng và được thành Authentication 3002; "connection received" thành Network Activity 4001 khi dòng có header
+# syslog (cần biết máy nhận). Mọi dòng khác là "chưa có lớp". Dòng do người dùng tự viết bằng RAISE LOG mang context
+# "PL/pgSQL function …" nên không được nhận là đăng nhập.
+id: postgresql-json
+version: 1.0.0
+author: siem-go
+license: MIT
+read: [syslog, json]
+cases:
+  # error_severity FATAL: SQL của người dùng không nâng được tới mức đó, nên câu này chỉ máy chủ viết.
+  - name: dang-nhap-hong
+    when:
+      - {field: error_severity, eq: FATAL}
+      - {field: message, prefix: 'password authentication failed for user "'}
+      - {field: user, exists: true}
+      - {field: remote_host, regex: '^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$'}
+    class: 3002
+    activity: 1
+    keeps: [pid, remote_port, session_id, line_num, ps, session_start, vxid, txid, error_severity, state_code, message, detail, backend_type, query_id, dbname]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: timestamp, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: remote_host, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  - name: dang-nhap-hong-khong-dia-chi
+    when:
+      - {field: error_severity, eq: FATAL}
+      - {field: message, prefix: 'password authentication failed for user "'}
+      - {field: user, exists: true}
+    class: 3002
+    activity: 1
+    keeps: [remote_host, pid, session_id, line_num, ps, session_start, vxid, txid, error_severity, state_code, message, detail, backend_type, query_id, dbname]
+    set:
+      status_id: {const: 2}
+      severity_id: {const: 2}
+      time: {from: timestamp, as: time}
+      user.name: {from: user}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  - name: dang-nhap-duoc
+    when:
+      - {field: error_severity, eq: LOG}
+      - {field: message, prefix: "connection authorized: user="}
+      - {field: context, exists: false}
+      - {field: user, exists: true}
+      - {field: remote_host, regex: '^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$'}
+    class: 3002
+    activity: 1
+    keeps: [pid, remote_port, session_id, line_num, ps, session_start, vxid, txid, error_severity, message, backend_type, query_id]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      user.name: {from: user}
+      src_endpoint.ip: {from: remote_host, as: ip}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+      unmapped.database: {from: dbname}
+  - name: dang-nhap-duoc-khong-dia-chi
+    when:
+      - {field: error_severity, eq: LOG}
+      - {field: message, prefix: "connection authorized: user="}
+      - {field: context, exists: false}
+      - {field: user, exists: true}
+    class: 3002
+    activity: 1
+    keeps: [remote_host, pid, session_id, line_num, ps, session_start, vxid, txid, error_severity, message, backend_type, query_id]
+    set:
+      status_id: {const: 1}
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      user.name: {from: user}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+      unmapped.database: {from: dbname}
+  # OCSF đòi dst_endpoint cho Network Activity và jsonlog không nêu máy của mình, nên chỉ dòng có header syslog mới thành lớp
+  # này; dòng trần rơi xuống dong-khac.
+  - name: ket-noi
+    when:
+      - {field: host, exists: true}
+      - {field: error_severity, eq: LOG}
+      - {field: message, prefix: "connection received: host="}
+      - {field: context, exists: false}
+      - {field: remote_host, regex: '^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$'}
+    class: 4001
+    activity: 1
+    keeps: [pid, session_id, line_num, session_start, txid, error_severity, message, backend_type, query_id]
+    set:
+      severity_id: {const: 1}
+      time: {from: timestamp, as: time}
+      src_endpoint.ip: {from: remote_host, as: ip}
+      src_endpoint.port: {from: remote_port, as: port}
+      dst_endpoint.hostname: {from: host}
+      device.hostname: {from: host}
+      metadata.product.name: {const: PostgreSQL}
+  - name: dong-khac
+    when: {field: error_severity, exists: true}
+    class: 0
+    set:
+      time: {from: timestamp, as: time}
+    keeps: [timestamp, user, dbname, pid, remote_host, remote_port, session_id, line_num, ps, session_start, vxid, txid, error_severity,
+      state_code, message, context, statement, application_name, backend_type, query_id]
+core: [user.name]

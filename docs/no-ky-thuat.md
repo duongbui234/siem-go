@@ -4,6 +4,8 @@
 
 **Thay đổi 31/12/2026 (ADR-0065):** trả TD-106, thêm TD-124.
 
+**Thay đổi 31/12/2026 (giai đoạn 3B, ticket 56):** thêm TD-125, TD-126.
+
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 57):** thêm TD-120, TD-121.
 
 **Thay đổi 30/12/2026 (giai đoạn 3B, ticket 47):** thêm TD-119.
@@ -286,3 +288,5 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-120 | CloudTrail chỉ có `user.name` khi bản ghi mang `userIdentity.userName`: phiên mượn vai (`AssumedRole`) và lời gọi API của tài khoản gốc không có. Trên 14.198 bản ghi công khai đã đọc thử, 13.812 không có người, nên trang hồ sơ người và luật gom theo người không thấy chúng | Tên vai không phải người; gán `sessionIssuer.userName` vào `user.name` là nói sai ai làm, và luật Sigma viết `userIdentity.userName` sẽ khớp nhầm | Khi nối tài khoản AWS thật, hay khi cần gom theo vai: quyết trường chung cho phiên mượn vai (`actor.session` của OCSF), đổi lược đồ, cần ADR | Vừa | Mở |
 | TD-121 | Nguồn Sigma qua thẳng đọc JSON (CloudTrail, Kubernetes audit) nhận mọi tên đúng dạng. Luật tương lai gọi một trường nằm trong mảng, hay một đối tượng đã tách, mà chưa khai `unsearchable`, sẽ dịch ra luật không bao giờ kêu | Bộ dịch không có lược đồ đầy đủ của hai loại log; danh sách đóng thì bỏ mất luật dùng trường chưa thấy trong mẫu | Mỗi lần ghim bản SigmaHQ mới: đọc các luật `aws`, `kubernetes` mới; hay khi một luật từ thư viện được bật mà không kêu | Vừa | Mở |
 | TD-124 | Thêm `set.time` vào một ca lớp 0 của parser người dùng đang chạy bị cổng 6 chặn khi mẫu cũ nêu giờ header: phải tải lên hai lần (mẫu bỏ `time`, rồi parser mới) | Cổng 6 coi đổi giờ là đọc khác đi (ADR-0032); ADR-0065 không nêu ngoại lệ. Hai bước đã thử bằng `gate.Run` ngày 31/12/2026 | Cho cổng 6 bỏ qua `time` của ca lớp 0 mới đặt giờ, cần ADR | Thấp | Mở |
+| TD-125 | Ca lớp 0 của `mysql` (`chung-cau`, `loi-khac`), `bind` (`van-hanh`), `docker` (`dong-container`) chưa đặt `time` dù dòng có giờ riêng: không header syslog thì mang giờ nhận | ADR-0065 liệt kê bốn loại dòng; ba parser này ngoài bảng | Khi nạp bù log của chúng, hay khi parser đó lên bản kế: thêm `set.time` và mẫu có giờ header khác giờ dòng | Thấp | Mở |
+| TD-126 | Parser `iis` chưa thử với IIS thật (mẫu viết theo tài liệu) và chỉ đọc đúng 15 cột mặc định; `postgresql`, `postgresql-json` thử trên 18.7 trong container, chưa trên máy chủ đang dùng | Không có máy Windows chạy IIS; bộ cột khác thì dòng thành Base Event và việc canh định dạng kêu | Khi có máy thật; hay khi cần đọc dòng `#Fields` để tự nhận cột | Vừa | Mở |

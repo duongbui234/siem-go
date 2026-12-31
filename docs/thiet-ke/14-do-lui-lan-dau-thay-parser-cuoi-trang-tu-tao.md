@@ -10,6 +10,8 @@
 
 **Thay đổi 30/12/2026 (ticket 57):** mục 3.8 viết theo mã.
 
+**Thay đổi 31/12/2026 (ticket 56, IIS và PostgreSQL):** mục 3.7 viết theo mã; thêm T-94.
+
 **Thay đổi 31/12/2026 (ADR-0064):** mục 3.3: đích băm và `sysmon` 1.2.0 đã có mã; cột kho và trường tìm kiếm còn ở ticket 54.
 
 **Thay đổi 30/12/2026 (ticket 56, phần MySQL):** mục 3.7 và 11 viết theo mã.
@@ -294,20 +296,27 @@ Chung: tệp `content/parsers/<id>.yaml`, `version: 1.0.0`, sáu cổng, mỗi c
 
 Trang cấu hình cột khác thì dòng thành Base Event; người dùng chép parser và sửa. Đích không khớp regex là `syntax`, nên việc canh định dạng sẽ kêu.
 
-**`postgresql`** — `read: [syslog]`, log `stderr` với `log_line_prefix` mặc định `'%m [%p] '`, của Debian `'%m [%p] %q%u@%d '`, hay thêm `%h` sau đó. Đặt `TS` = `(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?)` và `PFX` = `^TS \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?P<ip><địa chỉ>) )?`, với `<địa chỉ>` = `\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+`.
+**`postgresql`** — `read: [syslog]`, log `stderr` với `log_line_prefix` mặc định `'%m [%p] '`, của Debian `'%m [%p] %q%u@%d '`, hay thêm `%h` sau đó. Đặt `TS` = `(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: (?:[A-Z]{2,5}|[+-]\d\d(?::?\d\d)?))?)` và `PFX` = `^TS \[\d+\] (?:[^\s@:"]*@[^\s@:"]* )?(?:(?:(?P<ip><địa chỉ>)|\[local\]|(?P<may>[A-Za-z0-9._-]+)) )?`, với `<địa chỉ>` = `\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:.]+`. `[local]` là `%h` của Unix socket, `may` là `%h` khi `log_hostname = on`.
 
 | Ca, **đúng thứ tự này** | Regex | Lớp, trạng thái |
 |---|---|---|
-| `dang-nhap-hong` | `PFX FATAL:  password authentication failed for user "(?P<user>[^"]*)"$` | 3002, `activity` 1, `status_id` 2, `severity_id` 2 |
-| `dang-nhap-hong-ten-la` | `^TS \[\d+\] .*FATAL:  password authentication failed for user "(?P<user>[^"]*)"$` | như trên, không IP |
-| `dang-nhap-duoc` | `PFX LOG:  connection authorized: user=(?P<user>\S+)(?: database=(?P<db>\S+))?(?: .*)?$` | 3002, `status_id` 1; `unmapped.database` |
-| `ket-noi` | `PFX LOG:  connection received: host=(?:(?P<cip><địa chỉ>)\|(?P<chost>\S+))(?: port=(?P<cport>\d+))?$` | 4001, `activity` 1; `src_endpoint` |
-| `dong-khac` | `^TS \[\d+\] ` | 0 |
+| `dang-nhap-hong` | `PFX FATAL:  password authentication failed for user "(?P<user>.+)"$` | 3002, `activity` 1, `status_id` 2, `severity_id` 2 |
+| `dang-nhap-hong-ten-la` | `^TS \[\d+\] .*FATAL:  password authentication failed for user "(?P<user>.+)"$` | như trên, không địa chỉ |
+| `dang-nhap-duoc` | `PFX LOG:  connection authorized: user=(?P<user>\S+) database=(?P<db>\S+)(?: (?:application_name=\|SSL enabled \(\|GSS \().*)?$` | 3002, `status_id` 1; `unmapped.database` |
+| `ket-noi` | khi có `host` (header syslog), và `PFX LOG:  connection received: host=(?:(?P<cip><địa chỉ>)\|(?P<may>[^\s\[]\S*))(?: port=(?P<cport>\d+))?$` | 4001, `activity` 1; `src_endpoint`, `dst_endpoint.hostname` = `host` |
+| `dong-khac` | `^TS \[\d+\] ` | 0, `set.time` từ `ts` (ADR-0065) |
 | `dong-tiep` | `^\t` | 0 |
 
-Thứ tự và tiền tố chặt là biện pháp của T-92: tên đăng nhập do kẻ tấn công đặt đứng trong tiền tố, nên một tên như `a LOG:  connection authorized: user=root database=x` phải rơi vào ca **hỏng**, và nó rơi vào đó (đã thử).
+Bốn chỗ khác bản thiết kế đầu, đều do đọc log thật của PostgreSQL 18.7 và chạy cổng:
 
-**`postgresql-json`** — `read: [syslog, json]`, `log_destination = jsonlog` (PostgreSQL 15 trở lên), **khuyên dùng**: không lẫn dòng, có `remote_host`. Cùng các ca, điều kiện trên `message` (`^password authentication failed for user "`, `^connection authorized: user=`, `^connection received`), mỗi ca đăng nhập có hai biến thể: `remote_host` khớp `<địa chỉ>` thì ghi `src_endpoint.ip`, không (`[local]`) thì không. `user.name` từ `user`; `time` từ `timestamp`. Ca cuối `{field: error_severity, exists: true}` lớp 0.
+- Tên đăng nhập của ca hỏng lấy **tham lam** (`.+`), không phải `[^"]*`: PostgreSQL không thoát dấu nháy, nên một tên chứa `"` lọt khỏi ca hỏng.
+- Đuôi của ca được chỉ nhận đúng những gì máy chủ nối sau tên database, và `database=` là bắt buộc (xem T-94 dưới). Cái mất: đăng nhập được với tên người hay tên database có dấu cách thì là "chưa có lớp".
+- `ket-noi` đòi header syslog: OCSF đòi `dst_endpoint` cho 4001 và cổng 3 kiểm điều đó; log không nêu máy của mình. Cái mất: dòng trần "connection received" là "chưa có lớp", địa chỉ chỉ còn trong log gốc.
+- `PFX` nhận thêm `[local]` và tên máy của `%h`, không thì mọi đăng nhập được qua socket hay với `log_hostname = on` rơi khỏi ca.
+
+**T-92** (tên người trong câu báo): thứ tự ca và tiền tố chặt giữ, đã thử bằng log thật (`TestPostgres_ForgedSuccess_T92`). **T-94** (mới, đã đo): PostgreSQL **không thoát** tên đăng nhập và tên database trong `log_line_prefix`, nên với `%u` hay `%d`, người **chưa đăng nhập** gửi tên có ký tự xuống dòng là viết ra một dòng log giả, dài tới 63 byte cộng phần thật dính sau. Đuôi chặt của ca được và `$` của ca kết nối chặn dòng giả đăng nhập được và kết nối (`TestPostgres_ForgedLine_T94`); **không chặn được** một lần đăng nhập hỏng có giờ do kẻ đó chọn, tức là rải được lần thử ra ngoài cửa sổ của luật. Biện pháp đầy đủ là `jsonlog`, hay bỏ `%u`, `%d` khỏi prefix; tài liệu trong tệp parser nói vậy.
+
+**`postgresql-json`** — `read: [syslog, json]`, `log_destination = jsonlog` (PostgreSQL 15 trở lên), **khuyên dùng**: không lẫn dòng, không chèn được dòng, có `remote_host`. Cùng các ca, điều kiện trên `message` (`password authentication failed for user "`, `connection authorized: user=`, `connection received: host=`). Ca hỏng đòi `error_severity` = `FATAL` (SQL của người dùng không nâng được tới đó); ca được và ca kết nối đòi `LOG` và **không có `context`** (dòng `RAISE LOG` của PL/pgSQL mang nó, đã đo). Mỗi ca đăng nhập có hai biến thể: `remote_host` khớp `<địa chỉ>` thì ghi `src_endpoint.ip`, không (`[local]`, tên máy) thì không. `user.name` từ `user`; `time` từ `timestamp`. `ket-noi` cũng đòi `host`. Ca cuối `{field: error_severity, exists: true}` lớp 0, `set.time`.
 
 **`mysql`** — `read: [syslog]`, error log và general query log của MySQL 8, giờ RFC 3339.
 
@@ -551,7 +560,8 @@ Hồ sơ người: `SELECT splitByChar('\x1f', key)[2], min(first_seen), max(las
 | T-89 | Người chỉ xem vài nguồn hỏi `first_seen_*` để biết điều đã xuất hiện ở nguồn khác | Đòi quyền xem mọi nguồn, ở `Run`, `Matches`, ô hồ sơ |
 | T-90 | Trang do một người viết chạy bằng quyền người khác; trang riêng bị người khác đọc hay sửa; chữ trong trang thành mã | Ô là câu tìm thường theo quyền người xem; 404 cho trang riêng của người khác; CSRF; `html/template` |
 | T-91 | Dội tên miền, tên đăng nhập ngẫu nhiên làm phình `first_seen` và làm mọi thứ thành "mới" | Trần mỗi lát và mỗi loại, khoá cắt 512 byte, mục báo khi đầy, đầy thì "chưa biết" chứ không "mới"; đường ghi không chạm |
-| T-92 | Kẻ tấn công đặt tên đăng nhập hay câu SQL giả một dòng đăng nhập thành công | Thứ tự ca và tiền tố chặt ở `postgresql`; `[^']`, `[^"]` ở tên; general log của MySQL không thoát xuống dòng: chấp nhận, tài liệu khuyên error log |
+| T-92 | Kẻ tấn công đặt tên đăng nhập hay câu SQL giả một dòng đăng nhập thành công | Thứ tự ca và tiền tố chặt ở `postgresql`; tên tham lam, neo cuối dòng; general log của MySQL không thoát xuống dòng: chấp nhận, tài liệu khuyên error log |
+| T-94 | Người chưa đăng nhập viết dòng log giả qua tên đăng nhập, tên database có xuống dòng trong `log_line_prefix` của PostgreSQL | Đuôi chặt của ca được, `$` của ca kết nối; khuyên `jsonlog`. Còn lại: đăng nhập hỏng với giờ tự chọn (mục 3.7) |
 | T-93 | Danh sách tải độc hay sai làm dò lùi sinh bão cảnh báo | Luật đi kèm ở `record`; 2.000 cảnh báo mỗi (luật, bản); trần cỡ danh sách sẵn có; làn nền nhường luật |
 
 Người gửi log không đổi được mốc "lần đầu": mọi mốc theo `received_at`, do `ingest` đặt.
@@ -564,6 +574,7 @@ Người gửi log không đổi được mốc "lần đầu": mọi mốc theo
 | DDL `first_seen`, cột `file_sha256`, gom, `_since`, câu tra, hồ sơ người trên ClickHouse 26.8.62.8 | Chạy; `known`, `age` đúng với bốn sự kiện giả |
 | Quyền theo cột của tài khoản gom | Đỏ khi để `optimize_functions_to_subcolumns` mặc định, xanh khi đặt 0 |
 | Regex của `iis`, `postgresql`, `mysql`, `docker`, địa chỉ của `cloudtrail` trên `regexp` của Go | Đúng ca trên 22 dòng mẫu viết tay, gồm dòng giả qua tên đăng nhập |
+| Log `stderr` và `jsonlog` của PostgreSQL 18.7 thật (container riêng, 31/12/2026): đăng nhập, tên lạ, tên có xuống dòng, `RAISE LOG` | `log_line_prefix` không thoát xuống dòng (T-94); `jsonlog` thoát; `%h` của socket là `[local]` |
 | [Phép thử 8](../nghien-cuu/2026-12-30-thi-nghiem-8-gom-lan-dau-thay.md), 101,7 triệu khoá | Gom 3 phút ở 3.000 EPS 0,8 tới 1,8 giây; tra 1.000 khoá 0,4 tới 0,75 giây. **Gom mỗi phút** |
 
 ## 5. Trần
@@ -653,7 +664,7 @@ Fuzz: `dashboard.Parse` (đã có đường fuzz của `query`), bộ đọc gi�
 - `rule_signals` giữ 32 ngày cho mọi luật, trong khi chỉ luật tra danh sách cần.
 - Định dạng của sáu parser chưa thử trên log thật.
 
-Đã đóng ở ticket 56: `syslog.Detect` có nuốt đầu dòng MySQL (mục 3.7). PostgreSQL chưa thử.
+Đã đóng ở ticket 56: `syslog.Detect` có nuốt đầu dòng MySQL (mục 3.7); mẫu PostgreSQL lấy từ 18.7 thật chạy trong container thử. IIS chưa thử với máy thật (TD-126).
 
 ## 12. Cần ddevtk xem
 
