@@ -1,11 +1,43 @@
 {{define "content" -}}
-{{- if .}}
+<p><a href="/dashboards/new">Tạo trang</a></p>
+<h2>Đi kèm siem-go</h2>
+{{- if .Builtin}}
 <ul>
-{{- range .}}
+{{- range .Builtin}}
 <li><a href="{{.Href}}">{{.Name}}</a> <span class="count">{{.Panels}} ô</span></li>
 {{- end}}
 </ul>
 {{- else}}
-<p>Bản cài này chưa có trang nào.</p>
+<p>Bản cài này chưa có trang đi kèm nào.</p>
+{{- end}}
+<h2>Trang của bạn</h2>
+{{- if .Mine}}
+<ul>
+{{- range .Mine}}
+<li><a href="{{.Href}}">{{.Name}}</a> <span class="count">{{.Panels}} ô{{if .Shared}}, đang chia sẻ{{end}}</span></li>
+{{- end}}
+</ul>
+{{- else}}
+<p>Bạn chưa tạo trang nào. Tạo mới, hay mở một trang đi kèm rồi bấm "Chép thành trang của tôi".</p>
+{{- end}}
+{{- with .Shared}}
+<h2>Người khác chia sẻ</h2>
+<ul>
+{{- range .}}
+<li><a href="{{.Href}}">{{.Name}}</a> <span class="count">{{.Panels}} ô, {{if .Owner}}của {{.Owner}}{{else}}không chủ{{end}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+{{- with .Others}}
+<h2>Trang riêng của người khác</h2>
+<p class="asof">Bạn quản người dùng nên thấy tên để xoá khi cần; nội dung chỉ chủ trang mở được.</p>
+<ul>
+{{- range .}}
+<li>{{.Name}} <span class="count">của {{.Owner}}</span>
+<details><summary>Xoá</summary>
+<form method="post" action="{{.Delete}}"><button type="submit">Xoá hẳn trang này</button></form>
+</details></li>
+{{- end}}
+</ul>
 {{- end}}
 {{- end}}

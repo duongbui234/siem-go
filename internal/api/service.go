@@ -98,6 +98,8 @@ type Config struct {
 	Pages fs.FS
 	// Profiles chứa ba trang hồ sơ dưới thư mục profiles/ (content.Profiles). nil là không trang hồ sơ nào.
 	Profiles fs.FS
+	// UserPages dựng kho trang người dùng trên pool siem_api (ADR-0063). Bắt buộc khi có Web; nil thì chỉ có trang đi kèm.
+	UserPages func(db *pgxpool.Pool) dashboard.UserPages
 	// Samples chạy mẫu của một luật lúc người dùng lưu nó (rulesample.Runner()), cho cả REST lẫn trang; rỗng thì chỉ
 	// kiểm dạng của mẫu.
 	Samples detect.Runner
@@ -140,8 +142,9 @@ type WebDeps struct {
 	Sources *SourceDesk
 	// Parsers là bàn làm việc với parser; chỉ trang dùng, REST chưa có đường parser.
 	Parsers *ParserDesk
-	// Dashboards mở trang dashboard, cùng một cái với REST, nên hai bên dùng chung kết quả.
-	Dashboards Dashboards
+	// Dashboards mở và ghi trang dashboard, cùng một dịch vụ với REST, nên hai bên dùng chung kết quả. REST chỉ nhận
+	// phần đọc của nó.
+	Dashboards WebDashboards
 	// Health là bàn đọc sức khoẻ.
 	Health *HealthDesk
 	// Coverage là bàn đọc độ phủ ATT&CK, cùng một cái với REST.
@@ -168,6 +171,7 @@ func (c Config) validate() error {
 		{"a source store when there are web pages", c.Web == nil || c.Sources != nil},
 		{"a parser store when there are web pages", c.Web == nil || c.Parsers != nil},
 		{"a health store when there are web pages", c.Web == nil || c.Health != nil},
+		{"a dashboard page store when there are web pages", c.Web == nil || c.UserPages != nil},
 	} {
 		if !f.set {
 			errs = append(errs, fmt.Errorf("%s is required for api", f.name))
@@ -312,7 +316,12 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	coverageDesk := NewCoverageDesk(NewRules(pool), func(ctx context.Context) (CoverageSnapshot, error) {
 		return coverage.Read(ctx, pool)
 	}, attack, log)
+	var userPages dashboard.UserPages
+	if cfg.UserPages != nil {
+		userPages = cfg.UserPages(pool)
+	}
 	s.dashboards, err = dashboard.New(dashboard.Config{
+		Users: userPages,
 		Pages: pages, Profiles: profiles, Reader: search.Reader{Store: events.Store, Limits: limits}, Audit: auditRecorder{pool},
 		// Làn nền: ít hơn câu tìm một chỗ, để trang không chiếm hết số câu của tài khoản kho (LLD 11b mục 2.5).
 		Lane: max(1, limits.Running-1), Log: log, Metrics: reg,

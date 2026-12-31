@@ -55,6 +55,7 @@ const ViewAction = "dashboard.view"
 const (
 	CodeBusy        = "busy"         // quá nhiều ô đang chờ tính
 	CodeBadVariable = "bad-variable" // giá trị biến không hợp với trường mà ô này so
+	CodeBadPanel    = "bad-panel"    // ô của một trang đã lưu mà bản này không còn biên dịch được
 )
 
 var (
@@ -82,14 +83,16 @@ type Recorder interface {
 	Record(ctx context.Context, e audit.Entry) error
 }
 
-// Config là thứ Service cần; mọi trường bắt buộc trừ Pages và Profiles.
+// Config là thứ Service cần; mọi trường bắt buộc trừ Pages, Profiles và Users.
 type Config struct {
 	Pages []Page
 	// Profiles là trang hồ sơ (máy, người, IP): chạy y như trang thường nhưng không nằm trong danh sách trang, và chỉ
 	// xem được qua Request.Profile (LLD 13 mục 3.7).
 	Profiles []Page
-	Reader   Reader
-	Audit    Recorder
+	// Users là kho trang người dùng (ADR-0063). Nil: chỉ có trang đi kèm, không ai tạo được trang.
+	Users  UserPages
+	Reader Reader
+	Audit  Recorder
 	// Lane là số câu của dashboard chạy trên kho cùng lúc ở tiến trình này: làn nền, để trang không chiếm hết số câu
 	// của tài khoản tìm (NFR-17).
 	Lane    int
@@ -210,6 +213,7 @@ type Result struct {
 	Earliest, Latest string            // đúng như yêu cầu, đã điền mặc định
 	Vars             map[string]string // mọi biến của trang, kể cả trống
 	Panels           []Panel           // cùng thứ tự với Page.Panels
+	Access           Access            // người xem làm được gì với trang; zero ở trang hồ sơ
 }
 
 // State là tình trạng của một ô.
@@ -255,7 +259,8 @@ type viewDetail struct {
 	Auto     bool              `json:"auto,omitempty"`
 }
 
-// View ghi kiểm toán rồi trả trang với số của mỗi ô, chờ nhiều nhất pageWait. Số tính theo quyền của by (người xem).
+// View ghi kiểm toán rồi trả trang với số của mỗi ô, chờ nhiều nhất pageWait. Số tính theo quyền của by (người xem),
+// kể cả ở trang do người khác viết: người viết chỉ chọn câu, không cho thêm quyền nào (T-90).
 //
 // Lỗi: ErrForbidden, ErrNoPage, *InputError, lỗi ghi kiểm toán (không ghi được thì không trả số nào), hay ctx bị huỷ.
 // Lỗi của một ô không là lỗi của View: nó nằm ở ô đó.
@@ -263,14 +268,28 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 	if !by.Allows(auth.EventsSearch) {
 		return Result{}, ErrForbidden
 	}
-	pages, object := s.pages, req.Page
+	var (
+		page   Page
+		access Access
+		object = req.Page
+	)
 	if req.Profile {
 		// Kiểm toán ghi "profiles/<loại>" để không lẫn với một trang bảng số trùng mã.
-		pages, object = s.profiles, "profiles/"+req.Page
-	}
-	page, ok := pages[req.Page]
-	if !ok {
-		return Result{}, ErrNoPage
+		object = "profiles/" + req.Page
+		p, ok := s.profiles[req.Page]
+		if !ok {
+			return Result{}, ErrNoPage
+		}
+		page = p
+	} else {
+		p, st, err := s.open(ctx, by, req.Page)
+		if err != nil {
+			return Result{}, err
+		}
+		page, access = p, builtinAccess(p)
+		if st != nil {
+			access = accessOf(by, *st, p)
+		}
 	}
 	vars, err := checkVars(page, req.Vars)
 	if err != nil {
@@ -281,10 +300,15 @@ func (s *Service) View(ctx context.Context, by auth.Principal, req Request, from
 	if err != nil {
 		return Result{}, err
 	}
-	out := Result{Page: page, Earliest: earliest, Latest: latest, Vars: vars, Panels: make([]Panel, len(page.Panels))}
+	out := Result{Page: page, Earliest: earliest, Latest: latest, Vars: vars, Panels: make([]Panel, len(page.Panels)), Access: access}
 	queries := make([]string, len(page.Panels))
 	for i, spec := range page.Panels {
 		out.Panels[i] = Panel{Spec: spec}
+		if spec.Broken != "" {
+			// Ô của trang đã lưu mà bản này không còn hiểu: hiện lỗi ở đúng ô đó, không chạy gì (LLD 14 mục 6).
+			out.Panels[i].State, out.Panels[i].ErrorCode, out.Panels[i].ErrorText = StateFailed, CodeBadPanel, spec.Broken
+			continue
+		}
 		if spec.Viz == VizAttack {
 			// Ô này không đọc kho: Plan để nil nên vòng chạy câu dưới bỏ qua, và nơi hiển thị tự hỏi độ phủ theo quyền
 			// người xem (internal/web). REST trả ô với "state": "done" và không có bảng.

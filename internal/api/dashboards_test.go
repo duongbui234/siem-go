@@ -23,14 +23,23 @@ type fakeDashboards struct {
 	err   error
 }
 
-// Pages trả một trang một biến một ô.
-func (f *fakeDashboards) Pages() []dashboard.Page {
+// page là trang một biến một ô mà dịch vụ giả có.
+func (f *fakeDashboards) page() dashboard.Page {
 	p, err := dashboard.Parse([]byte("id: thu\nname: Thử\nvars: [{name: may, label: máy, field: device.hostname}]\npanels:\n" +
 		"  - {title: Tổng, viz: number, query: 'device.hostname=$may | stats count()', size: {w: 3, h: 2}}\n"))
 	if err != nil {
 		panic(err)
 	}
-	return []dashboard.Page{p}
+	return p
+}
+
+// List trả trang đó như một trang đi kèm, hay f.err.
+func (f *fakeDashboards) List(context.Context, auth.Principal) ([]dashboard.Listed, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	p := f.page()
+	return []dashboard.Listed{{ID: p.ID, Name: p.Name, Builtin: true, Openable: true, Vars: p.Vars, Panels: len(p.Panels)}}, nil
 }
 
 // View ghi yêu cầu rồi trả một ô có số và một ô hỏng, hay f.err.
@@ -39,7 +48,7 @@ func (f *fakeDashboards) View(_ context.Context, _ auth.Principal, req dashboard
 	if f.err != nil {
 		return dashboard.Result{}, f.err
 	}
-	page := f.Pages()[0]
+	page := f.page()
 	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
 	return dashboard.Result{
 		Page: page, Earliest: "-24h", Latest: "now", Vars: map[string]string{"may": req.Vars["may"]},

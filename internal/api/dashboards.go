@@ -19,13 +19,30 @@ import (
 
 // REST của trang dashboard (LLD 11b mục 2.7). Hợp đồng: thêm trường được, đổi hay bỏ trường thì sang /v2.
 
-// Dashboards mở trang dashboard thay cho một người đã qua kiểm quyền. *dashboard.Service cài nó.
+// Dashboards mở trang dashboard thay cho một người đã qua kiểm quyền: danh sách và xem, không có đường ghi (ADR-0063).
+// *dashboard.Service cài nó.
 type Dashboards interface {
-	Pages() []dashboard.Page
+	List(ctx context.Context, by auth.Principal) ([]dashboard.Listed, error)
 	View(ctx context.Context, by auth.Principal, req dashboard.Request, from dashboard.Origin) (dashboard.Result, error)
 }
 
-var _ Dashboards = (*dashboard.Service)(nil)
+// DashboardEditor là việc ghi trên trang người dùng, chỉ trang web dùng: mọi POST của web qua kiểm CSRF, còn REST không
+// ghi được trang. *dashboard.Service cài nó và tự xét quyền ở từng việc.
+type DashboardEditor interface {
+	Editing(ctx context.Context, by auth.Principal, id string) (dashboard.Editing, error)
+	Create(ctx context.Context, by auth.Principal, d dashboard.Draft, from dashboard.Origin) (string, error)
+	Update(ctx context.Context, by auth.Principal, id string, revision int, d dashboard.Draft, from dashboard.Origin) error
+	Copy(ctx context.Context, by auth.Principal, id string, from dashboard.Origin) (string, error)
+	Delete(ctx context.Context, by auth.Principal, id string, from dashboard.Origin) error
+}
+
+// WebDashboards là thứ trang web cần: đọc như REST và ghi.
+type WebDashboards interface {
+	Dashboards
+	DashboardEditor
+}
+
+var _ WebDashboards = (*dashboard.Service)(nil)
 
 // Phần trang web không import dashboard (kien-truc 3.3 chỉ có api → dashboard), nên nó gọi tên kiểu qua các bí danh này.
 type (
@@ -45,14 +62,38 @@ type (
 	DashboardInputError = dashboard.InputError
 	// DashboardViz là kiểu vẽ của một ô.
 	DashboardViz = dashboard.Viz
+	// DashboardListed là một dòng của danh sách trang.
+	DashboardListed = dashboard.Listed
+	// DashboardAccess là việc người xem làm được với một trang.
+	DashboardAccess = dashboard.Access
+	// DashboardDraft là một trang như form sửa thấy nó.
+	DashboardDraft = dashboard.Draft
+	// DashboardDraftVar là một biến của form.
+	DashboardDraftVar = dashboard.DraftVar
+	// DashboardDraftPanel là một ô của form.
+	DashboardDraftPanel = dashboard.DraftPanel
+	// DashboardEditing là trang đang được chủ sửa.
+	DashboardEditing = dashboard.Editing
+	// DashboardPanelError là lỗi nằm ở một ô.
+	DashboardPanelError = dashboard.PanelError
+	// DashboardVarError là lỗi nằm ở một biến.
+	DashboardVarError = dashboard.VarError
+	// DashboardInvalidError là trang bị từ chối vì nội dung.
+	DashboardInvalidError = dashboard.InvalidError
+	// DashboardLimitError là đã đủ số trang.
+	DashboardLimitError = dashboard.LimitError
 )
 
 // Hằng và lỗi của trang dashboard mà phần web cần.
 const (
-	ActionDashboardView = dashboard.ViewAction
+	ActionDashboardView   = dashboard.ViewAction
+	ActionDashboardCreate = dashboard.ActionCreate
+	ActionDashboardUpdate = dashboard.ActionUpdate
+	ActionDashboardDelete = dashboard.ActionDelete
 
 	DashboardCodeBusy        = dashboard.CodeBusy
 	DashboardCodeBadVariable = dashboard.CodeBadVariable
+	DashboardCodeBadPanel    = dashboard.CodeBadPanel
 
 	DashboardDone    = dashboard.StateDone
 	DashboardStale   = dashboard.StateStale
@@ -67,10 +108,19 @@ const (
 	DashboardAttack = dashboard.VizAttack
 )
 
-// Lỗi của Dashboards.View mà phần web phân biệt.
+// Lỗi của Dashboards và DashboardEditor mà phần web phân biệt.
 var (
-	ErrNoDashboard        = dashboard.ErrNoPage
-	ErrDashboardForbidden = dashboard.ErrForbidden
+	ErrNoDashboard          = dashboard.ErrNoPage
+	ErrDashboardForbidden   = dashboard.ErrForbidden
+	ErrDashboardNotOwner    = dashboard.ErrNotOwner
+	ErrDashboardStale       = dashboard.ErrStale
+	ErrDashboardNotCopyable = dashboard.ErrNotCopyable
+)
+
+// Trần của một trang, để form biết lúc nào thôi thêm ô và biến.
+const (
+	DashboardMaxPanels = dashboard.MaxPanels
+	DashboardMaxVars   = dashboard.MaxVars
 )
 
 // auditRecorder ghi dòng kiểm toán của một lượt xem, không kèm thay đổi dữ liệu nào.
@@ -106,6 +156,10 @@ type dashboardSummary struct {
 	Name   string         `json:"name"`
 	Vars   []dashboardVar `json:"vars"`
 	Panels int            `json:"panels"`
+	// Ba trường của trang người dùng; vắng ở trang đi kèm.
+	Owner  string `json:"owner,omitempty"`
+	Shared bool   `json:"shared,omitempty"`
+	Mine   bool   `json:"mine,omitempty"`
 }
 
 // dashboardView là thân của GET /v1/dashboards/{id}.
@@ -155,14 +209,25 @@ func variablesOf(page dashboard.Page, values map[string]string) []dashboardVar {
 	return out
 }
 
-// listDashboards là GET /v1/dashboards: mọi trang đi kèm, không có số.
-func (h *Handler) listDashboards(r *http.Request, _ Caller) ([]byte, *apiError) {
+// listDashboards là GET /v1/dashboards: trang đi kèm và trang người dùng mà người gọi mở được, không có số. Trang riêng
+// của người khác không có trong REST, kể cả với users.write: tên của chúng chỉ cần ở web, nơi có nút xoá.
+func (h *Handler) listDashboards(r *http.Request, by Caller) ([]byte, *apiError) {
 	if r.URL.RawQuery != "" {
 		return nil, badParameter("This path takes no parameters")
 	}
+	pages, err := h.dashboards.List(r.Context(), by.Principal)
+	if err != nil {
+		return nil, h.dashboardProblem(r.Context(), err)
+	}
 	list := []dashboardSummary{}
-	for _, p := range h.dashboards.Pages() {
-		list = append(list, dashboardSummary{ID: p.ID, Name: p.Name, Vars: variablesOf(p, nil), Panels: len(p.Panels)})
+	for _, p := range pages {
+		if !p.Openable {
+			continue
+		}
+		list = append(list, dashboardSummary{
+			ID: p.ID, Name: p.Name, Vars: variablesOf(dashboard.Page{Vars: p.Vars}, nil), Panels: p.Panels,
+			Owner: p.Owner, Shared: p.Shared, Mine: p.Mine,
+		})
 	}
 	return encode(struct {
 		Dashboards []dashboardSummary `json:"dashboards"`

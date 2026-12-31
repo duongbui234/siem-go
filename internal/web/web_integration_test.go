@@ -297,10 +297,13 @@ func TestAudit_RefusalsReachTheLog(t *testing.T) {
 		ListenAddr:  "127.0.0.1:0",
 		InstallKey:  logging.Secret(strings.Repeat("1ab0", 16)), // api đòi nó để ký con trỏ; bài này không lật trang
 		Events:      noEvents,
-		// Bài này không mở trang nguồn hay sức khoẻ; hai kho giả chỉ để api dựng được phần trang.
+		// Bài này không mở trang nguồn, sức khoẻ hay dashboard; các kho giả chỉ để api dựng được phần trang.
 		Sources: func(*pgxpool.Pool) api.SourceStore { return &fakeSources{} },
 		Health:  func(*pgxpool.Pool) api.HealthStore { return fakeHealth{} },
 		Parsers: func(*pgxpool.Pool) api.ParserStore { return emptyParserStore{} },
+		UserPages: func(*pgxpool.Pool) dashboard.UserPages {
+			return &pageShelf{rows: map[string]dashboard.Stored{}}
+		},
 		Web: func(deps api.WebDeps) (api.Web, error) {
 			return web.New(web.Config{
 				Dashboards: &fakeDashboards{}, Coverage: noCoverage(),

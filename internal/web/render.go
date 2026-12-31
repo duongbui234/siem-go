@@ -32,7 +32,7 @@ type pages struct {
 	sources, source, token, health, todo                           *template.Template
 	admin, audit, secret, channels, feeds                          *template.Template
 	code, totp                                                     *template.Template
-	dashboards, dashboard, coverage, profile                       *template.Template
+	dashboards, dashboard, pageEdit, coverage, profile             *template.Template
 	parsers, parser                                                *template.Template
 }
 
@@ -92,7 +92,8 @@ func parsePages() (pages, error) {
 		"sources": &p.sources, "source": &p.source, "token": &p.token, "health": &p.health, "todo": &p.todo,
 		"admin": &p.admin, "audit": &p.audit, "secret": &p.secret, "channels": &p.channels, "feeds": &p.feeds,
 		"code": &p.code, "totp": &p.totp,
-		"dashboards": &p.dashboards, "dashboard": &p.dashboard, "coverage": &p.coverage, "profile": &p.profile,
+		"dashboards": &p.dashboards, "dashboard": &p.dashboard, "pageedit": &p.pageEdit, "coverage": &p.coverage,
+		"profile": &p.profile,
 		"parsers": &p.parsers, "parser": &p.parser,
 	} {
 		parts := []string{"templates/layout.html", "templates/" + name + ".html"}

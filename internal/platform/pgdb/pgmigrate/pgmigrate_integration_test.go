@@ -299,6 +299,14 @@ func TestRoles_APIOnlyTriages_T05(t *testing.T) {
 		{stmt: "UPDATE siem.api_keys SET revoked_at = now() WHERE false", allowed: true},
 		{stmt: "UPDATE siem.api_keys SET permissions = '{}' WHERE false"},
 		{stmt: "DELETE FROM siem.api_keys WHERE false"},
+		// Trang người dùng (ADR-0063): thêm, sửa nội dung và việc chia sẻ, xoá; không đổi chủ, mã trang hay giờ tạo.
+		{stmt: "INSERT INTO siem.dashboards SELECT * FROM siem.dashboards WHERE false", allowed: true},
+		{stmt: "UPDATE siem.dashboards SET shared = true, revision = 2, name = 'x', source = 'x', summary = '{}', updated_at = now() WHERE false", allowed: true},
+		{stmt: "UPDATE siem.dashboards SET owner_id = NULL WHERE false"},
+		{stmt: "UPDATE siem.dashboards SET page_key = page_key WHERE false"},
+		{stmt: "UPDATE siem.dashboards SET created_at = now() WHERE false"},
+		{stmt: "DELETE FROM siem.dashboards WHERE false", allowed: true},
+		{stmt: "TRUNCATE siem.dashboards"},
 		// Trang sức khoẻ: đọc được những gì jobs ghi, không sửa được (00033).
 		{stmt: "SELECT * FROM siem.job_state", allowed: true},
 		{stmt: "SELECT * FROM siem.health_issues", allowed: true},

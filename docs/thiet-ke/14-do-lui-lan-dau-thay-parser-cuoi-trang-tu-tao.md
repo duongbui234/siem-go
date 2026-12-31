@@ -18,6 +18,8 @@
 
 **Thay đổi 31/12/2026 (ticket 53):** mục 3.6, 4.1, 5, 6, 7, 9, 11 và 12 viết theo mã.
 
+**Thay đổi 31/12/2026 (ticket 58):** mục 3.9 và 4.1 viết theo mã. Thêm cột `summary` (để liệt kê trang không đọc tệp nào); `siem_api` chỉ sửa được các cột nội dung và việc chia sẻ.
+
 ## Tiêu chí đủ thiết kế
 
 | # | Câu | Ở đâu |
@@ -395,21 +397,25 @@ Hỏng thì `severity_id` 2, được thì 1. Ghi: `time` (`eventTime`), `user.n
 
 Bảng `siem.dashboards` (mục 4.1). `source` là YAML cùng định dạng trang đi kèm, đã chuẩn hoá bằng `yaml.Marshal` của `pageFile` khi lưu từ form, giữ nguyên chữ khi nhập tệp.
 
-- Kho: `content.DashboardStore` (chỉ PostgreSQL, hàm kiểm `dashboard.Parse` tiêm vào, như `ParserStore`).
-- Quyết quyền và nối với trang đi kèm: `dashboard.Service` (nhận interface `UserPages`). `api` khai interface cho web, `app` nối.
-- Trang của người dùng chỉ nhận `viz` `number|line|bar|table|map`; không `attack`, `seen`, biến `required`. Ô được dùng `lookup first_seen_*`; các bảng tra khác vẫn bị từ chối.
-- `dashboard.Parse` trả lỗi có chỗ: `PanelError{Index int; Field string; Err error}`, `VarError{Index int; Err error}`, để web đặt câu báo cạnh đúng ô.
+- Kho: `content.DashboardStore` (chỉ PostgreSQL). Bộ kiểm trang tiêm vào (`PageCheck`, như cổng của `ParserStore`): kho gọi nó ở mỗi lần ghi và lấy từ đó cột `name` và `summary` (số ô, các biến), nên liệt kê trang không đọc tệp nào. Đo ngày 31/12/2026 với 1.000 trang 62 KiB: đọc và giải mã mọi tệp tốn 1,6 s và 673 MB cấp phát mỗi lần mở danh sách; đọc tóm tắt tốn 0,5 ms và 0,6 MB (không tính đường truyền PostgreSQL).
+- Quyết quyền và nối với trang đi kèm: `dashboard.Service`, nhận interface `UserPages` mà `app` cài (`internal/app/dashboardpages.go`): đổi trang và ghi kiểm toán trong cùng một giao dịch. `api` chia hai interface: `Dashboards` (đọc, REST dùng) và `DashboardEditor` (ghi, chỉ web).
+- Trang của người dùng chỉ nhận `viz` `number|line|bar|table|map` (danh sách cho phép, nên cách vẽ mới của trang đi kèm không tự mở cho người dùng), không biến `required`. Bảng tra trong câu vẫn bị từ chối cho tới khi ticket 55 mở `lookup first_seen_*`.
+- `dashboard.ParseUser` là `Parse` cộng hai giới hạn trên. Lỗi có chỗ: `PanelError{Index int; Field string; Err error}`, `VarError{Index int; Err error}`, để web đặt câu báo cạnh đúng ô.
+- Trang **đã lưu** được đọc khoan dung: khoá lạ bị bỏ qua, biến sai bị bỏ, ô không còn biên dịch được mang `Broken` và hiện lỗi `bad-panel`; các ô khác vẫn chạy (mục 6).
 
 **Form không JavaScript.** `GET/POST /dashboards/new`, `/dashboards/{id}/edit`. Trường: `name`, `refresh`, `var.N.name|label|field`, `panel.N.title|viz|query|of|w|h`, `vars_count`, `panels_count`, `revision`, `action`. `action` là `save`, `add-panel`, `remove-panel.N`, `up.N`, `down.N`, `add-var`, `remove-var.N`. Mọi `action` khác `save` chỉ dựng lại form từ giá trị đã gửi, không lưu, không báo lỗi. Thân giới hạn 256 KiB (64 KiB YAML mã hoá URL).
 
 ```text
-save → pageFile → yaml.Marshal → dashboard.Parse
+save → pageFile → yaml.Marshal → dashboard.ParseUser
          lỗi: dựng lại form, câu báo cạnh ô/biến, mã 422
        → UPDATE … WHERE page_key = $1 AND owner_id = $2 AND revision = $3
-         0 dòng: trang đã được sửa ở chỗ khác → 409, giữ chữ người dùng vừa gõ
+         0 dòng: trang đã được sửa ở chỗ khác → 409, giữ chữ người dùng vừa gõ và số bản cũ
+         PostgreSQL không ghi được (cả dòng kiểm toán) → 503, giữ chữ
 ```
 
-**Chép** (`POST /dashboards/{id}/copy`): từ trang đi kèm hay trang chia sẻ; mã mới, `id` = mã mới, tên thêm " (bản chép)", cắt ở ranh giới ký tự. Trang có `attack`, `seen` hay `required` thì không chép được. **Xoá**: `POST /dashboards/{id}/delete`.
+Nút "Lưu" đứng đầu form, vì phím Enter trong một ô nhập bấm nút đầu tiên. `vars_count`, `panels_count` bị chặn ở một quá trần: đủ để lúc lưu báo "quá nhiều", không đủ để một form giả bắt dựng hàng triệu mục. Form sửa mở từ tệp đã lưu đi qua bộ lọc ký tự giấu mặt và cảnh báo khi trang có ký tự đó; chữ vừa gõ được trả lại nguyên (như ô sửa luật).
+
+**Chép** (`POST /dashboards/{id}/copy`): từ trang đi kèm, trang chia sẻ hay trang của mình; mã mới, `id` = mã mới, tên thêm " (bản chép)", cắt ở ranh giới ký tự. Trang dùng cách vẽ hay biến mà trang người dùng không có thì không chép được. **Xoá**: `POST /dashboards/{id}/delete`.
 
 Quyền (ADR-0063):
 
@@ -421,6 +427,8 @@ Quyền (ADR-0063):
 | Xoá | chủ trang, `users.write` |
 | Bỏ chia sẻ trang người khác; thấy tên trang riêng của người khác | `users.write` |
 | Trang riêng của người khác | 404 cho mọi người, kể cả `users.write` |
+
+Ghi còn đòi một người thật (`UserID`), vì trang có chủ. Trang đi kèm không sửa, không xoá được. Trang người khác chia sẻ mà người xem sửa thì 403; trang riêng của người khác thì 404.
 
 Mọi lần tạo, sửa, xoá, chia sẻ ghi kiểm toán `dashboard.*` với mã trang, tên, SHA-256 và câu của các ô (cắt theo trần chi tiết sẵn có). Kiểm toán không ghi được thì không lưu, như các đường ghi khác.
 
@@ -488,12 +496,14 @@ CREATE TABLE siem.dashboards (
     revision   int NOT NULL DEFAULT 1 CHECK (revision >= 1),
     name       text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 128),
     source     text NOT NULL CHECK (octet_length(source) <= 65536),
+    summary    jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CHECK (owner_id IS NOT NULL OR shared)
 );
 CREATE INDEX dashboards_owner ON siem.dashboards (owner_id);
-GRANT SELECT, INSERT, UPDATE, DELETE ON siem.dashboards TO siem_api;
+GRANT SELECT, INSERT, DELETE ON siem.dashboards TO siem_api;
+GRANT UPDATE (shared, revision, name, source, summary, updated_at) ON siem.dashboards TO siem_api;
 ```
 
 ### 4.2 ClickHouse

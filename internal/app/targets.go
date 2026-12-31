@@ -13,6 +13,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/audit"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/lease"
@@ -214,9 +215,10 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 		Health: func(db *pgxpool.Pool) api.HealthStore {
 			return healthReader{db: db, oidc: d.Config.OIDC.Enabled(), events: d.Config.Archive.Endpoint != ""}
 		},
-		Pages:    content.Dashboards,
-		Profiles: content.Profiles,
-		Samples:  rulesample.Runner(),
+		Pages:     content.Dashboards,
+		Profiles:  content.Profiles,
+		UserPages: func(db *pgxpool.Pool) dashboard.UserPages { return dashboardPages{db} },
+		Samples:   rulesample.Runner(),
 		Certs: func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus) {
 			reportCerts(ctx, db, instance, status, d.Logger)
 		},

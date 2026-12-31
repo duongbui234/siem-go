@@ -1,0 +1,84 @@
+{{define "content" -}}
+{{- with .Message}}
+<p class="notice" role="alert">{{.}}</p>
+{{- end}}
+{{- with .Reload}}
+<p><a href="{{.}}" target="_blank" rel="noopener">Mở bản mới nhất ở thẻ khác</a></p>
+{{- end}}
+{{- if .Hidden}}
+<p class="notice">Trang đang lưu có ký tự giấu mặt. Ở đây chúng hiện thành ⟨U+…⟩, và bấm Lưu là ghi đúng mấy chữ đó thay cho ký tự.</p>
+{{- end}}
+<p><a href="/dashboards">← Danh sách trang</a></p>
+<form method="post" action="{{.Action}}" class="pageform">
+<p class="actions"><button type="submit" name="action" value="save">Lưu</button></p>
+<input type="hidden" name="revision" value="{{.Revision}}">
+<input type="hidden" name="vars_count" value="{{len .Vars}}">
+<input type="hidden" name="panels_count" value="{{len .Panels}}">
+<div class="filters">
+<label>Tên trang
+<input type="text" name="name" value="{{.Name}}" size="40"></label>
+<label>Tự làm mới
+<input type="text" name="refresh" value="{{.Refresh}}" placeholder="để trống, hay 1m, 5m" size="24"></label>
+</div>
+<h2>Biến</h2>
+<p class="asof">Người xem điền biến ở đầu trang; câu dùng nó bằng $tên, ví dụ device.hostname=$may.</p>
+{{- range .Vars}}
+<fieldset>
+<legend>Biến {{.Number}}</legend>
+{{- with .Error}}
+<p class="bad">{{.}}</p>
+{{- end}}
+<div class="filters">
+<label>Tên
+<input type="text" name="var.{{.Index}}.name" value="{{.Name}}" placeholder="may" size="12"></label>
+<label>Nhãn
+<input type="text" name="var.{{.Index}}.label" value="{{.Label}}" placeholder="máy" size="16"></label>
+<label>Trường
+<input type="text" name="var.{{.Index}}.field" value="{{.Field}}" placeholder="device.hostname" size="24"></label>
+<button type="submit" name="action" value="remove-var.{{.Index}}">Bỏ biến</button>
+</div>
+</fieldset>
+{{- end}}
+{{- if .CanAddVar}}
+<p><button type="submit" name="action" value="add-var">Thêm biến</button></p>
+{{- end}}
+<h2>Ô</h2>
+<p class="asof">Lưới rộng 12 cột. Mỗi ô là một câu như ở trang tìm kiếm, chạy bằng quyền của người xem.</p>
+{{- range .Panels}}
+<fieldset>
+<legend>Ô {{.Number}}</legend>
+{{- with .Error}}
+<p class="bad">{{.}}</p>
+{{- end}}
+<div class="filters">
+<label>Tiêu đề
+<input type="text" name="panel.{{.Index}}.title" value="{{.Title}}" size="32"></label>
+<label>Cách vẽ
+<select name="panel.{{.Index}}.viz">
+{{- range .Vizes}}
+<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+{{- end}}
+</select></label>
+<label>Rộng (1–12)
+<input type="text" name="panel.{{.Index}}.w" value="{{.Width}}" inputmode="numeric" size="3"></label>
+<label>Cao (1–8)
+<input type="text" name="panel.{{.Index}}.h" value="{{.Height}}" inputmode="numeric" size="3"></label>
+<label>Cột tổng (ô tỉ lệ)
+<input type="text" name="panel.{{.Index}}.of" value="{{.Of}}" size="12"></label>
+</div>
+<label class="editor">Câu
+<textarea name="panel.{{.Index}}.query" rows="3">
+{{.Query}}</textarea></label>
+<p class="actions">
+<button type="submit" name="action" value="up.{{.Index}}">Lên</button>
+<button type="submit" name="action" value="down.{{.Index}}">Xuống</button>
+<button type="submit" name="action" value="remove-panel.{{.Index}}">Bỏ ô</button>
+</p>
+</fieldset>
+{{- end}}
+{{- if .CanAddPanel}}
+<p><button type="submit" name="action" value="add-panel">Thêm ô</button></p>
+{{- end}}
+<p class="actions"><button type="submit" name="action" value="save">Lưu</button></p>
+</form>
+{{- end}}

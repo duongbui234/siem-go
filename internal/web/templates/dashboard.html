@@ -1,4 +1,21 @@
 {{define "content" -}}
+<div class="pagebar">
+<p class="asof">{{.Info}}</p>
+<div class="actions">
+<a href="/dashboards">← Danh sách trang</a>
+{{- if .CanEdit}}
+<a href="/dashboards/{{.ID}}/edit">Sửa</a>
+{{- end}}
+{{- if .CanCopy}}
+<form method="post" action="/dashboards/{{.ID}}/copy"><button type="submit">Chép thành trang của tôi</button></form>
+{{- end}}
+{{- if .CanDelete}}
+<details><summary>Xoá trang</summary>
+<form method="post" action="/dashboards/{{.ID}}/delete"><button type="submit">Xoá hẳn trang này</button></form>
+</details>
+{{- end}}
+</div>
+</div>
 <form class="filters" method="get" action="/dashboards/{{.ID}}">
 <label>Khoảng giờ
 <select name="earliest">

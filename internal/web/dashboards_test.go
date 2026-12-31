@@ -28,11 +28,38 @@ import (
 	"github.com/duongbui234/siem-go/internal/web"
 )
 
-// fakeDashboards là api.Dashboards không có trang nào, cho những bài không nói về dashboard.
+// fakeDashboards là api.WebDashboards không có trang nào, cho những bài không nói về dashboard.
 type fakeDashboards struct{}
 
-// Pages không trả trang nào.
-func (*fakeDashboards) Pages() []api.DashboardPage { return nil }
+// List không trả trang nào.
+func (*fakeDashboards) List(context.Context, auth.Principal) ([]api.DashboardListed, error) {
+	return nil, nil
+}
+
+// Editing luôn trả "không có trang".
+func (*fakeDashboards) Editing(context.Context, auth.Principal, string) (api.DashboardEditing, error) {
+	return api.DashboardEditing{}, api.ErrNoDashboard
+}
+
+// Create không tạo gì.
+func (*fakeDashboards) Create(context.Context, auth.Principal, api.DashboardDraft, api.DashboardOrigin) (string, error) {
+	return "", api.ErrDashboardForbidden
+}
+
+// Update luôn trả "không có trang".
+func (*fakeDashboards) Update(context.Context, auth.Principal, string, int, api.DashboardDraft, api.DashboardOrigin) error {
+	return api.ErrNoDashboard
+}
+
+// Copy luôn trả "không có trang".
+func (*fakeDashboards) Copy(context.Context, auth.Principal, string, api.DashboardOrigin) (string, error) {
+	return "", api.ErrNoDashboard
+}
+
+// Delete luôn trả "không có trang".
+func (*fakeDashboards) Delete(context.Context, auth.Principal, string, api.DashboardOrigin) error {
+	return api.ErrNoDashboard
+}
 
 // View luôn trả "không có trang".
 func (*fakeDashboards) View(context.Context, auth.Principal, api.DashboardRequest, api.DashboardOrigin) (api.DashboardResult, error) {

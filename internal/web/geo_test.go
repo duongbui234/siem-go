@@ -75,12 +75,15 @@ func TestWeb_GeoCredit_Results(t *testing.T) {
 	}
 }
 
-// geoDashboard là api.Dashboards có đúng một trang một ô chạy câu query.
-type geoDashboard struct{ query string }
+// geoDashboard là api.WebDashboards có đúng một trang một ô chạy câu query. Phần ghi lấy của fakeDashboards.
+type geoDashboard struct {
+	query string
+	*fakeDashboards
+}
 
-// Pages trả trang đó.
-func (d geoDashboard) Pages() []api.DashboardPage {
-	return []api.DashboardPage{{ID: "nuoc", Name: "Nước"}}
+// List trả trang đó.
+func (d geoDashboard) List(context.Context, auth.Principal) ([]api.DashboardListed, error) {
+	return []api.DashboardListed{{ID: "nuoc", Name: "Nước", Builtin: true, Openable: true}}, nil
 }
 
 // View trả trang với ô còn đang tính: dòng ghi công không chờ số.
@@ -111,7 +114,7 @@ func TestWeb_GeoCredit_Dashboard(t *testing.T) {
 			t.Parallel()
 			f := &fakeAuth{sessions: map[logging.Secret]auth.Principal{"token-cu": vnAnalyst()}}
 			site, err := web.New(web.Config{
-				Dashboards: geoDashboard{tt.query}, Coverage: noCoverage(), Parsers: noParsers(), Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+				Dashboards: geoDashboard{query: tt.query}, Coverage: noCoverage(), Parsers: noParsers(), Sources: noSources(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 				Rules: api.NewRuleDesk(&fakeRules{}, nil, noDenials{}), Exceptions: noExceptions(), Auth: f, Alerts: &fakeAlerts{},
 				Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{}, InstallID: install,
 				Metrics: prometheus.NewRegistry(), Log: slog.New(slog.DiscardHandler),

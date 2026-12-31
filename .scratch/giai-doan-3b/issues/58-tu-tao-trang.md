@@ -1,6 +1,6 @@
 # 58: Tự tạo và sửa trang trên web, có biến
 
-**Status:** ready-for-agent
+**Status:** done
 **Loại:** feat
 **Khu vực:** dashboard, web
 **Thiết kế:** [LLD 14](../../../docs/thiet-ke/14-do-lui-lan-dau-thay-parser-cuoi-trang-tu-tao.md) mục 3.9; mục 3B.8 của [kế hoạch 3B](../../../docs/ke-hoach/giai-doan-3b.md)
@@ -12,6 +12,6 @@
 
 **Kiểm nhanh:** tạo một trang hai ô trên web
 
-- [ ] Quá 20 ô hay 10 biến thì lỗi lúc lưu
-- [ ] Câu sai cú pháp báo đúng ô
-- [ ] Sửa trang có dòng kiểm toán; CSRF được kiểm
+- [x] Quá 20 ô hay 10 biến thì lỗi lúc lưu
+- [x] Câu sai cú pháp báo đúng ô
+- [x] Sửa trang có dòng kiểm toán; CSRF được kiểm

@@ -31,15 +31,29 @@ var dashboardSpans = []struct{ value, name string }{
 type dashboardLink struct {
 	Href, Name string
 	Panels     int
+	Owner      string
+	Shared     bool
+	// Delete là địa chỉ form xoá, chỉ ở trang người này không mở được mà được xoá.
+	Delete string
+}
+
+// dashboardListData là danh sách trang, chia theo việc người xem làm được.
+type dashboardListData struct {
+	Builtin, Mine, Shared []dashboardLink
+	// Others là trang riêng của người khác: người có users.write thấy tên để xoá, không mở được.
+	Others []dashboardLink
 }
 
 // dashboardData là dữ liệu của một trang dashboard. Latest khác rỗng khi địa chỉ nêu mốc cuối khác "now": form giữ nó
 // trong ô ẩn để bấm "Xem" không đổi khoảng người xem đang đọc.
 type dashboardData struct {
-	ID     string
-	Ranges []rangeOption
-	Latest string
-	Vars   []varInput
+	ID string
+	// Info nói trang của ai; CanEdit, CanCopy, CanDelete quyết nút nào hiện.
+	Info                        string
+	CanEdit, CanCopy, CanDelete bool
+	Ranges                      []rangeOption
+	Latest                      string
+	Vars                        []varInput
 	// Refresh là địa chỉ lấy lại phần các ô; rỗng khi trang không có gì để chờ.
 	Refresh string
 	Panels  panelsData
@@ -69,13 +83,37 @@ type panelView struct {
 	Attack        *coverageData // chỉ ô "viz: attack"; do attackPanels điền
 }
 
-// dashboardList là GET /dashboards: mọi trang đi kèm.
+// dashboardList là GET /dashboards: trang đi kèm, trang của mình, trang người khác chia sẻ.
 func (s *Site) dashboardList(w http.ResponseWriter, r *http.Request, who auth.Principal) {
-	var links []dashboardLink
-	for _, p := range s.dashboards.Pages() {
-		links = append(links, dashboardLink{Href: "/dashboards/" + p.ID, Name: p.Name, Panels: len(p.Panels)})
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	pages, err := s.dashboards.List(ctx, who)
+	switch {
+	case errors.Is(err, api.ErrDashboardForbidden):
+		s.Refuse(w, r, who, nil)
+		return
+	case err != nil:
+		s.failed(w, r, err)
+		return
 	}
-	s.render(w, r, http.StatusOK, s.pages.dashboards, view{Title: "Bảng số", Who: who, Data: links})
+	var data dashboardListData
+	for _, p := range pages {
+		link := dashboardLink{
+			Href: "/dashboards/" + url.PathEscape(p.ID), Name: p.Name, Panels: p.Panels, Owner: p.Owner, Shared: p.Shared,
+		}
+		switch {
+		case p.Builtin:
+			data.Builtin = append(data.Builtin, link)
+		case p.Mine:
+			data.Mine = append(data.Mine, link)
+		case p.Openable:
+			data.Shared = append(data.Shared, link)
+		default:
+			link.Delete = link.Href + "/delete"
+			data.Others = append(data.Others, link)
+		}
+	}
+	s.render(w, r, http.StatusOK, s.pages.dashboards, view{Title: "Bảng số", Who: who, Data: data})
 }
 
 // dashboardPage là GET /dashboards/{id}: form khoảng giờ và biến, rồi mọi ô với số của nó.
@@ -85,7 +123,10 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 		return
 	}
 	zone := localtime.Zone(who.TimeZone)
-	data := dashboardData{ID: res.Page.ID, Panels: panelsOf(res, zone)}
+	data := dashboardData{
+		ID: res.Page.ID, Panels: panelsOf(res, zone), Info: pageInfo(res.Access, zone),
+		CanEdit: res.Access.CanEdit, CanCopy: res.Access.CanCopy, CanDelete: res.Access.CanDelete,
+	}
 	s.attackPanels(r.Context(), who, res, &data.Panels)
 	// Kế hoạch của ô là câu đã thế biến, nên biến lọc theo nước chỉ tính khi người xem điền nó. Ô không có kế hoạch là ô
 	// hỏng vì giá trị biến, không hiện số nào.
@@ -109,6 +150,28 @@ func (s *Site) dashboardPage(w http.ResponseWriter, r *http.Request, who auth.Pr
 		data.Refresh = "/dashboards/" + res.Page.ID + "/panels?" + viewQuery(res)
 	}
 	s.render(w, r, http.StatusOK, s.pages.dashboard, view{Title: res.Page.Name, Who: who, Data: data}, echoes...)
+}
+
+// pageInfo nói một trang là của ai và sửa lúc nào: người trực cần biết trước khi tin số trên trang người khác dựng
+// (T-101).
+func pageInfo(a api.DashboardAccess, zone *time.Location) string {
+	var who string
+	switch {
+	case a.Builtin:
+		return "Trang đi kèm siem-go."
+	case a.Mine:
+		who = "Trang của bạn"
+	case a.Owner == "":
+		who = "Trang chung không chủ, nhập từ dòng lệnh"
+	default:
+		who = "Trang của " + a.Owner
+	}
+	if a.Shared {
+		who += ", đang chia sẻ"
+	} else {
+		who += ", riêng"
+	}
+	return who + ". Sửa lần cuối " + localtime.Format(a.UpdatedAt, zone) + "."
 }
 
 // rangeOptions là các khoảng giờ của form, với earliest đang chọn. Mốc đầu do người viết địa chỉ đặt thì thành một mục
@@ -256,6 +319,8 @@ func panelFailure(code string) string {
 		return "Quá nhiều ô đang chờ tính. Tải lại sau giây lát."
 	case api.DashboardCodeBadVariable:
 		return "Giá trị biến không hợp với một trường mà ô này so."
+	case api.DashboardCodeBadPanel:
+		return "Ô này được lưu bằng một bản siem-go khác và bản này không chạy được nó. Chủ trang sửa lại ô hay xoá ô."
 	}
 	if text, ok := failures[code]; ok {
 		return text

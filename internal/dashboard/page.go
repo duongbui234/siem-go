@@ -25,9 +25,10 @@ import (
 
 // Trần của một tệp trang (LLD 11b mục 2.8).
 const (
-	maxSource  = 64 << 10
-	maxPanels  = 20
-	maxVars    = 10
+	maxSource = 64 << 10
+	// MaxPanels và MaxVars xuất ra cho form sửa: nó thôi thêm khi đã quá trần một mục, để việc lưu nói được lỗi.
+	MaxPanels  = 20
+	MaxVars    = 10
 	maxName    = 128
 	minRefresh = time.Minute
 	gridWidth  = 12
@@ -50,11 +51,17 @@ const (
 
 // Page là một trang đã đọc và kiểm. Không đổi sau khi Load, nên nhiều goroutine dùng chung được.
 type Page struct {
-	ID      string
+	// ID là phần đường dẫn của trang trên web và REST. Trang đi kèm: khoá "id" trong tệp. Trang người dùng: mã trang u-… do
+	// máy chủ đặt.
+	ID string
+	// FileID là khoá "id" trong tệp, tên tệp khi xuất. Ở trang đi kèm nó trùng ID; ở trang người dùng nó chỉ là nội dung.
+	FileID  string
 	Name    string
 	Refresh time.Duration // 0: không tự làm mới
 	Vars    []Var
 	Panels  []PanelSpec
+	// Source là tệp nguyên văn: thứ việc xuất và chép đọc.
+	Source string
 }
 
 // Var là một biến chọn ở đầu trang. Label là chữ trang dùng khi biến trống ("mọi máy"); Field là trường mà giá trị phải
@@ -75,38 +82,70 @@ type PanelSpec struct {
 	Of     string
 	Width  int
 	Height int
+	// Broken khác rỗng ở ô của một trang đã lưu mà bản siem-go này không còn biên dịch được: lý do, tiếng Anh. Ô đó hiện
+	// lỗi, các ô khác vẫn chạy (LLD 14 mục 6). Trang đi kèm không bao giờ có: tệp sai làm Load lỗi.
+	Broken string
 }
 
-// pageFile là hình của tệp YAML.
+// pageFile là hình của tệp YAML. "omitempty" chỉ làm tệp do form ghi ra gọn; lúc đọc không đổi gì.
 type pageFile struct {
 	ID      string      `yaml:"id"`
 	Name    string      `yaml:"name"`
-	Author  string      `yaml:"author"`  // ai viết trang; không hiện trên web
-	License string      `yaml:"license"` // mã SPDX; trang trong content/ buộc phải có (F-22)
-	Refresh string      `yaml:"refresh"`
-	Vars    []varFile   `yaml:"vars"`
+	Author  string      `yaml:"author,omitempty"`  // ai viết trang; không hiện trên web
+	License string      `yaml:"license,omitempty"` // mã SPDX; trang trong content/ buộc phải có (F-22)
+	Refresh string      `yaml:"refresh,omitempty"`
+	Vars    []varFile   `yaml:"vars,omitempty"`
 	Panels  []panelFile `yaml:"panels"`
 }
 
 // varFile là một mục của vars.
 type varFile struct {
 	Name     string `yaml:"name"`
-	Label    string `yaml:"label"`
+	Label    string `yaml:"label,omitempty"`
 	Field    string `yaml:"field"`
-	Required bool   `yaml:"required"`
+	Required bool   `yaml:"required,omitempty"`
 }
 
 // panelFile là một mục của panels.
 type panelFile struct {
-	Title string `yaml:"title"`
-	Viz   string `yaml:"viz"`
-	Query string `yaml:"query"`
-	Of    string `yaml:"of"`
-	Size  struct {
-		W int `yaml:"w"`
-		H int `yaml:"h"`
-	} `yaml:"size"`
+	Title string   `yaml:"title"`
+	Viz   string   `yaml:"viz"`
+	Query string   `yaml:"query,omitempty"`
+	Of    string   `yaml:"of,omitempty"`
+	Size  sizeFile `yaml:"size"`
 }
+
+// sizeFile là cỡ của một ô trên lưới 12 cột.
+type sizeFile struct {
+	W int `yaml:"w"`
+	H int `yaml:"h"`
+}
+
+// PanelError là một ô bị từ chối. Index đếm từ 0, Field là khoá của tệp đang sai ("title", "viz", "size", "query", "of"),
+// để trang sửa đặt câu báo đúng cạnh ô nhập đó.
+type PanelError struct {
+	Index int
+	Field string
+	Err   error
+}
+
+// Error ghép số ô đếm từ 1 với lý do, như người viết tệp đếm.
+func (e *PanelError) Error() string { return fmt.Sprintf("panel %d: %v", e.Index+1, e.Err) }
+
+// Unwrap trả lý do, cho errors.Is và errors.As.
+func (e *PanelError) Unwrap() error { return e.Err }
+
+// VarError là một biến bị từ chối. Index đếm từ 0.
+type VarError struct {
+	Index int
+	Err   error
+}
+
+// Error trả lý do; lý do đã nêu tên biến.
+func (e *VarError) Error() string { return e.Err.Error() }
+
+// Unwrap trả lý do, cho errors.Is và errors.As.
+func (e *VarError) Unwrap() error { return e.Err }
 
 var (
 	// pageID cũng là phần đường dẫn của trang trên web và REST.
@@ -132,6 +171,10 @@ func Load(fsys fs.FS, dir string) ([]Page, error) {
 		if err != nil {
 			return nil, fmt.Errorf("dashboard page %s: %w", name, err)
 		}
+		if Reserved(page.ID) {
+			// Mã này thuộc về trang người dùng hay một đường của web: trang đi kèm mang nó thì một trong hai bị che.
+			return nil, fmt.Errorf("dashboard page %s: id %q is reserved", name, page.ID)
+		}
 		if page.ID+".yaml" != e.Name() {
 			return nil, fmt.Errorf("dashboard page %s: id %q must match the file name", name, page.ID)
 		}
@@ -156,30 +199,46 @@ func loadFile(fsys fs.FS, name string) (Page, error) {
 
 // Parse đọc và kiểm một tệp trang. Đọc chặt: khoá lạ, alias (vài dòng alias lồng nhau nở thành hàng tỉ nút), hay hai
 // tài liệu trong một tệp đều bị từ chối, vì một khoá gõ sai mà bị bỏ qua là một trang khác với điều người viết muốn.
+// Trang sai trả câu nói được sai ở đâu; một ô sai là *PanelError, một biến sai là *VarError. Dùng đồng thời được.
 func Parse(data []byte) (Page, error) {
+	file, err := decode(data, true)
+	if err != nil {
+		return Page{}, err
+	}
+	p, err := build(file, false)
+	if err != nil {
+		return Page{}, err
+	}
+	p.Source = string(data)
+	return p, nil
+}
+
+// decode đọc data thành pageFile mà chưa kiểm ý nghĩa: cỡ, alias, đúng một tài liệu. strict từ chối cả khoá lạ; trang
+// đã lưu được đọc không strict để một bản siem-go cũ (sau khi quay lui) vẫn mở được trang do bản mới ghi.
+func decode(data []byte, strict bool) (pageFile, error) {
+	var file pageFile
 	if len(data) > maxSource {
-		return Page{}, fmt.Errorf("file is larger than %d bytes", maxSource)
+		return file, fmt.Errorf("file is larger than %d bytes", maxSource)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return Page{}, fmt.Errorf("parse YAML: %w", err)
+		return file, fmt.Errorf("parse YAML: %w", err)
 	}
 	if hasAlias(&doc) {
-		return Page{}, errors.New("YAML aliases are not allowed")
+		return file, errors.New("YAML aliases are not allowed")
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	var file pageFile
+	dec.KnownFields(strict)
 	if err := dec.Decode(&file); err != nil {
 		if errors.Is(err, io.EOF) {
-			return Page{}, errors.New("file is empty")
+			return file, errors.New("file is empty")
 		}
-		return Page{}, fmt.Errorf("parse YAML: %w", err)
+		return file, fmt.Errorf("parse YAML: %w", err)
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
-		return Page{}, errors.New("file must hold exactly one YAML document")
+		return file, errors.New("file must hold exactly one YAML document")
 	}
-	return build(file)
+	return file, nil
 }
 
 // hasAlias báo cây n có alias ở đâu đó. Phải hỏi trên cây thô trước khi giải vào struct, vì lúc giải thì alias đã được
@@ -190,44 +249,67 @@ func hasAlias(n *yaml.Node) bool {
 
 // build kiểm từng phần của tệp và dựng Page. Mỗi câu được biên dịch với mọi biến trống, nên câu sai, "$" đặt sai chỗ
 // hay biến không khai lộ ra lúc khởi động chứ không lúc người trực mở trang.
-func build(f pageFile) (Page, error) {
-	p := Page{ID: f.ID, Name: f.Name}
-	if !pageID.MatchString(p.ID) {
+//
+// lenient dùng cho trang đã lưu trong PostgreSQL: trang đó đã qua build đúng nghĩa lúc ghi, nên thứ hỏng bây giờ là do
+// bản siem-go khác, và hỏng phải ở đúng một ô (LLD 14 mục 6): biến sai bị bỏ (câu nhắc tới nó thì ô đó hỏng), ô sai mang
+// Broken, mọi thứ quá trần bị cắt. Không dùng lenient cho thứ người dùng sắp ghi.
+func build(f pageFile, lenient bool) (Page, error) {
+	p := Page{ID: f.ID, FileID: f.ID, Name: f.Name}
+	if !pageID.MatchString(p.ID) && !lenient {
 		return Page{}, fmt.Errorf("id %q must be lowercase letters, digits and -", p.ID)
 	}
-	if err := label("name", p.Name); err != nil {
+	if err := label("name", p.Name); err != nil && !lenient {
 		return Page{}, err
 	}
 	if f.Refresh != "" {
 		d, err := time.ParseDuration(f.Refresh)
-		if err != nil || d < minRefresh || d%time.Second != 0 {
+		switch {
+		case err == nil && d >= minRefresh && d%time.Second == 0:
+			p.Refresh = d
+		case !lenient:
 			return Page{}, fmt.Errorf("refresh %q must be at least %s, in whole seconds", f.Refresh, minRefresh)
 		}
-		p.Refresh = d
 	}
-	if len(f.Vars) > maxVars {
-		return Page{}, fmt.Errorf("more than %d variables", maxVars)
+	if len(f.Vars) > MaxVars {
+		if !lenient {
+			return Page{}, fmt.Errorf("more than %d variables", MaxVars)
+		}
+		f.Vars = f.Vars[:MaxVars]
 	}
 	empty := map[string]string{}
-	for _, v := range f.Vars {
+	for i, v := range f.Vars {
 		out, err := buildVar(v)
-		if err != nil {
-			return Page{}, err
+		if err == nil {
+			if _, dup := empty[out.Name]; dup {
+				err = fmt.Errorf("variable %q is declared twice", out.Name)
+			}
 		}
-		if _, dup := empty[out.Name]; dup {
-			return Page{}, fmt.Errorf("variable %q is declared twice", out.Name)
+		if err != nil {
+			if lenient {
+				continue
+			}
+			return Page{}, &VarError{Index: i, Err: err}
 		}
 		empty[out.Name] = ""
 		p.Vars = append(p.Vars, out)
 	}
-	if len(f.Panels) == 0 || len(f.Panels) > maxPanels {
-		return Page{}, fmt.Errorf("a page has 1 to %d panels", maxPanels)
+	if len(f.Panels) == 0 || len(f.Panels) > MaxPanels {
+		if !lenient {
+			return Page{}, fmt.Errorf("a page has 1 to %d panels", MaxPanels)
+		}
+		f.Panels = f.Panels[:min(len(f.Panels), MaxPanels)]
 	}
 	required := p.RequiredVars()
 	for i, pf := range f.Panels {
-		spec, err := buildPanel(pf, empty, required)
+		spec, field, err := buildPanel(pf, empty, required)
 		if err != nil {
-			return Page{}, fmt.Errorf("panel %d: %w", i+1, err)
+			if !lenient {
+				return Page{}, &PanelError{Index: i, Field: field, Err: err}
+			}
+			spec = PanelSpec{
+				Title: pf.Title, Viz: Viz(pf.Viz), Query: strings.TrimSpace(pf.Query), Of: pf.Of,
+				Width: min(max(pf.Size.W, 1), gridWidth), Height: min(max(pf.Size.H, 1), maxHeight), Broken: err.Error(),
+			}
 		}
 		p.Panels = append(p.Panels, spec)
 	}
@@ -266,42 +348,42 @@ func (p Page) RequiredVars() []string {
 }
 
 // buildPanel kiểm một ô. vars là mọi biến của trang với giá trị rỗng, để CompileWith kiểm được chỗ đặt "$"; required là
-// những biến trong đó được đứng bất cứ đâu.
-func buildPanel(f panelFile, vars map[string]string, required []string) (PanelSpec, error) {
+// những biến trong đó được đứng bất cứ đâu. Lỗi đi cùng khoá đang sai, cho PanelError.
+func buildPanel(f panelFile, vars map[string]string, required []string) (PanelSpec, string, error) {
 	if err := label("title", f.Title); err != nil {
-		return PanelSpec{}, err
+		return PanelSpec{}, "title", err
 	}
 	viz := Viz(f.Viz)
 	switch viz {
 	case VizNumber, VizLine, VizBar, VizTable, VizMap, VizAttack:
 	default:
-		return PanelSpec{}, fmt.Errorf("viz %q must be number, line, bar, table, map or attack", f.Viz)
+		return PanelSpec{}, "viz", fmt.Errorf("viz %q must be number, line, bar, table, map or attack", f.Viz)
 	}
 	if f.Size.W < 1 || f.Size.W > gridWidth || f.Size.H < 1 || f.Size.H > maxHeight {
-		return PanelSpec{}, fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
+		return PanelSpec{}, "size", fmt.Errorf("size needs w from 1 to %d and h from 1 to %d", gridWidth, maxHeight)
 	}
 	q := strings.TrimSpace(f.Query)
 	// Lưới ATT&CK không tính từ một câu. Nhận câu rồi bỏ qua thì người viết tưởng lưới đã lọc theo câu đó.
 	if viz == VizAttack {
 		if q != "" || f.Of != "" {
-			return PanelSpec{}, errors.New(`viz "attack" takes no "query" and no "of"`)
+			return PanelSpec{}, "query", errors.New(`viz "attack" takes no "query" and no "of"`)
 		}
-		return PanelSpec{Title: f.Title, Viz: viz, Width: f.Size.W, Height: f.Size.H}, nil
+		return PanelSpec{Title: f.Title, Viz: viz, Width: f.Size.W, Height: f.Size.H}, "", nil
 	}
 	plan, err := query.CompileWith(q, vars, required...)
 	if err != nil {
-		return PanelSpec{}, fmt.Errorf("query: %w", err)
+		return PanelSpec{}, "query", fmt.Errorf("query: %w", err)
 	}
 	// Trang dùng chung một kết quả cho người cùng phạm vi nguồn, không xét quyền xem luật, và chưa đọc bảng tra (TD-95).
 	if len(plan.TableNames()) > 0 {
-		return PanelSpec{}, errors.New(`query: a dashboard panel cannot use "lookup" or "inputlookup" yet`)
+		return PanelSpec{}, "query", errors.New(`query: a dashboard panel cannot use "lookup" or "inputlookup" yet`)
 	}
 	if f.Of != "" {
 		if err := checkRatio(viz, plan, f.Of); err != nil {
-			return PanelSpec{}, fmt.Errorf("of: %w", err)
+			return PanelSpec{}, "of", fmt.Errorf("of: %w", err)
 		}
 	}
-	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Of: f.Of, Width: f.Size.W, Height: f.Size.H}, nil
+	return PanelSpec{Title: f.Title, Viz: viz, Query: q, Of: f.Of, Width: f.Size.W, Height: f.Size.H}, "", nil
 }
 
 // checkRatio kiểm một ô tỉ lệ: là ô số, câu ra một dòng (stats không "by"), và có cột of khác cột đầu. Câu được chạy

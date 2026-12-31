@@ -1,6 +1,6 @@
 # Trang dashboard đi kèm
 
-Mỗi trang một tệp `<id>.yaml` trong thư mục này, nhúng vào binary (ADR-0032). Định dạng và trần ở [LLD 11b mục 2](../../docs/thiet-ke/11b-mmdb-va-dashboard.md). Tệp sai thì `api` không khởi động; `TestLoad_Builtin` bắt trong CI.
+Mỗi trang một tệp `<id>.yaml` trong thư mục này, nhúng vào binary (ADR-0032). `id` không được bắt đầu bằng `u-` và không được là `new`, `import`: đó là mã của trang người dùng và đường web ([ADR-0063](../../docs/adr/0063-trang-nguoi-dung-tu-tao.md)). Trang người dùng tự tạo dùng cùng định dạng, hẹp hơn: không `viz: attack`, không biến `required`. Định dạng và trần ở [LLD 11b mục 2](../../docs/thiet-ke/11b-mmdb-va-dashboard.md). Tệp sai thì `api` không khởi động; `TestLoad_Builtin` bắt trong CI.
 
 ```yaml
 id: dang-nhap                      # trùng tên tệp

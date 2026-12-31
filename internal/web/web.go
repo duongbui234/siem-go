@@ -189,8 +189,8 @@ type Config struct {
 	Parsers Parsers
 	// Health là số của trang /health.
 	Health Health
-	// Dashboards là các trang bảng số: cùng một dịch vụ với REST.
-	Dashboards api.Dashboards
+	// Dashboards là các trang bảng số: cùng một dịch vụ với REST, thêm phần ghi mà REST không có.
+	Dashboards api.WebDashboards
 	// Coverage là số của trang /coverage: cùng một bàn đọc với REST.
 	Coverage api.Coverage
 	// InstallID là mã bản cài; tám ký tự đầu vào tên cookie.
@@ -219,7 +219,7 @@ type Site struct {
 	sources    Sources
 	parsers    Parsers
 	healthDesk Health
-	dashboards api.Dashboards
+	dashboards api.WebDashboards
 	// coverageDesk là số của trang /coverage.
 	coverageDesk api.Coverage
 	log          *slog.Logger
@@ -352,6 +352,13 @@ func (s *Site) Routes() []api.Route {
 		{Pattern: "GET /parsers/{id}", Perm: auth.SourcesWrite, Handler: s.parserPage},
 		{Pattern: "POST /parsers/{id}", Perm: auth.SourcesWrite, Action: api.ActionParserUpdate, Handler: s.parserSave},
 		{Pattern: "GET /dashboards", Perm: auth.EventsSearch, Handler: s.dashboardList},
+		// Ghi trang người dùng (ADR-0063): quyền theo chủ trang do dashboard.Service xét ở từng việc.
+		{Pattern: "GET /dashboards/new", Perm: auth.EventsSearch, Handler: s.dashboardNew},
+		{Pattern: "POST /dashboards/new", Perm: auth.EventsSearch, Action: api.ActionDashboardCreate, Handler: s.dashboardCreate},
+		{Pattern: "GET /dashboards/{id}/edit", Perm: auth.EventsSearch, Handler: s.dashboardEdit},
+		{Pattern: "POST /dashboards/{id}/edit", Perm: auth.EventsSearch, Action: api.ActionDashboardUpdate, Handler: s.dashboardUpdate},
+		{Pattern: "POST /dashboards/{id}/copy", Perm: auth.EventsSearch, Action: api.ActionDashboardCreate, Handler: s.dashboardCopy},
+		{Pattern: "POST /dashboards/{id}/delete", Perm: auth.EventsSearch, Action: api.ActionDashboardDelete, Handler: s.dashboardDelete},
 		{Pattern: "GET /dashboards/{id}", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Handler: s.dashboardPage},
 		{Pattern: "GET /dashboards/{id}/panels", Perm: auth.EventsSearch, Action: api.ActionDashboardView, Passive: true, Handler: s.dashboardPanels},
 		{Pattern: "GET /coverage", Perm: auth.EventsSearch, Handler: s.coverage},

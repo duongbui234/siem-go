@@ -188,3 +188,6 @@ dl.facts dd { margin: 0; }
 .tech details ul { margin: .2rem 0 0; padding-left: 1rem; }
 .legend { list-style: none; padding: 0; }
 .legend .tech { display: inline-block; margin-right: .4rem; }
+.pageform fieldset { border: 1px solid var(--line); margin: 0 0 .8rem; padding: .6rem .8rem; max-width: 60rem; }
+.pageform .filters { margin-bottom: .4rem; }
+.pagebar .actions details form { margin-top: .3rem; }
