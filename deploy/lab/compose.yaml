@@ -195,6 +195,9 @@ services:
     restart: "no"
     ports: ["127.0.0.1:5558:5558"]
     command: ["dex", "serve", "/etc/dex/config.yaml"]
+    # wget của BusyBox gọi HTTPS qua tiến trình con ssl_client rồi thoát trước nó. Dex là PID 1 mà không dọn tiến trình
+    # mồ côi, nên mỗi lượt healthcheck để lại một zombie: 12.799 cái sau 18 giờ (31/12/2026). init của Docker dọn chúng.
+    init: true
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1:5558/dex/.well-known/openid-configuration >/dev/null"]
       interval: 5s
