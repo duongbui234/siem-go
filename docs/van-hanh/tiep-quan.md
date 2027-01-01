@@ -5,7 +5,7 @@
 - Bản cài **mới** thì dùng `siemctl install` ([LLD 11b](../thiet-ke/11b-cai-bang-mot-lenh.md)), không cần trang này.
 - Bản cài do `deploy/single/setup.sh` dựng (ví dụ `/etc/siem-go`) thì **tiếp quản** một lần, sau đó nâng cấp bằng `siemctl upgrade`.
 
-**Đã thử tới đâu (01/01/2027):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. Ngày 01/01/2027, diễn tập theo mục 3 trên **bản chép của bản cài đang giữ log thật** (`d598136` lên `v0.1.0-289-g33238fe`) đạt: bản thật dừng 13 giây để chép khoảng 3 GB volume, tiếp quản mất khoảng 30 giây, số sự kiện không giảm, `doctor` không mục đỏ, 36 luật chạy không lỗi. **Chưa thử:** tiếp quản chính bản thật, đăng nhập web của bản chép, các unit systemd với `sudo`, và `-stores`.
+**Đã thử tới đâu (01/01/2027):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. Ngày 01/01/2027, diễn tập theo mục 3 trên **bản chép của bản cài đang giữ log thật** (`d598136` lên `v0.1.0-289-g33238fe`) đạt: bản thật dừng 13 giây để chép khoảng 3 GB volume, tiếp quản mất khoảng 30 giây, số sự kiện không giảm, `doctor` không mục đỏ, 36 luật chạy không lỗi; bản chép không có tài khoản web nào, và `siemctl user first-admin` trên nó tạo được quản trị. **Chưa thử:** tiếp quản chính bản thật, đăng nhập web của bản chép, các unit systemd với `sudo`, và `-stores`.
 
 ## 1. Trước khi làm
 
@@ -78,7 +78,7 @@ Kiểm bản sao:
   'clickhouse-client -u siem_admin --password "$(cat /run/secrets/password)" -q "SELECT source_id, count() FROM siem.events GROUP BY source_id ORDER BY 1"'
 ```
 
-- đăng nhập web của bản sao bằng tài khoản đang dùng: cổng web cộng 1000, HTTP thường (bản cài mặc định: `http://127.0.0.1:9087`).
+- đăng nhập web của bản sao: cổng web cộng 1000, HTTP thường (bản cài mặc định: `http://127.0.0.1:9087`). Dùng tài khoản đang dùng; chưa có tài khoản nào thì tạo trên bản sao như ở mục 4, thay `/etc/siem-go` bằng `/var/tmp/siem-go-tap`.
 
 Xong thì gỡ:
 
@@ -95,6 +95,15 @@ rm -rf /var/tmp/siem-go-tap
 ```
 
 Người chạy phải là người đã cài (chủ của thư mục). Đạt thì gõ các lệnh `sudo systemctl …` mà lệnh in ra, để unit mới có hiệu lực và hai timer sao lưu được bật.
+
+**Tiếp quản không tạo tài khoản web.** `siemctl install` chỉ tạo quản trị đầu tiên cho bản cài mới, còn bản cài bằng script có thể chưa từng có tài khoản nào. Kiểm rồi tạo:
+
+```sh
+/etc/siem-go/siemctl user list                 # chỉ có dòng tiêu đề là chưa có tài khoản nào
+/etc/siem-go/siemctl user first-admin admin    # in mật khẩu đầu đúng một lần
+```
+
+Mật khẩu đầu phải đổi ở lần đăng nhập đầu, trong 72 giờ. Đã có quản trị đang dùng được thì lệnh không đổi gì. Chưa đổi mà đã mất mật khẩu đầu hay để quá hạn thì chạy lại, thêm `-reissue` ở cuối.
 
 Sau vài ngày ổn thì xoá `/etc/siem-go/*.pre-adopt`: chúng còn giữ bí mật.
 
