@@ -89,17 +89,17 @@ Soát mã khi chia ticket lộ ra bảy chỗ. Dòng đầu **yếu hơn** đi�
 
 | Chỗ | Kế hoạch nói | Thật ra, và cách làm |
 |---|---|---|
-| **HTTP có mTLS** | G3C-1: nguồn cần chặt hơn L7 thì dùng HTTP có mTLS, đi thẳng ở L4 | `ingest` chưa có cửa đó: HTTP chỉ nhận token, chứng chỉ client chỉ có ở syslog TLS. 3C **không làm** (TD-142). **Cái mất:** nguồn HTTP không có cách nào tránh được máy cân bằng tải; muốn vậy phải chuyển sang syslog TLS |
+| **HTTP có mTLS** | G3C-1: nguồn cần chặt hơn L7 thì dùng HTTP có mTLS, đi thẳng ở L4 | `ingest` chưa có cửa đó: HTTP chỉ nhận token, chứng chỉ client chỉ có ở syslog TLS. 3C **không làm** (TD-142). **Cái mất:** nguồn HTTP không có cách nào tránh được máy cân bằng tải; muốn vậy phải chuyển sang syslog TLS. ddevtk đồng ý ngày 02/01/2027 |
 | Dòng nhịp sống | Một dòng mỗi tiến trình, khoá là mã tiến trình | Một tiến trình `-target=all` là nhiều target, nên cần một dòng mỗi target. LLD 15 chốt khoá |
 | Ai ghi nhịp sống | Mỗi tiến trình | Chỉ `ingest`, `normalizer`, `jobs`: ba nơi có dùng con số. `event-sink` không nối PostgreSQL, và không bắt nó nối |
 | `matcher` tắt êm thì bản kia nhận ngay | Luôn đúng | Chỉ đúng khi không đặt khoá `instance`. Lab nhiều bản không đặt. **Cái mất:** bản bị giết rồi bật lại ngay thì chờ tới 45 giây mới có lại phần việc |
-| Trần byte chung | Mới có cho HTTP | Hàng đợi syslog và thân nén đã đi qua ngân sách chung. Phần còn hở là bộ đệm đọc của kết nối syslog, tới 320 MiB khi đủ 1.024 kết nối |
+| Trần byte chung | Mới có cho HTTP | Hàng đợi syslog và thân nén đã đi qua ngân sách chung. Phần còn hở là bộ đệm đọc của kết nối syslog, tới 640 MiB khi hai cửa đều đủ 1.024 kết nối |
 | CA của lab | Thêm địa chỉ ảo vào chứng chỉ | CA của lab bị giới hạn tên và được giữ nguyên khi sinh lại, nên lab nhiều bản có CA riêng |
 | Đọc bản ghi của phiên bản sau | Ở 3C.5, sau khi đặt tag | Làm trước tag `v0.3.0-rc.1`, vì bản cũ của bài nâng rồi lùi chính là bản đó |
 
 ## Chỗ thử
 
-Hai chỗ, đều ở ngoài cùng, nhìn hệ thống như người dùng: gửi vào cửa nhận, đọc ra bằng REST và số đo.
+Hai chỗ (ddevtk đồng ý ngày 02/01/2027), đều ở ngoài cùng, nhìn hệ thống như người dùng: gửi vào cửa nhận, đọc ra bằng REST và số đo.
 
 1. **Bộ `e2e` đang có.** Tiến trình con thật trên Kafka, ClickHouse và PostgreSQL của lab. Nó đã biết giết ở từng gói mạng, cắt riêng từng kho, chạy năm tiến trình tách rời. Thêm bản thứ hai và `SIGSTOP` là đủ cho hai `jobs`, hai `matcher`, lệch giờ, thu token.
 2. **Địa chỉ ảo của lab nhiều bản.** Chỗ mới duy nhất. Cần nó vì HAProxy, keepalived, khoảng chờ lúc tắt và hai phiên bản chạy cạnh nhau chỉ có thật ở đó. Mọi `drill-*` và `make chaos LAB=multi` đi qua đây.

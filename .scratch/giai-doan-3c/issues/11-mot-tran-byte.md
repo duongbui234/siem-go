@@ -13,7 +13,7 @@
 **Kiểm nhanh:** `make drill-one-ingest`
 
 - [ ] Soát trước, chỉ viết phần thiếu: hàng đợi của syslog và thân nén đã đi qua ngân sách chung từ trước (`PublishWait`, `TestGzip_ReservesBeforeInflating_INV10`)
-- [ ] Bộ đệm đọc của kết nối syslog nằm ngoài ngân sách: 64 KiB mỗi kết nối, tới 256 KiB nữa cho một dòng dài. 1.024 kết nối là 64 tới 320 MiB. Chốt cách giữ trần và đo lại
+- [ ] Bộ đệm đọc của kết nối syslog nằm ngoài ngân sách: 64 KiB mỗi kết nối, tới 256 KiB nữa cho một dòng dài. Hai cửa, mỗi cửa 1.024 kết nối, là 128 tới 640 MiB. Chốt cách giữ trần và đo lại
 - [ ] `TestIngest_BombReleasesReservation_T23`: bom nén bị dừng, byte đang giữ về 0. Bài đang có đã phủ thì trỏ tới, không viết trùng
 - [ ] Chạm trần: HTTP trả 503 ngay, syslog ngừng đọc, UDP bỏ gói có đếm
 - [ ] Còn một `ingest` nhận 3.000 EPS trong 10 phút: không 503; ghi CPU và RAM cao nhất

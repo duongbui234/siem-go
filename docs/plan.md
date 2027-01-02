@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 02/01/2027 (4):** LLD đợt 1 của 3C xong, ba tệp [15](thiet-ke/15-nhieu-ban-va-can-bang-tai.md), [15b](thiet-ke/15b-nhip-song-va-han-muc.md), [15c](thiet-ke/15c-dia-chi-nguoi-gui-va-cach-tat.md), kèm [số đo 13 tiến trình thật](nghien-cuu/2027-01-02-do-lab-nhieu-ban.md): cao nhất 4,0 GiB cùng ba kho ở 1.000 EPS. Việc kế: ticket 02, 03, 04, 07, làm song song.
+
 **Thay đổi 02/01/2027 (3):** ddevtk duyệt ADR-0068 và 0069; [spec và 27 ticket của 3C](../.scratch/giai-doan-3c/spec.md) đã viết, hai đợt. Việc kế: ticket 01 (LLD 15).
 
 **Thay đổi 02/01/2027 (2):** grill 3C xong hai vòng, [kết quả ở mục 9 của kế hoạch 3C](ke-hoach/giai-doan-3c.md#9-câu-cần-chốt-khi-grill). Viết mã 3C ngay trong khi bài thoát của 2, 3A, 3B còn chờ; `v0.3.0` chỉ gắn khi các bài đó đạt. Việc kế: ddevtk duyệt [ADR-0068 và 0069](adr/README.md), rồi spec và mọi ticket của 3C.
