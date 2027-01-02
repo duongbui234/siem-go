@@ -125,8 +125,8 @@ services:
       - {source: pgbackrest, target: /etc/pgbackrest/conf.d/secret.conf, uid: "70", gid: "70", mode: 0400}
     # Đổi cấu hình sao lưu thì nhãn này đổi, nên `up` tạo lại container; Compose không nhìn vào nội dung bí mật.
     labels: {siem-go.backup: "${SINGLE_BACKUP_REV:-off}"}
-    # siem-go -target=all mở ba pool, mỗi pool tối đa 8 (pgdb), và năm pool một kết nối (bản chụp nguồn, parser, luật;
-    # số lô của ingest, số dòng bỏ của normalizer): 29. Cộng siemctl và 3 chỗ PostgreSQL giữ cho quản trị thì 100 còn
+    # siem-go -target=all mở ba pool, mỗi pool tối đa 8 (pgdb), và sáu pool một kết nối (bản chụp nguồn, parser, luật;
+    # số lô của ingest, số dòng bỏ của normalizer; nhịp sống): 30. Cộng siemctl và 3 chỗ PostgreSQL giữ cho quản trị thì 100 còn
     # dư nhiều, kể cả lúc hai bản cùng chạy.
     #
     # Bật sao lưu thì mỗi đoạn WAL được đẩy ra ngoài máy ngay khi đầy, và chậm nhất là 60 giây sau khi có thứ mới.

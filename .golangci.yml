@@ -268,6 +268,23 @@ linters:
           allow:
             - github.com/duongbui234/siem-go/internal/lease
             - github.com/duongbui234/siem-go/internal/platform
+        # live đếm bản đang sống trong PostgreSQL. Nó không biết ai dùng con số.
+        live:
+          files: ["**/internal/live/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal
+              desc: "live chỉ biết nhịp sống; app trao cho target một hàm trả số (LLD 15b)"
+          allow:
+            - github.com/duongbui234/siem-go/internal/live
+            - github.com/duongbui234/siem-go/internal/platform
+        # Target nào import live là kéo PostgreSQL vào đường chạy của nó; trang nguồn của api cũng nhận số qua app.
+        liveusers:
+          files: ["$all", "!**/internal/live/**", "!**/internal/app/**"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/duongbui234/siem-go/internal/live
+              desc: "chỉ app import live; target nhận func() int, nên đường nhận log không biết PostgreSQL (F-20, INV-15)"
         # reconcile hỏi kho và Kafka qua interface nhỏ của nó: app nối storage và kafkax vào (kien-truc 3.3).
         reconcile:
           files: ["**/internal/reconcile/**"]

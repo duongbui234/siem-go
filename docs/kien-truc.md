@@ -160,6 +160,7 @@ Ba mốc thời gian khác nhau, không bao giờ trộn: `time` (lúc sự vi�
 | `recovery`  | Sao lưu PostgreSQL bằng pgBackRest, phiếu khôi phục, khôi phục thử hằng tuần                                       | có          |
 | `notify`    | Kênh gửi (email, Telegram, Slack, Teams, webhook), hộp thư chờ (outbox), dọn tin cũ và nhịp chuông canh. `monitor` và `detect` báo tin qua hàm mà `app` nối vào | có          |
 | `lease`     | Quyền chạy có hạn: tên người giữ, gia hạn, dừng khi mất quyền, lùi dần sau khi sập; vòng việc nền và bảng `job_state` | có    |
+| `live`      | Số bản đang sống của `ingest`, `normalizer`, `jobs`: ghi nhịp vào `siem.instances` mỗi 5 giây, đếm nhịp trong 15 giây, tăng ngay mà giảm muộn, giữ số cũ khi PostgreSQL chết ([LLD 15b](thiet-ke/15b-nhip-song-va-han-muc.md) mục 3.1, 3.2). Chỉ `app` import nó, rồi trao cho target một hàm trả số: mức đầy của hàng đợi nhân với số đó khi mất số đo | có |
 | `monitor`   | Sự cố của chính siem-go: gom từ các việc nền, mở, đóng; sự kiện thử; canh hàng đợi, đĩa, nguồn im, hạn chứng chỉ, syslog UDP mất gói, nguồn đổi định dạng hay lệch giờ (việc `format-check`, LLD 11e; kho đếm, luật và trang do `app` đưa vào)              | có          |
 | `match`     | Khớp luật tức thời trên từng sự kiện của `events.norm` bằng bộ tính của `query`, ghi tín hiệu vào topic `alert`, chờ Kafka xác nhận rồi mới commit; ngắt riêng luật panic hay quá CPU, chặn số tín hiệu mỗi phút, và báo cả hai cùng phần Kafka đã xoá trước khi đọc | có          |
 | `rulesample` | Chạy mẫu của luật qua đúng đường sản phẩm: dòng thô qua parser đi kèm (`normalize`), dạng dòng của kho (`match.EventRow`), cả dòng của bản sao kiểm toán; bảng của `test_tables` qua `lookup`, kèm phép đổi bản bảng thành `query.LookupTable` mà `app` dùng chung. `siemctl` và `app` đưa vào chỗ `detect` khai là `Runner` ([LLD 11c](thiet-ke/11c-tep-luat-va-git.md) mục 3.7) | có |
@@ -206,6 +207,7 @@ flowchart TB
     APP --> API[api]
     APP --> ST[storage]
     APP --> SN[snapshot]
+    APP --> LV[live]
     APP --> SR[source]
     SR --> SN
     NO --> EN[enrich]
@@ -296,7 +298,7 @@ flowchart TB
 
 Bảy luật giữ hình này, kiểm bằng `depguard` (F-01, F-02, F-20):
 
-1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Đây là cách máy canh INV-15.
+1. `ingest` không import `pgx`, `source`, `snapshot`, `storage`. Nó chỉ biết một interface "token hay chứng chỉ này là của nguồn nào"; `app` nối bản chụp và tệp chặn khẩn vào. `normalize` cũng vậy, và `snapshot` không import `pgx`. Chỉ `app` import `live`; ai cần số bản đang sống thì nhận một hàm trả số. Đây là cách máy canh INV-15.
 2. Chỉ `storage/chquery` import thư viện ClickHouse; chỉ `platform/kafkax` import `franz-go`, gói khác dùng `kafkax.Record`. Ngoại lệ là `platform/errclass`, vì nó đọc mã lỗi của Kafka, và mã test. Chỉ `platform/s3x` import `minio-go`, kể cả trong test, và gói đó không có hàm xoá (T-34).
 3. `query` không biết kho là gì. `storage` import `query` để dịch điều kiện, không phải ngược lại. `sigma` cũng chỉ import `query`, không gọi mạng.
 4. `detect`, `api`, `reconcile`, `archive`, `sink`, `monitor` không import `storage`. Chúng khai interface nhỏ của mình; `app` đưa hiện thực vào. `detect` và `monitor` cũng không import `notify`, cùng cách đó.

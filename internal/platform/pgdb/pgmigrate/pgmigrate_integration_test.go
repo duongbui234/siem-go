@@ -285,6 +285,9 @@ func TestRoles_APIOnlyTriages_T05(t *testing.T) {
 		{stmt: "UPDATE siem.config_versions SET confirmed = 0 WHERE false"},
 		{stmt: "SELECT * FROM siem.source_stats", allowed: true},
 		{stmt: "DELETE FROM siem.source_stats WHERE false"},
+		// Nhịp sống của các bản (00061): đọc để nói hạn mức chia cho mấy, không ghi.
+		{stmt: "SELECT * FROM siem.instances", allowed: true},
+		{stmt: "DELETE FROM siem.instances WHERE false"},
 		{stmt: "SELECT * FROM siem.notify_channels"},
 		// Người, vai trò và khoá (00034): tạo được, sửa đúng vài cột, không xoá, không đổi tên hay mã.
 		{stmt: "INSERT INTO siem.users SELECT * FROM siem.users WHERE false", allowed: true},

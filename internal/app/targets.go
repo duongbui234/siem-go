@@ -17,6 +17,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/ingest"
 	"github.com/duongbui234/siem-go/internal/lease"
+	"github.com/duongbui234/siem-go/internal/live"
 	"github.com/duongbui234/siem-go/internal/normalize"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/install"
@@ -39,17 +40,18 @@ import (
 func ingestQueue(d Deps) kafkax.FillConfig {
 	return kafkax.FillConfig{
 		Kafka: d.Kafka("ingest"), Topic: d.Topics.IngestRaw, Readers: []string{d.Group(normalize.Group)}, Disk: true, Dir: d.Config.StateDir,
+		Writers: d.writers(live.Ingest),
 	}
 }
 
 // normalizerQueue nói normalizer canh hàng đợi nào: phần của events.norm mà event-sink chưa ghi vào kho. Nó
 // không dừng vì ổ đĩa: phần đã nhận mà không vào kho thì Kafka không bao giờ được dọn (LLD 05 mục 3.6).
 //
-// Topic này có hai bên ghi: normalizer, và jobs với tín hiệu của luật.
+// Topic này có hai loại bên ghi: normalizer, và jobs với tín hiệu của luật. Vì vậy số bên ghi không bao giờ dưới 2.
 func normalizerQueue(d Deps) kafkax.FillConfig {
 	return kafkax.FillConfig{
 		Kafka: d.Kafka("normalizer"), Topic: d.Topics.EventsNorm, Readers: []string{d.Group(sink.Group)}, Dir: d.Config.StateDir,
-		Writers: 2,
+		Writers: d.writers(live.Normalizer, live.Jobs),
 	}
 }
 
@@ -76,10 +78,10 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest", New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
+		{Name: "ingest", Counted: live.Ingest, New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
-		{Name: "normalizer", New: newNormalizer, Sources: true, Parsers: true, Topics: func(n kafkax.Names) []string {
+		{Name: "normalizer", Counted: live.Normalizer, New: newNormalizer, Sources: true, Parsers: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw, n.EventsNorm, n.IngestRawDLQ}
 		}},
 		{Name: "event-sink", New: newEventSink, Topics: func(n kafkax.Names) []string {
@@ -92,7 +94,7 @@ func defaultTargets() []Target {
 		}},
 		// jobs đọc tín hiệu của matcher ở alert, đối soát events.norm, và đọc bù thì dòng kho từ chối đi vào topic lỗi.
 		// Đối soát một topic sai cấu hình là canh một thứ đang mất.
-		{Name: "jobs", New: newJobs, Topics: func(n kafkax.Names) []string {
+		{Name: "jobs", Counted: live.Jobs, New: newJobs, Topics: func(n kafkax.Names) []string {
 			return []string{n.EventsNorm, n.EventsNormDLQ, n.Alert}
 		}, StoreAccount: func(c config.Config) (string, logging.Secret) {
 			return c.Jobs.ClickHouseUser, c.Jobs.ClickHousePassword

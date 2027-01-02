@@ -1241,7 +1241,7 @@ func TestFill_TwoWriters_TD37(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				share := func(c *FillConfig) { c.Writers = tc.writers }
+				share := func(c *FillConfig) { c.Writers = func() int { return tc.writers } }
 				normalizer, jobs := newRig(t, 2, 100*mb, share), newRig(t, 2, 100*mb, share)
 				jobs.parts = normalizer.parts // cùng một topic
 				normalizer.measure()

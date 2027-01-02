@@ -82,10 +82,11 @@ type FillConfig struct {
 	// Readers là các nhóm phải đọc xong; nhóm chậm nhất quyết định. Nhóm chưa chốt gì thì coi như chưa
 	// đọc gì. Nhóm nào chậm mà không được phép làm ngừng nhận log thì đừng đưa vào đây.
 	Readers []string
-	// Writers là số tiến trình cùng ghi topic này; 0 nghĩa là một. Fill chỉ đếm được byte của chính nó, nên mỗi byte
-	// đó được tính Writers lần: mất số đo thì các bên cộng lại vẫn không vượt ngưỡng (TD-37). Số cố định, đủ cho một
-	// bản cài một máy; đếm bên ghi đang sống là việc của giai đoạn 3C.2.
-	Writers int
+	// Writers trả số tiến trình đang cùng ghi topic này; nil hay số dưới 1 nghĩa là một. Fill chỉ đếm được byte của chính nó,
+	// nên mỗi byte đó được tính ngần ấy lần: mất số đo thì các bên cộng lại vẫn không vượt ngưỡng (TD-37). Số được phép đổi
+	// giữa chừng (LLD 15b mục 3.3). Hàm được gọi khi Fill đang giữ khoá, từ nhiều goroutine: không được chặn, không được gọi
+	// ngược lại Fill.
+	Writers func() int
 	// Disk bật việc đóng khi ổ của Kafka gần hết chỗ. Chỉ ingest bật: những target phía sau dừng theo thì
 	// phần đã nhận không bao giờ vào kho để Kafka dọn được.
 	Disk bool
@@ -158,7 +159,10 @@ type part struct {
 	unread           unreadPart // ở lần đo cuối
 	written, records int64      // tổng byte và số bản ghi tiến trình này đã ghi, chỉ tăng
 	base             int64      // written ngay trước lần đo cuối
-	at               time.Time
+	// writers là số bên ghi lớn nhất thấy từ lần đo cuối. Một bên chết giữa lúc mất số đo thì phần nó đã ghi vẫn nằm trong Kafka
+	// mà không ai còn đếm; nhân với số bên còn sống là quên phần đó, và tổng vượt ngưỡng (LLD 15b mục 3.3).
+	writers int
+	at      time.Time
 }
 
 // point là mức đầy tại một lúc, cho phép dự báo.
@@ -326,6 +330,7 @@ func (f *Fill) record(v view, err error, written []int64) error {
 		if int(id) < len(written) {
 			p.base = written[id]
 		}
+		p.writers = 0 // phần của mọi bên tới lúc này đã nằm trong số đo; standing đặt lại ngay dưới đây
 		p.backlog.observe(reading{start: v.bounds.Start[id], end: end, size: size, leader: v.sizes.Leader[id], written: p.base})
 		p.unread = p.backlog.unread(v.read[id]) // nhóm chưa chốt thì là 0: chưa đọc gì
 		p.at = now
@@ -376,6 +381,9 @@ type standing struct {
 
 // standing tính mức đầy ngay lúc này: số đo cuối, cộng phần tiến trình tự ghi từ đó, cộng phần đã nhận mà
 // Kafka chưa xác nhận (pending) chia đều cho các partition. Gọi khi đang giữ mu, sau khi đã ready.
+//
+// Phần tự ghi nhân với số bên ghi: mỗi bên dừng khi "số bên × phần mình" chạm chỗ còn lại, nên phần mỗi bên không quá một
+// phần đều của chỗ đó, và cộng lại không quá nó, dù họ ghi không đều.
 func (f *Fill) standing() standing {
 	s := standing{room: stopRatio, stop: stopRatio}
 	if f.limit <= 0 || len(f.parts) == 0 { // retention.bytes = -1: Kafka không bao giờ xoá theo dung lượng
@@ -384,6 +392,10 @@ func (f *Fill) standing() standing {
 	var buffered int64
 	if f.pending != nil {
 		buffered = f.pending() / int64(len(f.parts))
+	}
+	writers := 1
+	if f.cfg.Writers != nil {
+		writers = max(f.cfg.Writers(), 1)
 	}
 	for i := range f.parts {
 		p := &f.parts[i]
@@ -394,7 +406,8 @@ func (f *Fill) standing() standing {
 				queued = p.unread.atLeast(perRecord(p.written, p.records))
 			}
 		}
-		own := int64(max(f.cfg.Writers, 1)) * (p.written - p.base + buffered)
+		p.writers = max(p.writers, writers)
+		own := int64(p.writers) * (p.written - p.base + buffered)
 		ratio := float64(queued+own) / float64(f.limit)
 		s.ratio = max(s.ratio, ratio)
 		if room := stop - ratio; room < s.room {

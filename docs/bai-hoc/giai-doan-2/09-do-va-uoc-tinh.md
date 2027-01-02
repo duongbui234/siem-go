@@ -142,6 +142,6 @@ Ba dòng cuối lúc đầu cũng **xanh**. Mọi bài đều tự nối `Hook` 
 2. Kafka không trả lời câu hỏi đo suốt hai giờ, nhưng <code>event-sink</code> vẫn đọc đều. Mức đầy đi đâu?
    <details><summary>Đáp</summary>Vẫn tăng theo phần tự ghi, vì không ai biết nhóm đọc tới đâu. Hỏi lại được thì con số thật thay thế, và cửa mở lại nếu nó dưới ngưỡng.</details>
 3. Có hai bản <code>ingest</code> cùng ghi. Phép tính sai ở đâu?
-   <details><summary>Đáp</summary>Mỗi bản chỉ đếm phần mình ghi. Còn đo được thì lệch tối đa phần bản kia ghi trong 10 giây; mù thì lệch mãi. Đó là TD-37.</details>
+   <details><summary>Đáp</summary>Mỗi bản chỉ đếm phần mình ghi. Còn đo được thì lệch tối đa phần bản kia ghi trong 10 giây; mù thì lệch mãi. Đó là TD-37, trả ở <a href="../giai-doan-3c/07-dong-ho-cua-ai.md">bài 07 giai đoạn 3C</a>: nhân phần mình với số bản đang cùng ghi.</details>
 4. <code>f.mu.Lock()</code> rồi gọi <code>insp.Sizes(…)</code> bên trong thì hỏng gì?
    <details><summary>Đáp</summary>Kafka treo thì khoá bị giữ tới 5 giây, và mọi yêu cầu HTTP đứng chờ ở <code>Open</code>.</details>

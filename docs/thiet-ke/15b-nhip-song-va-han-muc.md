@@ -6,7 +6,7 @@
 
 **Ticket:** 07 (số bản sống), 08 (hạn mức HTTP), 09 (hạn mức syslog), 11 (trần byte).
 
-**Thay đổi 02/01/2027:** bản đầu.
+**Thay đổi 02/01/2027:** bản đầu. Sau ticket 07: nhịp đầu kiểm mã bản cài, và dòng ở tương lai không được đếm (mục 3.1).
 
 Hai tài liệu đi cùng: LLD 15 (compose, HAProxy, keepalived, drill) và LLD 15c (`trusted_proxies`, PROXY protocol, sổ kết nối, trần kết nối theo nguồn, cách tắt, đóng êm). Mọi migration và mọi trường REST, `siemctl`, web của đợt 1 nằm ở tài liệu này, kể cả công tắc đóng êm mà 15c dùng.
 
@@ -103,14 +103,14 @@ func ReadIngests(ctx context.Context, db DB) (int, error)
 
 **Ai ghi.** Tiến trình có ít nhất một trong ba target trên. `api` và `event-sink` không ghi; `event-sink` không nối PostgreSQL. Một tiến trình `-target=all` ghi ba dòng cùng `instance_id`, nên mỗi target đếm đúng 1 và kiểu `single` chạy như trước.
 
-**Kết nối.** Một pool riêng, `MaxConns = 1`, vai `siem_app`. Không mượn pool của bản chụp nguồn hay của vòng ghi số đếm: một lượt đọc trọn bảng nguồn có hạn 4 giây, đủ làm trễ một nhịp, và trễ nhịp là N sai. Giá là thêm một kết nối PostgreSQL cho mỗi tiến trình, tức bảy ở lab nhiều bản.
+**Kết nối.** Một pool riêng, `MaxConns = 1`, vai `siem_app`. Không mượn pool của bản chụp nguồn hay của vòng ghi số đếm: một lượt đọc trọn bảng nguồn có hạn 4 giây, đủ làm trễ một nhịp, và trễ nhịp là N sai. Giá là thêm một kết nối PostgreSQL cho mỗi tiến trình, tức bảy ở lab nhiều bản; kiểu một máy thành tối đa 30 trên 100.
 
 **Một nhịp** là một giao dịch, hạn 4 giây:
 
-1. Chỉ nhịp **thành công đầu tiên**: xoá dòng cùng `name`, cùng target, khác `instance_id`. Đó là lần chạy trước của chính mình, bị giết rồi bật lại. Không có bước này thì bật lại nhanh làm N dư một trong 15 giây.
+1. Chỉ tới khi có nhịp **thành công đầu tiên**: kiểm database này đúng là của bản cài (`siem.install`), không thì nhịp hỏng và không ghi gì, vì dòng của ta làm bản cài kia đếm dư. Rồi xoá dòng cùng `name`, cùng target, khác `instance_id`. Đó là lần chạy trước của chính mình, bị giết rồi bật lại. Không có bước này thì bật lại nhanh làm N dư một trong 15 giây.
 2. UPSERT các dòng của mình, `last_seen = now()`.
-3. Xoá dòng cũ hơn 1 giờ, của bất kỳ ai. Không cần việc nền nào dọn.
-4. Đếm theo target các dòng có `last_seen` trong 15 giây.
+3. Xoá dòng cách hiện tại quá 1 giờ, về cả hai phía, của bất kỳ ai. Không cần việc nền nào dọn.
+4. Đếm theo target các dòng có `last_seen` cách hiện tại không quá 15 giây, cũng về cả hai phía. Đồng hồ PostgreSQL lùi, hay bản sao lưu được khôi phục sang máy có giờ chậm hơn, để lại dòng ở tương lai; chỉ hỏi "mới hơn 15 giây trước" thì một bản đã chết được đếm tới khi giờ đuổi kịp dòng của nó.
 
 Mọi giờ là `now()` của PostgreSQL. Đồng hồ của các máy lệch nhau không ảnh hưởng.
 
@@ -559,6 +559,7 @@ Phần còn lại tới 256 MB dành cho kết nối HTTP, bản chụp nguồn,
 |---|---|
 | DDL mục 4: lên, lên lần hai, xuống, lên lại, trên PostgreSQL 18.7 của lab, trong database tạm đã xoá, sau đủ 60 migration đang có | Chạy được; nguồn có từ trước nhận 2.000.000 và `true` |
 | Mọi câu SQL mục 4, dưới vai `siem_app` và `siem_api`; các việc ghi không được phép | Đúng; việc không được phép bị từ chối |
+| Ba tiến trình `ingest` thật trên lab: giết một bản; tắt êm một bản | Hai bản kia xuống 2 sau 18,9 giây; sau 3,9 giây |
 | Thuật toán N với ba vòng nhịp thật nối PostgreSQL qua một cầu nối cắt được: cắt 60 giây, thông lại, giết một vòng | N giữ 3 suốt lúc cắt và sau khi thông; 15 giây sau khi giết thì còn 2 |
 | Thùng token trong `testing/synctest` | 1,000 → 1,500 MB/giây khi N 3 → 2; syslog bốn kết nối 3,000 MB/giây; lô 4 MiB với phần 0,1 MB/giây: 0,101 |
 | Giá của `Check` cộng `Take` | 153 ns, 215 ns khi bốn nhân tranh nhau, 0 lần cấp phát |
@@ -720,7 +721,7 @@ Log: N đổi là một dòng INFO (`target`, số cũ, số mới). Chạm hạ
 | Mã | Việc | Ticket |
 |---|---|---|
 | `migrations/postgres/siem/00061…` | Mới | 07 |
-| `internal/live/` | Mới: `live.go` (vòng nhịp, SQL), `tally.go` (thuật toán, hàm thuần), `file.go` | 07 |
+| `internal/live/` | Mới: `live.go` (vòng nhịp), `postgres.go` (SQL), `tally.go` (thuật toán, hàm thuần), `file.go` | 07 |
 | `internal/platform/kafkax/fill.go` | `Writers` thành hàm; `part.writers` | 07 |
 | `internal/app/app.go`, `live.go` (mới) | Pool, `Counter.Run` là một watcher, `Leave()` ngay sau `ShuttingDown()` | 07 |
 | `internal/app/targets.go`, `jobs.go` | Nối `Writers`; bỏ `Writers: 2` | 07 |
@@ -771,9 +772,11 @@ Cách tìm: đọc mã mọi bài gửi lô lớn hay lặp vào một nguồn, 
 | PostgreSQL nghỉ 60 giây, N giữ nguyên | `TestLiveCount_PostgresOutageKeepsLast` (`testing/synctest`, kho giả) | 07 |
 | Vừa sống lại, N không lúc nào xuống 1 | `TestLiveCount_NoDropRightAfterRecovery`, gồm ca giờ PostgreSQL nhảy và tiến trình đứng hình | 07 |
 | Tăng ngay; giảm sau khi giết, sau khi tắt êm | `TestLiveCount_GrowsAtOnceShrinksLate` | 07 |
+| Từng nhịp của thuật toán, gồm đúng một nhịp hỏng | `TestTally_ShrinksOnlyAfterUnbrokenReads` | 07 |
+| Ba tiến trình `ingest` thật: giết một, cắt PostgreSQL, bật lại khi PostgreSQL chết, tắt êm | `TestE2E_LiveInstances_INV15` (integration) | 07 |
 | Tệp: vắng, hỏng, của bản cài khác, số vô lý | `TestLiveFile_BadFileMeansOne` | 07 |
 | SQL thật, hai vai, `-target=all` đếm mỗi target 1, bật lại cùng tên | `TestLive_Postgres` (integration) | 07 |
-| Ba bản mù số đo, một bản chết giữa chừng, tổng không quá 90% | `TestFill_LiveWriters_TD37`; giữ `TestFill_TwoWriters_TD37` | 07 |
+| Ba bản mù số đo, một bản chết giữa chừng, tổng không quá 90% | `TestFill_LiveWriters_TD37`, và 100 kịch bản ngẫu nhiên trong `TestFill_LiveWritersRandom_TD37`; giữ `TestFill_TwoWriters_TD37` | 07 |
 | Bật khi PostgreSQL chết: `/readyz` 200 | Một ca trong bài e2e của ticket 08 | 08 |
 | N 3 xuống 2, mỗi máy 1 lên 1,5 MB/giây | `TestQuota_RedistributesWhenInstanceDies` | 08 |
 | Đổi hạn mức giữa chừng; lô to hơn thùng; trả lại; 0 cấp phát | `TestQuota_Bucket` | 08 |

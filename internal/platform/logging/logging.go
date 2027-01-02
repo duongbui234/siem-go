@@ -30,6 +30,7 @@ const (
 	KeyOffset      = "offset"
 	KeyStack       = "stack" // stack của panic đã chặn; không chứa giá trị panic (T-17)
 	KeyCount       = "count"
+	KeyPrevious    = "previous" // giá trị ngay trước khi đổi, đi cùng KeyCount
 	KeySourceID    = "source_id"
 	KeyConnection  = "connection_id" // UUIDv7 của một kết nối syslog, cùng giá trị trong bản ghi
 	KeyRecordIndex = "record_index"  // thứ tự của bản ghi trên kết nối, đếm từ 0

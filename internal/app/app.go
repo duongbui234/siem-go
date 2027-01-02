@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/live"
 	"github.com/duongbui234/siem-go/internal/normalize/parsers"
 	"github.com/duongbui234/siem-go/internal/platform/buildinfo"
 	"github.com/duongbui234/siem-go/internal/platform/config"
@@ -63,6 +64,8 @@ type Target struct {
 	Parsers bool
 	// Rules: target cần bản chụp luật tức thời. Tiến trình có target như vậy đòi state_dir và postgres.dsn.
 	Rules bool
+	// Counted là loại mà tiến trình chạy target này được đếm trong siem.instances; rỗng: không ai cần biết có mấy bản.
+	Counted live.Target
 	// StoreAccount trả tài khoản ClickHouse mà target đọc kho bằng nó, để app kiểm kho mang đúng mã bản cài
 	// (storecheck.go); nil: target không đọc kho, hay tự kiểm (event-sink). Mật khẩu rỗng nghĩa là lần chạy này
 	// không đụng tới kho.
@@ -95,6 +98,8 @@ type Deps struct {
 	userParsers *parserSnapshot
 	// rules là bản chụp luật tức thời; nil khi không target nào cần.
 	rules *ruleSnapshot
+	// live đếm các bản đang sống; nil khi không target nào được đếm. Target hỏi qua writers.
+	live *live.Counter
 }
 
 // Kafka trả cấu hình client Kafka của một target, clientID là tên target hiện ở log của broker.
@@ -316,6 +321,15 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		defer rules.close()
 		deps.rules = rules
 	}
+	instances, err := openLive(ctx, selected, deps, instanceID, log, reg)
+	if err != nil {
+		return err
+	}
+	if instances != nil {
+		defer instances.close() // sau p.run: vòng nhịp đã dừng
+		deps.live, p.leaving = instances.Counter, instances.Leave
+		watchers = append(watchers, instances.Run)
+	}
 	if err := p.create(ctx, selected, deps); err != nil {
 		return err
 	}
@@ -409,6 +423,8 @@ type process struct {
 	timeout  time.Duration // hạn tắt êm, gồm cả chờ việc dở lẫn Close
 	services []running
 	stopping time.Time // lúc bắt đầu tắt; mốc "stopped" ghi thời lượng tính từ đây
+	// leaving được gọi một lần lúc bắt đầu tắt, ngay sau khi /readyz thành 503; nil là không có ai cần biết. Không được chặn.
+	leaving func()
 }
 
 type running struct {
@@ -504,7 +520,7 @@ func (a *adminServer) stop() {
 
 // run chạy mọi target và watcher (Guard topic, vòng làm mới bản chụp) tới khi ctx bị huỷ, một target
 // trả về, cổng quản trị chết, hay một watcher trả về; rồi tắt: /readyz 503, huỷ ctx, chờ target trả về,
-// rồi đóng. Watcher phải trả về ngay khi ctx huỷ. Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
+// rồi đóng. Watcher phải trả về ngay khi ctx huỷ, chậm nhất một giây (vòng nhịp sống xoá dòng của nó). Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
 // Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
 func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ...func(context.Context) error) error {
 	runCtx, cancel := context.WithCancel(ctx)
@@ -547,11 +563,14 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ..
 	// Bước 1–2: /readyz 503 trước, rồi mới huỷ ctx để target ngừng nhận việc.
 	p.stopping = time.Now()
 	p.checker.ShuttingDown()
+	if p.leaving != nil {
+		p.leaving() // các bản kia bớt đếm bản này sớm chừng nào thì sớm được phần hạn mức của nó chừng ấy
+	}
 	cancel()
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
 	defer stop()
 
-	// Watcher trả về ngay khi ctx huỷ; lỗi nó thấy đúng lúc tắt vẫn đáng báo.
+	// Lỗi watcher thấy đúng lúc tắt vẫn đáng báo. Chờ ở đây không làm target tắt chậm: chúng đang tắt từ cancel ở trên.
 	for ; waiting > 0; waiting-- {
 		if err := <-watched; err != nil {
 			errs = append(errs, err)
