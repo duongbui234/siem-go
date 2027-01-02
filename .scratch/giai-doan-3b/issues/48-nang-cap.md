@@ -39,3 +39,12 @@ Chưa làm, nên ticket chưa đóng:
 Sửa một lỗi: `single-restore-copy.sh` từ chối mọi bản cài ở `/etc/siem-go` vì đường dẫn chứng chỉ trong container.
 
 Còn lại, cần chủ máy quyết: tiếp quản bản thật (tiep-quan.md mục 4; chạy `restore verify` trước, lần đạt gần nhất là 26/12/2026), gõ các lệnh `sudo systemctl`, rồi xoá ba script cũ. Chưa ai đăng nhập web của bản chép.
+
+**02/01/2027.** Tiếp quản bản đang giữ log thật, ddevtk bảo làm, Claude chạy. Trước đó `restore verify` đạt (414 tệp, 487.964 sự kiện, 10 phút 8 giây). Từ `v0.1.0-187-gd598136` lên `v0.1.0-289-g33238fe`, đúng image đã diễn tập, mất 46 giây:
+
+- sự kiện thử đi đủ sáu bước; `doctor` 0 đỏ, 1 vàng (còn tệp `*.pre-adopt`); không sự cố nào mở;
+- không nguồn nào ít sự kiện đi. Dòng journald (đã trừ các unit Vector bỏ qua) và dòng trong kho khớp từng phút từ 16:34 tới 16:37: 8, 73, 146, 25;
+- 36 luật, 3 luật cảnh báo như trước; 33 việc nền không lỗi; lần đầu thấy gom bù xong;
+- bốn lệnh `sudo systemctl` đã chạy, unit trỏ vào lệnh mới; `backup run` đạt.
+
+Còn lại: xoá `setup.sh`, `up.sh`, `single-upgrade.sh` (TD-108). Chờ đêm 03/01 xem hai timer chạy dưới quyền root có đạt không. Bản cài chưa có tài khoản web nào, ddevtk tự tạo bằng `user first-admin`; GeoIP chưa bật.

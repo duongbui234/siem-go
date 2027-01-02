@@ -5,7 +5,7 @@
 - Bản cài **mới** thì dùng `siemctl install` ([LLD 11b](../thiet-ke/11b-cai-bang-mot-lenh.md)), không cần trang này.
 - Bản cài do `deploy/single/setup.sh` dựng (ví dụ `/etc/siem-go`) thì **tiếp quản** một lần, sau đó nâng cấp bằng `siemctl upgrade`.
 
-**Đã thử tới đâu (01/01/2027):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. Ngày 01/01/2027, diễn tập theo mục 3 trên **bản chép của bản cài đang giữ log thật** (`d598136` lên `v0.1.0-289-g33238fe`) đạt: bản thật dừng 13 giây để chép khoảng 3 GB volume, tiếp quản mất khoảng 30 giây, số sự kiện không giảm, `doctor` không mục đỏ, 36 luật chạy không lỗi; bản chép không có tài khoản web nào, và `siemctl user first-admin` trên nó tạo được quản trị. **Chưa thử:** tiếp quản chính bản thật, đăng nhập web của bản chép, các unit systemd với `sudo`, và `-stores`.
+**Đã thử tới đâu (02/01/2027):** trên một bản cài script dựng riêng ở bản `d598136` và các bản chép của nó, trên một máy, với Docker thật: tiếp quản đạt; tiếp quản một image cố ý hỏng thì bản cũ chạy lại; nâng cấp đạt; nâng cấp một image hỏng thì tự về bản cũ; sao lưu, xuất bản lưu, khôi phục thử và nạp tay bản dump đều đạt. Ngày 01/01/2027, diễn tập theo mục 3 trên **bản chép của bản cài đang giữ log thật** (`d598136` lên `v0.1.0-289-g33238fe`) đạt: bản thật dừng 13 giây để chép khoảng 3 GB volume, tiếp quản mất khoảng 30 giây, số sự kiện không giảm, `doctor` không mục đỏ, 36 luật chạy không lỗi; bản chép không có tài khoản web nào, và `siemctl user first-admin` trên nó tạo được quản trị. Ngày 02/01/2027, **tiếp quản chính bản đang giữ log thật** lên cùng image đó đạt: cả lệnh mất 46 giây, `doctor` không mục đỏ, không nguồn nào ít sự kiện đi, số dòng journald của bốn phút quanh lúc đổi khớp từng phút với kho; các unit mới đã nạp bằng `sudo systemctl`, và `backup run` gõ tay đạt. **Chưa thử:** sao lưu và khôi phục thử do timer chạy dưới quyền root, tắt rồi bật lại máy, đăng nhập web, và `-stores`.
 
 ## 1. Trước khi làm
 
@@ -25,6 +25,8 @@ Bản cài có khai sao lưu ngoài máy (`pgbackrest.conf`) thì tiếp quản 
 ```sh
 /etc/siem-go/siemctl restore verify
 ```
+
+Nó tải lần lượt từng tệp bản lưu của mấy ngày gần nhất, nên lâu dần theo số tệp: 414 tệp mất 10 phút (02/01/2027). Đừng đặt giới hạn thời gian ngắn cho nó: bị cắt giữa chừng thì phải chạy lại từ đầu.
 
 Bản cài chưa khai sao lưu thì phải thêm `-without-backup`, tức là chấp nhận chỉ có bản dump nằm trên cùng đĩa.
 

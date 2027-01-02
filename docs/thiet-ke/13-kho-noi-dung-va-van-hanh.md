@@ -6,6 +6,8 @@
 
 **Ticket:** 38 (tài liệu này), 39 tới 42 (parser), 43 tới 45 (Sigma, kho luật), 46, 47 (trang, độ phủ, hồ sơ), 48 tới 50 (nâng cấp, `doctor`, demo).
 
+**Thay đổi 02/01/2027 (ticket 48):** mục 4.3: đã tiếp quản bản đang giữ log thật, unit systemd đã nạp bằng `sudo`.
+
 **Thay đổi 01/01/2027 (ticket 48):** mục 4.3: diễn tập tiếp quản trên bản chép của bản cài đang giữ log thật đạt; sửa chốt kiểm của `single-restore-copy.sh` từ chối mọi bản cài ở `/etc/siem-go`.
 
 **Thay đổi 31/12/2026 (ticket 50):** mục 3.10: việc `idle-rules` thêm điều kiện của kho luật; đường `GET /v1/todo` theo ADR-0066 (chấp nhận cùng ngày, ddevtk).
@@ -30,7 +32,7 @@
 |---|---|---|
 | 1 | Mục tiêu, `INV`, `NFR` | Mục 1 |
 | 2 | Phương án đã loại | Mục 10 |
-| 3 | Hợp đồng đã chạy thử | Mục 4.3: DDL trên PostgreSQL 18.7, SQL trên ClickHouse 26.8.62.8, dạng câu của bộ dịch qua `query.Compile`, [phép thử 5](../nghien-cuu/2026-12-30-thi-nghiem-5-dich-sigma.md), chuỗi nâng cấp và tiếp quản. Chưa thử: unit systemd chạy thật, định dạng log của FortiGate, pfSense (ticket của chúng thử) |
+| 3 | Hợp đồng đã chạy thử | Mục 4.3: DDL trên PostgreSQL 18.7, SQL trên ClickHouse 26.8.62.8, dạng câu của bộ dịch qua `query.Compile`, [phép thử 5](../nghien-cuu/2026-12-30-thi-nghiem-5-dich-sigma.md), chuỗi nâng cấp và tiếp quản. Chưa thử: hai timer systemd chạy dưới quyền root, định dạng log của FortiGate, pfSense (ticket của chúng thử) |
 | 4 | Trình tự có nhánh lỗi | Mục 3.8, 6 |
 | 5 | Danh tính và mối đe doạ | Mục 4.2; T-84 tới T-88 |
 | 6 | Trần có số | Mục 5 |
@@ -592,6 +594,7 @@ Trường của hàng phong bì (`raw_data`, `source_id`, `time`, `class_uid`, �
 | Nạp tay bản dump trước nâng cấp | `pg_restore --clean --if-exists --single-transaction` | Đạt, sau đó `smoke` đạt |
 | Unit systemd sinh ra | `systemd-analyze verify`, **không** cài bằng `sudo` | Không lỗi |
 | Tiếp quản trên bản chép của **bản đang giữ log thật** (01/01/2027) | `single-restore-copy.sh /etc/siem-go`, rồi `install -adopt` lên `v0.1.0-289-g33238fe` | Đạt, `doctor` không mục đỏ. Lần chạy đầu script từ chối: đường dẫn chứng chỉ **trong container** (`/etc/siem-go/certs/`) trùng thư mục cài mặc định; chốt kiểm nay bỏ đúng tiền tố đó. Script không có bài tự động, và các lần thử trước dùng thư mục khác nên không lộ |
+| Tiếp quản chính **bản đang giữ log thật** (02/01/2027) | `restore verify`, rồi `install -adopt` lên `v0.1.0-289-g33238fe`; bốn lệnh `sudo systemctl` | Đạt sau 46 giây, `doctor` không mục đỏ, dòng journald quanh lúc đổi khớp từng phút với kho. Chưa thấy hai timer chạy dưới quyền root, chưa bật lại máy |
 
 ## 5. Trần
 
