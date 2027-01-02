@@ -122,6 +122,7 @@ func TestLoad(t *testing.T) {
 					ID: "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10", Profile: install.Lab, DesignEPS: 5, DesignLogBytes: 310,
 					AcceptIDs: []string{"0b9d6c1e-52a4-4f0f-8a37-c1d2e3f40516", "6f1c2a9e-0d4b-4c7a-9b1e-2f5a8c3d7e10"},
 				}
+				c.ShutdownDrainDelay = 8 * time.Second // mặc định của kiểu lab
 			},
 		},
 		{
@@ -228,6 +229,47 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+// TestLoad_DrainDelay: khoảng vẫn nhận việc khi tắt theo kiểu cài khi không khai, và số đã khai thắng ở mọi kiểu, kể cả số 0.
+// Kiểu single phải là 0: không có bản nào khác để chuyển việc sang, nên chờ chỉ làm khởi động lại lâu thêm (LLD 15c mục 3.1).
+func TestLoad_DrainDelay(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		env  []string
+		yaml string
+		want time.Duration
+	}{
+		{name: "chưa khai kiểu cài", want: 0},
+		{name: "single", env: []string{"SIEM_INSTALL_PROFILE=single"}, want: 0},
+		{name: "lab", env: []string{"SIEM_INSTALL_PROFILE=lab"}, want: 8 * time.Second},
+		{name: "cluster", env: []string{"SIEM_INSTALL_PROFILE=cluster"}, want: 8 * time.Second},
+		{name: "kiểu cài đọc từ tệp", yaml: "install:\n  profile: cluster\n", want: 8 * time.Second},
+		{name: "lab tắt khoảng chờ", env: []string{"SIEM_INSTALL_PROFILE=lab", "SIEM_SHUTDOWN_DRAIN_DELAY=0s"}, want: 0},
+		{name: "lab tắt khoảng chờ trong tệp", yaml: "install:\n  profile: lab\nshutdown_drain_delay: 0s\n", want: 0},
+		{name: "single tự đặt", env: []string{"SIEM_INSTALL_PROFILE=single", "SIEM_SHUTDOWN_DRAIN_DELAY=3s"}, want: 3 * time.Second},
+		{name: "vừa khít hạn tắt", env: []string{"SIEM_SHUTDOWN_DRAIN_DELAY=8s", "SIEM_SHUTDOWN_TIMEOUT=30s"}, want: 8 * time.Second},
+		{name: "không chờ thì hạn tắt ngắn vẫn được", env: []string{"SIEM_INSTALL_PROFILE=single", "SIEM_SHUTDOWN_TIMEOUT=5s"}, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := ""
+			if tt.yaml != "" {
+				path = filepath.Join(t.TempDir(), "siem.yaml")
+				if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := config.Load(tt.env, path)
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if cfg.ShutdownDrainDelay != tt.want {
+				t.Errorf("ShutdownDrainDelay = %v, muốn %v", cfg.ShutdownDrainDelay, tt.want)
+			}
+		})
+	}
+}
+
 // TestLoadRejectsInvalid: một lỗi nêu đủ mọi trường sai, để người vận hành sửa một lượt.
 func TestLoadRejectsInvalid(t *testing.T) {
 	t.Parallel()
@@ -240,6 +282,17 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "instance có dấu cách", env: []string{"SIEM_INSTANCE=may 1"}, wantKeys: []string{"instance"}},
 		{name: "instance dài 65 ký tự", env: []string{"SIEM_INSTANCE=" + strings.Repeat("a", 65)}, wantKeys: []string{"instance"}},
 		{name: "hạn tắt không dương", env: []string{"SIEM_SHUTDOWN_TIMEOUT=0s"}, wantKeys: []string{"shutdown_timeout"}},
+		{name: "khoảng chờ khi tắt âm", env: []string{"SIEM_SHUTDOWN_DRAIN_DELAY=-1s"}, wantKeys: []string{"shutdown_drain_delay"}},
+		{
+			name:     "hạn tắt không chứa nổi khoảng chờ đã khai",
+			env:      []string{"SIEM_SHUTDOWN_DRAIN_DELAY=8s", "SIEM_SHUTDOWN_TIMEOUT=29999ms"},
+			wantKeys: []string{"shutdown_timeout", "shutdown_drain_delay"},
+		},
+		{
+			name:     "hạn tắt không chứa nổi khoảng chờ mặc định của kiểu lab",
+			env:      []string{"SIEM_INSTALL_PROFILE=lab", "SIEM_SHUTDOWN_TIMEOUT=20s"},
+			wantKeys: []string{"shutdown_timeout", "shutdown_drain_delay", "lab and cluster"},
+		},
 		{name: "địa chỉ quản trị thiếu cổng", env: []string{"SIEM_ADMIN_ADDR=localhost"}, wantKeys: []string{"admin.addr"}},
 		{name: "broker rỗng giữa danh sách", env: []string{"SIEM_KAFKA_BROKERS=a:1,,b:2"}, wantKeys: []string{"kafka.brokers"}},
 		{

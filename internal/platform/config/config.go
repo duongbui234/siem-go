@@ -48,6 +48,11 @@ type Config struct {
 	// ShutdownTimeout là hạn tắt êm sau SIGTERM, mặc định 30 s. Phải nhỏ hơn hạn chờ của
 	// nền tảng chạy; ≤ 0 là lỗi vì target sẽ không kịp làm xong việc dở.
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// ShutdownDrainDelay là khoảng vẫn nhận việc sau SIGTERM, để máy cân bằng tải kịp thôi gửi tới (LLD 15c mục 3.5). Chỉ
+	// có nghĩa với tiến trình chạy ingest hay api. Không khai thì theo kiểu cài: single 0, lab và cluster 8 giây. Đặt ngắn
+	// hơn thời gian máy cân bằng tải cần để thấy /readyz 503 thì người gửi gặp lỗi nối ở mỗi lần thay tiến trình. Lớn hơn 0
+	// thì phải nhỏ hơn ShutdownTimeout ít nhất drainedStop.
+	ShutdownDrainDelay time.Duration `koanf:"shutdown_drain_delay"`
 	// Kafka là địa chỉ cụm Kafka; chỉ bắt buộc với target dùng Kafka (kiểm ở New của target).
 	Kafka Kafka `koanf:"kafka"`
 	// Postgres là kết nối PostgreSQL; chỉ bắt buộc với target dùng PostgreSQL.
@@ -550,13 +555,14 @@ var envKeys = map[string]string{ //nolint:gosec // G101: tên biến môi trư�
 	"SIEM_INSTALL_DESIGN_LOG_BYTES": "install.design_log_bytes",
 	"SIEM_INSTALL_ACCEPT_IDS":       "install.accept_ids",
 
-	"SIEM_INSTANCE":         "instance",
-	"SIEM_ADMIN_ADDR":       "admin.addr",
-	"SIEM_LOG_LEVEL":        "log.level",
-	"SIEM_SHUTDOWN_TIMEOUT": "shutdown_timeout",
-	"SIEM_STATE_DIR":        "state_dir",
-	"SIEM_KAFKA_BROKERS":    "kafka.brokers",
-	"SIEM_POSTGRES_DSN":     "postgres.dsn",
+	"SIEM_INSTANCE":             "instance",
+	"SIEM_ADMIN_ADDR":           "admin.addr",
+	"SIEM_LOG_LEVEL":            "log.level",
+	"SIEM_SHUTDOWN_TIMEOUT":     "shutdown_timeout",
+	"SIEM_SHUTDOWN_DRAIN_DELAY": "shutdown_drain_delay",
+	"SIEM_STATE_DIR":            "state_dir",
+	"SIEM_KAFKA_BROKERS":        "kafka.brokers",
+	"SIEM_POSTGRES_DSN":         "postgres.dsn",
 
 	"SIEM_KAFKA_TOPIC_PREFIX": "kafka.topic_prefix",
 
@@ -663,6 +669,23 @@ var defaults = map[string]any{
 	"enrich.geoip.url": "https://download.db-ip.com/free",
 }
 
+const (
+	// balancedDrainDelay là shutdown_drain_delay mặc định của kiểu cài nhiều bản. HAProxy của bản cài hỏi /readyz mỗi 2 giây
+	// và bỏ máy sau 3 lần hỏng, tức 4 tới 6 giây; thêm 2 giây dư (ADR-0029).
+	balancedDrainDelay = 8 * time.Second
+	// drainedStop là phần việc còn lại sau khoảng chờ: 18 giây cho cửa nhận và hàng đợi, 2 ghi nốt số đếm, 1 đóng pool, 1 dư.
+	drainedStop = 22 * time.Second
+)
+
+// defaultDrainDelay trả shutdown_drain_delay khi người vận hành không khai. Kiểu một máy không có ai để chuyển việc sang, nên
+// chờ chỉ làm mỗi lần khởi động lại lâu thêm.
+func defaultDrainDelay(p install.Profile) time.Duration {
+	if p == install.Lab || p == install.Cluster {
+		return balancedDrainDelay
+	}
+	return 0
+}
+
 // topicPrefixRe là tiền tố hợp lệ: đúng bộ ký tự Kafka nhận trong tên topic, đủ ngắn để tên
 // ghép xong còn xa trần 249 ký tự của Kafka.
 var topicPrefixRe = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
@@ -713,6 +736,10 @@ func Load(env []string, path string) (Config, error) {
 	unknown, err := decode(k, &c)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	// Không đặt trong defaults: mặc định này theo kiểu cài, mà ở đó chưa biết kiểu cài là gì.
+	if !k.Exists("shutdown_drain_delay") {
+		c.ShutdownDrainDelay = defaultDrainDelay(c.Install.Profile)
 	}
 	return c, errors.Join(append(unknown, c.validate())...)
 }
@@ -783,6 +810,14 @@ func (c Config) validate() error {
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("shutdown_timeout %s: must be positive", c.ShutdownTimeout))
+	}
+	switch delay := c.ShutdownDrainDelay; {
+	case delay < 0:
+		errs = append(errs, fmt.Errorf("shutdown_drain_delay %s: must not be negative", delay))
+	case delay > 0 && c.ShutdownTimeout > 0 && c.ShutdownTimeout-delay < drainedStop: // trừ thay vì cộng để không tràn số
+		// Nhận lúc khởi động một lỗi nêu cả hai khoá, thay vì một lần tắt bị cắt giữa chừng.
+		errs = append(errs, fmt.Errorf("shutdown_timeout %s: must be at least %s longer than shutdown_drain_delay %s (default %s for the lab and cluster profiles), or the queue cannot be flushed in time",
+			c.ShutdownTimeout, drainedStop, delay, balancedDrainDelay))
 	}
 	if _, _, err := net.SplitHostPort(c.Admin.Addr); err != nil {
 		errs = append(errs, fmt.Errorf("admin.addr %q: want host:port", c.Admin.Addr))

@@ -203,3 +203,41 @@ func series(t *testing.T, reg *prometheus.Registry) string {
 	}
 	return out.String()
 }
+
+// TestCloseWhenDraining: trước lúc tắt câu trả lời không bị đụng tới; từ lúc ShuttingDown thì mọi yêu cầu mới vẫn được phục vụ
+// như thường nhưng câu trả lời bảo đóng kết nối (LLD 15c mục 3.5). Mọi Probe thấy cùng một kênh, và gọi ShuttingDown hai lần
+// không panic (đóng kênh hai lần là panic).
+func TestCloseWhenDraining(t *testing.T) {
+	t.Parallel()
+	c := health.NewChecker(nil)
+	h := health.CloseWhenDraining(c.Probe("ingest").Draining(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	// ask gửi một yêu cầu, đòi handler bên trong vẫn chạy, và trả header Connection của câu trả lời.
+	ask := func() string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/ingest", nil))
+		if rec.Code != http.StatusAccepted {
+			t.Errorf("mã %d, muốn mã của handler bên trong", rec.Code)
+		}
+		return rec.Header().Get("Connection")
+	}
+	if got := ask(); got != "" {
+		t.Errorf("chưa tắt mà Connection = %q", got)
+	}
+	select {
+	case <-c.Probe("api").Draining():
+		t.Error("Draining đóng khi chưa tắt")
+	default:
+	}
+	c.ShuttingDown()
+	c.ShuttingDown()
+	if got := ask(); got != "close" {
+		t.Errorf("đang tắt mà Connection = %q, muốn close", got)
+	}
+	select {
+	case <-c.Probe("api").Draining():
+	default:
+		t.Error("Draining của target khác chưa đóng")
+	}
+}

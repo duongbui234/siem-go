@@ -26,19 +26,20 @@ err := app.Run(ctx, os.Args[1:], os.Environ(), os.Stdout)   // SIGTERM → ctx.D
 Trong `app.go`, hàm `run` đang đứng chờ ở một `select`. Nó chạy nhánh `ctx.Done()`, rồi tắt theo thứ tự:
 
 ```go
-p.checker.ShuttingDown()                 // /readyz trả 503: đừng gửi việc mới tới đây
-cancel()                                 // huỷ runCtx: mọi target nhận tín hiệu
 stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)  // hạn 30 s cho cả việc tắt
 defer stop()
-for len(done) < len(p.services) {
+p.checker.ShuttingDown()                 // /readyz trả 503: đừng gửi việc mới tới đây
+// … ingest và api còn nhận thêm vài giây ở đây; event-sink không có cổng nào nên đi tiếp ngay (bài 12, giai đoạn 3C)
+cancel()                                 // huỷ runCtx: mọi target nhận tín hiệu
+for e.waiting > 0 || len(e.done) < len(p.services) {
 	select {
-	case r := <-results:                 // chờ từng target Run trả về
+	case r := <-e.results:               // chờ từng target Run trả về
 		// …
 	case <-stopCtx.Done():               // quá 30 s: thôi chờ. Ca của ta không chạy nhánh này
 		// …
 	}
 }
-p.closeReturned(stopCtx, done)           // chỉ đóng target đã trả về
+p.closeReturned(stopCtx, e.done)         // chỉ đóng target đã trả về
 ```
 
 Lúc này `Run` của `event-sink` chưa trả về: nó đang đứng trong `flush`, ở dòng `results := s.write(ctx, lots)`, và `write` đứng ở `g.Wait()`. `runCtx` đã huỷ, nhưng câu INSERT không biết, nhờ `detach` trong `writer.go`:
@@ -71,7 +72,7 @@ cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)  
 err := commit(cctx, positions)                                                  // offset commit: 0 → 40
 ```
 
-Vòng kế của `consume`, `poll` trả về ngay vì `ctx` đã huỷ, và `if ctx.Err() != nil { return nil }` đưa `Run` ra. Goroutine gọi nó gửi kết quả vào `results`, `run` nhận được, rồi mới gọi `Close` để rời consumer group và đóng kết nối.
+Vòng kế của `consume`, `poll` trả về ngay vì `ctx` đã huỷ, và `if ctx.Err() != nil { return nil }` đưa `Run` ra. Goroutine gọi nó gửi kết quả vào `e.results`, `run` nhận được, rồi mới gọi `Close` để rời consumer group và đóng kết nối.
 
 Cộng lại: 18 s cho INSERT và 5 s cho commit là 23 s, còn dưới hạn tắt 30 s.
 
@@ -97,7 +98,7 @@ Ba hàm ticket này dùng:
 
 ### Đợi goroutine: `sync.WaitGroup` và `errgroup`
 
-Mở goroutine bằng `go` thì không có `Promise` nào trả về. Muốn đợi thì phải tự đếm, hoặc nhận kết quả qua channel như `results` ở `app.go`.
+Mở goroutine bằng `go` thì không có `Promise` nào trả về. Muốn đợi thì phải tự đếm, hoặc nhận kết quả qua channel như `e.results` ở `app.go`.
 
 `sync.WaitGroup` là bộ đếm. `Run` của gateway syslog dùng nó, mỗi kết nối một goroutine:
 

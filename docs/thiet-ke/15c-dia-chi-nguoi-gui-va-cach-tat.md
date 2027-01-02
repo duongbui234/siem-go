@@ -344,17 +344,17 @@ Vòng đọc vẫn hỏi lại danh tính ở mỗi bản ghi như hôm nay, k�
 func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ...) error {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx)) // tín hiệu không còn tự huỷ target
 	…
-	select { case <-ctx.Done(): asked = true; … }                    // các nhánh lỗi như cũ
+	asked := e.until(ctx.Done(), false)                              // e gom kết quả của target, watcher, cổng quản trị
 
 	p.stopping = time.Now()
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout) // dời LÊN đây: hạn gồm cả khoảng chờ
 	p.checker.ShuttingDown() // /readyz 503, đóng kênh Draining
-	p.live.Leave()           // xoá dòng nhịp sống; không chặn (LLD 15b mục 3.2)
+	p.leaving()              // live.Counter.Leave: xoá dòng nhịp sống; không chặn (LLD 15b mục 3.2)
 	if asked && p.drainDelay > 0 {
-		p.keepServing(…) // chờ drainDelay, nhưng vẫn nghe adminFailed, watched, results
+		e.until(<hết drainDelay>, true) // vẫn nghe ba kênh đó; có lỗi thì thôi chờ
 	}
 	cancel()
-	…
+	… // một vòng chờ cả target lẫn watcher, trong hạn stopCtx
 }
 ```
 
@@ -362,8 +362,10 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ..
 - **`-target=all`:** cả tiến trình chờ. `normalizer`, `event-sink` chạy tiếp trong lúc đó, nên log vừa nhận được xử lý nốt.
 - **Tắt vì lỗi** (target chết, Guard, cổng quản trị hỏng): không chờ. Cái còn lại có thể đang hỏng; giữ nó nhận thêm 8 giây là sai.
 - **Trong lúc chờ mà có lỗi:** ghi lỗi, thôi chờ, đi tiếp. Kết quả nhận trong lúc này phải đánh dấu đã nhận (`done`, `waiting`), không thì bước sau chờ mãi.
-- Target trả `nil` **trước khi** `cancel()` chạy là `errExitedEarly`, kể cả khi tín hiệu đã tới. Đổi phép hỏi từ `ctx.Err()` sang `runCtx.Err()`.
+- Target trả `nil` **trước khi** `cancel()` chạy là `errExitedEarly`, kể cả khi tín hiệu đã tới. Không cần hỏi `ctx.Err()` nữa: cả hai lần gọi `until` đều đứng trước `cancel()`.
 - Watcher nhận `runCtx`, nên bản chụp nguồn vẫn làm mới trong 8 giây.
+- **Watcher trả `nil`:** trước khi tắt là lỗi `background check: exited before shutdown`; trong khoảng chờ thì bỏ qua, vì vòng nhịp sống trả về ngay sau `leaving` và không được cắt ngắn 8 giây.
+- Chờ watcher cũng nằm trong `shutdown_timeout`. Trước đây đoạn đó không có hạn: một watcher treo giữ tiến trình tới `SIGKILL`. Lỗi quá hạn nêu `N background check(s)`.
 - `New` của target vẫn nhận `ctx` gốc. Đã đọc `geoip.start`, `runFlushing`, `countedIngest.Run`: đều tự tách bằng `WithoutCancel`. Target nào giữ `ctx` của `New` cho việc nền thì dừng sớm 8 giây và lộ ra thành `errExitedEarly`.
 
 **`health`:**
@@ -372,11 +374,13 @@ func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ..
 // Draining trả kênh đóng lúc tiến trình bắt đầu tắt, trước khi ctx của target bị huỷ.
 func (p *Probe) Draining() <-chan struct{}
 
-// CloseWhenDraining thêm "Connection: close" vào mọi trả lời kể từ lúc draining đóng.
+// CloseWhenDraining thêm "Connection: close" vào trả lời của mọi yêu cầu TỚI sau khi draining đóng.
 func CloseWhenDraining(draining <-chan struct{}, next http.Handler) http.Handler
 ```
 
-`ShuttingDown()` đóng kênh bằng `sync.Once`. Lớp này đặt **trong** `clientaddr`, **ngoài** `recoverPanic`; `ingest` và `api` bọc trong `Run`, nơi có `Probe`.
+`ShuttingDown()` đóng kênh bằng `sync.Once`. Lớp này đặt **ngoài** `recoverPanic`; `ingest` và `api` bọc trong `Run`, nơi có `Probe`. Trong hay ngoài `clientaddr` không khác nhau: nó không đọc địa chỉ.
+
+Yêu cầu đã vào **trước** khi draining đóng thì trả lời không có header. Muốn có thì phải bọc `ResponseWriter`, mà bọc thì `http.MaxBytesReader` mất hàm riêng (`requestTooLarge`) nó dùng để bảo `net/http` đóng kết nối sau một thân quá lớn. Kết nối đó nhận header ở yêu cầu kế, hoặc bị `Shutdown` đóng khi rảnh ở giây 8.
 
 Không dùng `SetKeepAlivesEnabled(false)`: nó đóng ngay mọi kết nối rảnh, đúng lúc HAProxy có thể đang đẩy một yêu cầu vào đó. `Connection: close` để câu trả lời kế tiếp tự khép kết nối.
 
@@ -413,6 +417,8 @@ Các bước nối nhau, không chờ cho đủ mốc: bình thường xong ở 
   	if err == nil { _ = rc.SetReadDeadline(time.Time{}) }
   }
   ```
+
+  `net/http` cũng tự gỡ hạn đọc khi thân vừa hết, nên phần gỡ ở đây chỉ có tác dụng khi lệnh đóng tới **đúng lúc** thân vừa đọc xong; `TestIngest_ShutdownAsBodyEnds` dựng lại khe đó.
 
   Thân tới đủ thì đi tiếp bình thường và **được nhận 200**. Chưa đủ sau 3 giây, mà cổng đang tắt, thì 503 `shutting down`. 3 + 10 giây chờ Kafka vẫn dưới 15.
 - Yêu cầu chờ Kafka nghẽn nhận 503 sau tối đa 10 giây như hôm nay. Không đường nào trả 200 khi Kafka chưa xác nhận (INV-01).
@@ -664,7 +670,12 @@ Log:
 | `TestSyslog_UnsureKeepsIdleConn_INV15` | `Unsure` kéo dài: không đóng | 10 |
 | `TestRun_DrainDelayKeepsAccepting` | `synctest`: giây 5 vẫn 200 kèm `Connection: close`, giây 9 cổng đóng | 12 |
 | `TestRun_FailureSkipsDrainDelay`, `TestRun_TargetDiesWhileDraining` | Không chờ; lỗi được trả về | 12 |
-| `TestRun_StreamDoesNotHoldShutdown` | SSE đang mở: dưới 30 giây | 12 |
+| `TestRun_DrainDelayWhere` | Kiểu cài nào, target nào chờ: `single` với `-target=all` là đúng 0 giây | 12 |
+| `TestProcess_LeavingAtOnce`, `TestProcess_Watchers` | `leaving` chạy ở giây 0, kể cả khi tắt vì lỗi; watcher trả `nil` không cắt ngắn khoảng chờ | 12 |
+| `TestRun_StreamDoesNotHoldShutdown` | Hai `api` thật (`internal/e2e`): SSE sống suốt khoảng chờ, đóng cùng cổng, nối lại được vào `api` kia; thoát dưới 30 giây | 12 |
+| `TestIngest_SIGTERMUnderLoad_INV01` | Tiến trình thật, `SIGTERM` thật, tám người gửi không gửi lại: không lỗi nào trong khoảng chờ; đối soát từng dòng đã trả 200 với `ingest.raw` | 12 |
+| `TestIngest_SIGTERMWhileKafkaStalled_INV01` | Tiến trình thật, Kafka nghẽn: thoát dưới 30 giây, mã khác 0, nêu đúng số bản ghi | 12 |
+| `TestIngest_ShutdownAsBodyEnds` | Lệnh đóng tới đúng lúc thân vừa xong: không còn hạn đọc nào | 12 |
 | `TestIngest_ShutdownWhileKafkaStalled_INV01` | Mọi trả lời là 503; lỗi của `Run` nêu số bản ghi | 12 |
 | `TestIngest_SlowBodyAtShutdown` | Thân xong ở giây 2 thì 200; không bao giờ xong thì 503 ở giây 3 | 12 |
 | `TestConn_HalfCloseReadsPendingLines` | TCP và TLS, qua đủ lớp bọc, socket thật: client ghi thêm **sau khi** đọc được EOF, dòng đó vào Kafka | 13 |

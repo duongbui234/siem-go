@@ -73,6 +73,8 @@ func TestRun_APIAnnouncesEmergencyLogin_T62(t *testing.T) {
 	env := []string{
 		"SIEM_INSTALL_ID=" + identity.ID.String(),
 		"SIEM_INSTALL_PROFILE=" + string(identity.Profile),
+		// Bản cài của bài không có máy cân bằng tải: không chờ 8 giây của kiểu lab mỗi lần tắt (LLD 15c mục 3.5).
+		"SIEM_SHUTDOWN_DRAIN_DELAY=0s",
 		"SIEM_INSTALL_DESIGN_EPS=5",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=127.0.0.1:1",

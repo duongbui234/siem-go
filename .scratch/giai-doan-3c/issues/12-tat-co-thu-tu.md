@@ -18,3 +18,7 @@
 - [ ] Người gửi thân nhỏ giọt không giữ được tiến trình quá hạn
 - [ ] Quá 30 giây: thoát với mã lỗi và ghi còn bao nhiêu lô chưa xong
 - [ ] Compose của lab nhiều bản đặt hạn dừng 35 giây; kiểu `single` tắt nhanh như trước
+
+## Comments
+
+02/01/2027: mã xong, sáu ô đều có bài thử xanh. SIGTERM dưới tải, tám người gửi không ai gửi lại: 2.536 lô nhận 200, trong đó 1.936 lô sau SIGTERM; cả 50.720 dòng đều có trong `ingest.raw`; thoát sau 9,0 giây. Số nêu khi hết hạn là bản ghi, không phải lô. Còn "Kiểm nhanh" bằng `docker stop` trên lab nhiều bản, làm cùng drill của ticket 14.

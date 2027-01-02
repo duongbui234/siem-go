@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,7 +43,7 @@ const ackMarker = "E2E_DONE "
 // thật hay cần đo bộ nhớ của đúng một tiến trình. Ba hệ ngoài được nối qua ba công tắc riêng; bài cha
 // điều khiển qua stdin, mỗi dòng "<cut|stall|restore> <kafka|clickhouse|postgres>", "kill <điểm>"
 // (killer_test.go, chỉ khi đặt E2E_KILLABLE) hay "leak" (faults_test.go). Lỗi cài sẵn đọc từ
-// E2E_FAULT. Đóng stdin là tắt êm. Công tắc nằm trong tiến trình con nên
+// E2E_FAULT. Đóng stdin hay gửi SIGTERM là tắt êm. Công tắc nằm trong tiến trình con nên
 // làm hỏng đường của riêng nó, không đụng lab dùng chung.
 func TestAppHelper(t *testing.T) {
 	target := os.Getenv(childEnv)
@@ -68,6 +70,9 @@ func TestAppHelper(t *testing.T) {
 	// phần của lượt giết ngẫu nhiên, nơi có tiến trình không bị giết lần nào suốt cả lượt.
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Hour)
 	defer cancel()
+	// SIGTERM đi đúng đường của cmd/siem-go: huỷ ctx của app.Run, không thì tín hiệu giết thẳng tiến trình.
+	ctx, stopSignals := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stopSignals()
 	go func() {
 		defer cancel()
 		commands := bufio.NewScanner(os.Stdin)
@@ -214,6 +219,16 @@ func (c *child) kill(t *testing.T) {
 		t.Fatalf("SIGKILL tiến trình con: %v", err)
 	}
 	<-c.done
+}
+
+// terminate gửi SIGTERM cho tiến trình con, như docker stop, và trả lúc gửi. Không chờ nó thoát.
+func (c *child) terminate(t *testing.T) time.Time {
+	t.Helper()
+	at := time.Now()
+	if err := c.proc.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM tiến trình con: %v", err)
+	}
+	return at
 }
 
 // exited chờ tiến trình con tự thoát và trả mọi thứ nó đã in; quá limit thì bài hỏng.

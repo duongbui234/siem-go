@@ -42,7 +42,7 @@ names, all := c.waiting()   // names = nil, all = true: mọi target đã khởi
 s := status{Status: "ready"}
 code := http.StatusOK
 switch {
-case c.shuttingDown.Load(): // false → không vào
+case closed(c.draining):    // kênh chưa đóng → false, không vào
 case !all:                  // false → không vào
 }
 // …
@@ -69,7 +69,8 @@ Thân trả lời:
 
 `Checker` bị nhiều goroutine dùng: mỗi target ghi, mỗi yêu cầu HTTP đọc. Go không tự bảo vệ gì cả, khác NodeJS nơi mã JavaScript của bạn chạy trên một luồng.
 
-- Một giá trị đơn, ghi và đọc độc lập: `atomic.Bool`. `shuttingDown` và `Probe.ready` là loại này.
+- Một giá trị đơn, ghi và đọc độc lập: `atomic.Bool`. `Probe.ready` là loại này.
+- Một việc chỉ xảy ra một lần mà có người muốn **chờ** nó: một kênh được đóng, như `draining` (đang tắt). Hỏi "đã đóng chưa" cũng rẻ như đọc cờ, lại `select` được; đóng hai lần là panic nên đi kèm `sync.Once`.
 - Nhiều trường phải nhất quán với nhau, hoặc một map: `sync.Mutex`. `probes`, `up`, `profile`, `note` nằm dưới một khoá `mu`.
 
 Map của Go mà có một goroutine ghi trong lúc goroutine khác đọc thì chương trình **chết ngay** (`fatal error: concurrent map read and map write`), không `recover` được. `go test -race` bắt cả những chỗ chưa kịp chết.

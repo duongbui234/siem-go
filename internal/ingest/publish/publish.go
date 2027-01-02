@@ -310,6 +310,14 @@ func (p *Publisher) Held() int64 {
 	return p.used
 }
 
+// Pending trả số bản ghi đã giao cho Kafka mà chưa có kết quả, và số byte đang giữ (như Held). Gateway ghi hai số này vào lỗi
+// khi tắt mà hàng đợi chưa xả hết: không bản ghi nào trong đó từng được trả 200, nhưng với syslog và UDP thì chúng mất.
+func (p *Publisher) Pending() (records int, bytes int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inflight, p.used
+}
+
 // Stalled báo có bản ghi đang chờ mà Kafka không trả kết quả nào trong after tính tới now.
 // Gateway dùng nó để báo Kafka "down" khi không ghi được quá 30 s.
 func (p *Publisher) Stalled(now time.Time, after time.Duration) bool {

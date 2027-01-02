@@ -22,6 +22,7 @@ const (
 	KeyConfig      = "config"
 	KeyAddr        = "addr"
 	KeyDuration    = "duration"
+	KeyDelay       = "delay"   // khoảng vẫn nhận việc sau khi bắt đầu tắt
 	KeyLen         = "len"     // độ dài byte của RawLine
 	KeyContent     = "content" // chỗ của nội dung đã che
 	KeyParser      = "parser"  // tên parser của Normalizer

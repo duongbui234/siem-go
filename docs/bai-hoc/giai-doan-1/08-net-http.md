@@ -165,16 +165,26 @@ if r.ContentLength >= 0 {
 
 ```go
 rc := http.NewResponseController(w)
-stopWatch := context.AfterFunc(d.stop, func() { _ = rc.SetReadDeadline(time.Now()) })
+ran := make(chan struct{})
+stopWatch := context.AfterFunc(d.stop, func() {
+	defer close(ran)
+	_ = rc.SetReadDeadline(time.Now().Add(bodyGrace)) // còn 3 giây
+})
 // … đọc thân …
-if !stopWatch() { // false nghĩa là hàm đã chạy: cổng đang tắt
-	return nil, rep.unavailable(errors.New("shutting down")), false
+stopping := !stopWatch() // stopWatch() = false nghĩa là hàm đã chạy hay đang chạy: cổng đang tắt
+if stopping {
+	<-ran
+	if err == nil {
+		_ = rc.SetReadDeadline(time.Time{}) // thân đã đủ: gỡ hạn, đi tiếp
+	}
 }
 ```
 
 `context.AfterFunc` hẹn một hàm chạy khi context bị huỷ, và trả về `stop` để gỡ hẹn. `ResponseController` là cách chỉnh hạn của riêng yêu cầu này từ trong handler.
 
-Phải gỡ **ngay sau khi đọc xong**. Thân đã hết thì `net/http` đọc ngầm trên kết nối để biết client còn đó không; đặt hạn đọc về quá khứ lúc ấy làm lời đọc ngầm lỗi, context bị huỷ, và lô đang chờ Kafka bị coi là client đã đi.
+Trước giai đoạn 3C hạn được đặt về `time.Now()`, tức cắt ngay. Vì sao giờ cho 3 giây, và `ran` để làm gì: bài 12 của giai đoạn 3C.
+
+Phải gỡ **ngay sau khi đọc xong**. Thân đã hết thì `net/http` đọc ngầm trên kết nối để biết client còn đó không; gặp hạn đọc lúc ấy thì lời đọc ngầm lỗi, context bị huỷ, và lô đang chờ Kafka bị coi là client đã đi.
 
 ### Tắt êm
 
@@ -210,9 +220,9 @@ Ba phép đã chạy. Sửa tạm, chạy `go test ./internal/ingest/`, rồi tr
 
 1. Trong `respond`, thêm `if rep.gone { return }` trước `writeReply`. Đỏ: `TestIngest_ClientGone` (`mã 200 , muốn 503`) và `TestIngest_HalfClosedClientNeverGets200_INV01` (`mã 200 khi Kafka chưa xác nhận`).
 2. Trong `publish`, bỏ lần gọi `identify` thứ hai. Đỏ: `TestIngest_RevokedWhileReading_INV09`, lô của token đã thu hồi được nhận.
-3. Trong `readBody`, không gỡ hàm theo dõi (thay `if !stopWatch()` bằng `_ = stopWatch` và chỉ trả 503 khi lời đọc lỗi). Đỏ: `TestIngest_GracefulStop` với `đang chờ Kafka: trả 503 khi Kafka chưa trả lời`. Sau đó `synctest` còn panic `deadlock`, vì bài dừng giữa chừng khi máy chủ còn chạy; đọc dòng lỗi **đầu tiên**.
+3. Trong `readBody`, không gỡ hàm theo dõi (thay `stopping := !stopWatch()` bằng `stopping := false` và `_ = stopWatch`). Đỏ: `TestIngest_GracefulStop` với `đang đọc dở: mã 408 sau 3s, muốn 503 sau 3s` và `đang chờ Kafka: trả 503 khi Kafka chưa trả lời`. Sau đó `synctest` còn panic `deadlock`, vì bài dừng giữa chừng khi máy chủ còn chạy; đọc các dòng lỗi **đầu tiên**.
 
-Thay `if !stopWatch()` bằng `defer stopWatch()` thì không test nào đỏ: `defer` chạy khi `readBody` trả về, tức là vẫn gỡ trước khi chờ Kafka.
+Thay bằng `defer stopWatch()` và `stopping := false` thì lô đang chờ Kafka vẫn 200: `defer` chạy khi `readBody` trả về, tức là vẫn gỡ trước khi chờ Kafka. Nhưng hàm không còn biết cổng đang tắt, nên thân dở nhận 408 thay vì 503.
 
 ## 6. Tự kiểm
 

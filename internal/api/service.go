@@ -517,7 +517,8 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		l = tls.NewListener(l, s.tls)
 	}
 	srv := &http.Server{
-		Handler:           clientaddr.Handler(s.clients, s.handler), // ngoài cùng: log, kiểm toán và bộ chặn thấy cùng địa chỉ
+		// Địa chỉ người dùng ở trong, ngay trên handler: log, kiểm toán và bộ chặn thấy cùng một địa chỉ.
+		Handler:           health.CloseWhenDraining(p.Draining(), clientaddr.Handler(s.clients, s.handler)),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

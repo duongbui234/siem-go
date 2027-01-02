@@ -38,6 +38,9 @@ const (
 	// ackTimeout là hạn chờ Kafka xác nhận cả lô, tính từ lúc giao. Quá hạn là 503: lô có thể đã
 	// hoặc chưa được ghi, và nguồn gửi lại cùng mã lô.
 	ackTimeout = 10 * time.Second
+	// bodyGrace là khoảng mà thân đang đọc dở còn được đọc tiếp sau khi cổng bắt đầu đóng. Cộng ackTimeout vẫn dưới
+	// httpDrain, nên lô của thân tới kịp được chờ Kafka như mọi lô khác.
+	bodyGrace = 3 * time.Second
 	// statusClientClosed chỉ có trong log và metric (quy ước của nginx, như cổng REST): client đã
 	// đi trước khi Kafka trả lời. Trên dây vẫn là 503.
 	statusClientClosed = 499
@@ -67,7 +70,7 @@ type httpDoor struct {
 	quota *quota.Table
 	hits  *quotaHits
 	m     metrics
-	// stop bị huỷ khi cổng bắt đầu tắt: thân đang đọc dở bị bỏ ngay. Context nằm trong struct vì
+	// stop bị huỷ khi cổng bắt đầu đóng: thân đang đọc dở chỉ còn bodyGrace. Context nằm trong struct vì
 	// nó là vòng đời của cả cổng, không phải của một yêu cầu.
 	stop context.Context //nolint:containedctx // xem trên
 	// fail dừng cả cổng khi ingest.raw bị tạo lại, như cửa syslog.
@@ -335,13 +338,17 @@ func batchID(r *http.Request) (id string, given, ok bool) {
 
 // readBody đọc cả thân như nó đi trên dây, tối đa maxBodyBytes: thân nén cũng bị trần này.
 //
-// Khi cổng bắt đầu tắt, hạn đọc của kết nối bị đặt về quá khứ để lời đọc đang chặn trả về ngay
-// (LLD 03 mục 3.8). Hàm đó phải được gỡ trước khi chờ Kafka: đặt hạn đọc sau khi thân đã hết sẽ
-// làm net/http tưởng client đã bỏ đi.
+// Khi cổng bắt đầu đóng, thân còn bodyGrace để tới đủ (LLD 15c mục 3.5). Kịp thì lô đi tiếp như thường và được trả 200; không kịp
+// thì 503, để bên gửi nhỏ giọt không giữ tiến trình lại. Hạn đọc đó phải được gỡ trước khi chờ Kafka: net/http đọc thử kết nối
+// trong lúc handler chạy, gặp hạn là tưởng client đã bỏ đi và huỷ context của yêu cầu.
 func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *refusal) {
 	rc := http.NewResponseController(w)
 	// Lỗi của SetReadDeadline chỉ xảy ra khi w không hỗ trợ, như recorder của test.
-	stopWatch := context.AfterFunc(d.stop, func() { _ = rc.SetReadDeadline(time.Now()) })
+	ran := make(chan struct{})
+	stopWatch := context.AfterFunc(d.stop, func() {
+		defer close(ran)
+		_ = rc.SetReadDeadline(time.Now().Add(bodyGrace))
+	})
 	var body []byte
 	var err error
 	if r.ContentLength >= 0 {
@@ -351,8 +358,13 @@ func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *re
 	} else {
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	}
-	if !stopWatch() {
-		return nil, &refusal{kind: kindUnavailable, cause: errors.New("shutting down")}
+	stopping := !stopWatch()
+	if stopping {
+		// Hàm trên đã chạy hay đang chạy. Chờ nó xong rồi mới gỡ hạn: gỡ trước thì hạn đặt sau cùng vẫn còn đó.
+		<-ran
+		if err == nil {
+			_ = rc.SetReadDeadline(time.Time{})
+		}
 	}
 	var tooLarge *http.MaxBytesError
 	switch {
@@ -361,6 +373,9 @@ func (d *httpDoor) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *re
 	case errors.As(err, &tooLarge):
 		return nil, refuse(kindBodyTooLarge)
 	case errors.Is(err, os.ErrDeadlineExceeded):
+		if stopping {
+			return nil, &refusal{kind: kindUnavailable, cause: errors.New("shutting down")}
+		}
 		return nil, refuse(kindTimeout)
 	default:
 		return nil, &refusal{kind: kindUnreadable, cause: err}

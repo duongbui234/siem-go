@@ -40,7 +40,8 @@ const allTargets = "all"
 // Service là một target đang chạy.
 type Service interface {
 	// Run chạy tới khi ctx bị huỷ, làm xong việc dở theo đúng ngữ nghĩa Ack và commit
-	// (dùng context.WithoutCancel với hạn riêng), rồi trả về. Gọi p.SetReady(true) khi đã khởi
+	// (dùng context.WithoutCancel với hạn riêng), rồi trả về. ctx bị huỷ sau khoảng vẫn nhận việc,
+	// không phải ngay lúc SIGTERM; muốn biết sớm thì nghe p.Draining. Gọi p.SetReady(true) khi đã khởi
 	// động và mở cổng của mình, kể cả khi hệ ngoài chưa trả lời; trạng thái hệ ngoài báo bằng
 	// p.SetDependency. Trả lỗi khi chưa bị huỷ nghĩa là target hỏng: cả tiến trình tắt.
 	Run(ctx context.Context, p *health.Probe) error
@@ -52,7 +53,8 @@ type Service interface {
 type Target struct {
 	// Name là tên kebab, khớp bảng target trong docs/kien-truc.md mục 3.1 (F-10).
 	Name string
-	// New tạo target và mở kết nối của riêng nó; chỉ được gọi cho target đang chạy (ADR-0005).
+	// New tạo target và mở kết nối của riêng nó; chỉ được gọi cho target đang chạy (ADR-0005). ctx ở đây bị huỷ ngay lúc
+	// SIGTERM, sớm hơn ctx của Run: đừng giữ nó cho việc nền, không thì việc đó dừng trong lúc target còn đang nhận.
 	New func(ctx context.Context, d Deps) (Service, error)
 	// Topics trả những topic target đọc hay ghi, để Guard canh chúng bị tạo lại. nil: không dùng Kafka.
 	Topics func(kafkax.Names) []string
@@ -66,6 +68,9 @@ type Target struct {
 	Rules bool
 	// Counted là loại mà tiến trình chạy target này được đếm trong siem.instances; rỗng: không ai cần biết có mấy bản.
 	Counted live.Target
+	// Drains: target có cổng nằm sau máy cân bằng tải, nên khi được yêu cầu tắt, cả tiến trình nhận việc thêm
+	// shutdown_drain_delay rồi mới huỷ ctx của target (LLD 15c mục 3.5).
+	Drains bool
 	// StoreAccount trả tài khoản ClickHouse mà target đọc kho bằng nó, để app kiểm kho mang đúng mã bản cài
 	// (storecheck.go); nil: target không đọc kho, hay tự kiểm (event-sink). Mật khẩu rỗng nghĩa là lần chạy này
 	// không đụng tới kho.
@@ -277,6 +282,9 @@ func Run(ctx context.Context, args, env []string, stdout io.Writer, opts ...Opti
 		Parsers: o.parsers, WrapEvaluator: o.wrapEvaluator,
 	}
 	p := &process{log: log, timeout: cfg.ShutdownTimeout, checker: health.NewChecker(func() { log.InfoContext(ctx, "ready") })}
+	if slices.ContainsFunc(selected, func(t Target) bool { return t.Drains }) {
+		p.drainDelay = cfg.ShutdownDrainDelay
+	}
 	p.checker.SetInstall(string(cfg.Install.Profile), installNote(cfg.Install.Profile))
 	reg.MustRegister(p.checker) // siem_dependency_up
 	// Guard dựng trước target, vì mọi client Kafka của target phải mang kênh Ready của nó từ đầu.
@@ -413,17 +421,20 @@ func topicGuard(ts []Target, d Deps, log *slog.Logger) (*kafkax.Guard, error) {
 	return kafkax.NewGuard(d.Kafka("topic-guard"), want, log)
 }
 
-// errExitedEarly là lỗi của target trả nil khi chưa ai yêu cầu tắt.
+// errExitedEarly là lỗi của target hay watcher trả nil trước khi ctx của nó bị huỷ.
 var errExitedEarly = errors.New("exited before shutdown")
 
 // process giữ các target đang chạy trong một lần Run.
 type process struct {
 	log      *slog.Logger
 	checker  *health.Checker
-	timeout  time.Duration // hạn tắt êm, gồm cả chờ việc dở lẫn Close
+	timeout  time.Duration // hạn tắt êm, gồm cả drainDelay, chờ việc dở lẫn Close
 	services []running
 	stopping time.Time // lúc bắt đầu tắt; mốc "stopped" ghi thời lượng tính từ đây
-	// leaving được gọi một lần lúc bắt đầu tắt, ngay sau khi /readyz thành 503; nil là không có ai cần biết. Không được chặn.
+	// drainDelay là khoảng vẫn nhận việc sau khi được yêu cầu tắt; 0 khi không target nào được chọn có cờ Drains.
+	drainDelay time.Duration
+	// leaving được gọi ngay khi bắt đầu tắt, trước khi target nào ngừng nhận việc; nil là không có ai cần biết. Không được chặn.
+	// Chỗ của live.Counter.Leave (LLD 15b mục 3.2).
 	leaving func()
 }
 
@@ -518,94 +529,136 @@ func (a *adminServer) stop() {
 	<-a.served
 }
 
-// run chạy mọi target và watcher (Guard topic, vòng làm mới bản chụp) tới khi ctx bị huỷ, một target
-// trả về, cổng quản trị chết, hay một watcher trả về; rồi tắt: /readyz 503, huỷ ctx, chờ target trả về,
-// rồi đóng. Watcher phải trả về ngay khi ctx huỷ, chậm nhất một giây (vòng nhịp sống xoá dòng của nó). Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả Close.
-// Lỗi chỉ được trả về, không log: main in nó ra (quy-tac-code mục 3).
+// exits gom kết quả của mọi thứ chạy trong run: target, watcher và cổng quản trị. Mỗi kết quả chỉ tới một lần, nên ai nhận
+// cũng phải ghi lại ở đây, không thì bước sau chờ mãi một thứ đã trả về. Chỉ goroutine của run đụng tới.
+type exits struct {
+	admin   <-chan error
+	watched chan error
+	results chan result
+	waiting int             // số watcher chưa trả về
+	done    map[string]bool // target đã trả về
+	errs    []error
+}
+
+// until chờ tới khi stop đóng (trả true) hay có thứ hỏng trước đó (ghi lỗi rồi trả false). Dùng hai lần: lúc chạy bình
+// thường, và trong khoảng vẫn nhận việc. Ở cả hai, runCtx chưa bị huỷ, nên target trả về là target hỏng dù lỗi là nil.
+//
+// draining là đang ở khoảng vẫn nhận việc: khi đó watcher trả nil là chuyện bình thường (vòng nhịp sống xoá dòng của nó rồi
+// đi), và không được cắt ngắn khoảng chờ.
+func (e *exits) until(stop <-chan struct{}, draining bool) bool {
+	for {
+		select {
+		case <-stop:
+			return true
+		case err := <-e.admin:
+			e.errs = append(e.errs, fmt.Errorf("admin server: %w", err))
+		case err := <-e.watched:
+			e.waiting--
+			if err == nil {
+				if draining {
+					continue
+				}
+				err = fmt.Errorf("background check: %w", errExitedEarly)
+			}
+			e.errs = append(e.errs, err)
+		case r := <-e.results:
+			if r.err == nil {
+				r.err = errExitedEarly
+			}
+			e.returned(r)
+		}
+		return false
+	}
+}
+
+// returned ghi một target đã trả về, cùng lỗi của nó nếu có.
+func (e *exits) returned(r result) {
+	e.done[r.name] = true
+	if r.err != nil {
+		e.errs = append(e.errs, fmt.Errorf("target %s: %w", r.name, r.err))
+	}
+}
+
+// run chạy mọi target và watcher (Guard topic, vòng làm mới bản chụp) tới khi ctx bị huỷ, một target trả về, cổng quản trị
+// chết, hay một watcher trả về; rồi tắt theo thứ tự (LLD 15c mục 3.5):
+//
+//  1. /readyz 503 và leaving: máy cân bằng tải và các bản khác biết bản này sắp đi.
+//  2. Vẫn nhận việc thêm drainDelay, để máy cân bằng tải kịp thôi gửi tới. Chỉ khi được yêu cầu tắt: tắt vì lỗi thì phần
+//     còn lại có thể đang hỏng, giữ nó nhận thêm việc là sai. Có thứ hỏng giữa chừng thì thôi chờ.
+//  3. Huỷ runCtx, chờ target làm xong việc dở và watcher trả về, rồi đóng.
+//
+// Target và watcher nhận runCtx, tách khỏi ctx: là con của ctx thì chúng dừng ngay lúc SIGTERM và bước 2 không có tác dụng gì.
+// Hạn p.timeout tính từ lúc bắt đầu tắt, gồm cả drainDelay và Close. Lỗi chỉ được trả về, không log: main in nó ra
+// (quy-tac-code mục 3).
 func (p *process) run(ctx context.Context, adminFailed <-chan error, watchers ...func(context.Context) error) error {
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	results := make(chan result, len(p.services))
+	e := &exits{
+		admin: adminFailed, waiting: len(watchers), done: map[string]bool{},
+		results: make(chan result, len(p.services)),
+		// Không có watcher thì không ai gửi vào kênh: nhánh select của nó không bao giờ chạy.
+		watched: make(chan error, len(watchers)),
+	}
 	for _, r := range p.services {
-		go func() { results <- result{name: r.name, err: r.svc.Run(runCtx, r.probe)} }()
+		go func() { e.results <- result{name: r.name, err: r.svc.Run(runCtx, r.probe)} }()
 	}
-	// Không có watcher thì không ai gửi vào kênh: nhánh select của nó không bao giờ chạy.
-	watched := make(chan error, len(watchers))
 	for _, w := range watchers {
-		go func() { watched <- w(runCtx) }()
-	}
-	waiting := len(watchers)
-
-	var errs []error
-	done := map[string]bool{}
-	select {
-	case <-ctx.Done():
-	case err := <-adminFailed:
-		errs = append(errs, fmt.Errorf("admin server: %w", err))
-	case err := <-watched:
-		waiting--       // đã nhận kết quả, không chờ lại
-		if err != nil { // nil chỉ khi ctx huỷ, tức đang tắt
-			errs = append(errs, err)
-		}
-	case r := <-results:
-		// Target trả về khi chưa ai yêu cầu tắt là target hỏng, kể cả khi lỗi là nil. Phải hỏi lại ctx: lệnh tắt tới đúng lúc target vừa xong thì hai nhánh cùng sẵn sàng, và
-		// select chọn ngẫu nhiên, nên vào nhánh này chưa có nghĩa là chưa ai yêu cầu.
-		done[r.name] = true
-		err := r.err
-		if err == nil && ctx.Err() == nil {
-			err = errExitedEarly
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("target %s: %w", r.name, err))
-		}
+		go func() { e.watched <- w(runCtx) }()
 	}
 
-	// Bước 1–2: /readyz 503 trước, rồi mới huỷ ctx để target ngừng nhận việc.
+	var delay time.Duration
+	if asked := e.until(ctx.Done(), false); asked {
+		delay = p.drainDelay
+	}
+
 	p.stopping = time.Now()
-	p.checker.ShuttingDown()
-	if p.leaving != nil {
-		p.leaving() // các bản kia bớt đếm bản này sớm chừng nào thì sớm được phần hạn mức của nó chừng ấy
-	}
-	cancel()
 	stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
 	defer stop()
-
-	// Lỗi watcher thấy đúng lúc tắt vẫn đáng báo. Chờ ở đây không làm target tắt chậm: chúng đang tắt từ cancel ở trên.
-	for ; waiting > 0; waiting-- {
-		if err := <-watched; err != nil {
-			errs = append(errs, err)
-		}
+	p.checker.ShuttingDown()
+	if p.leaving != nil {
+		p.leaving()
 	}
+	p.log.InfoContext(stopCtx, "shutting down", logging.KeyDelay, delay)
+	if delay > 0 {
+		drained, stopDrain := context.WithTimeout(stopCtx, delay)
+		e.until(drained.Done(), true) // hỏng giữa chừng thì lỗi đã nằm trong e.errs, và bước sau vẫn là huỷ
+		stopDrain()
+	}
+	cancel()
 
-	// Bước 3–5: chờ target làm xong việc dở, rồi đóng, tất cả trong hạn.
-	for len(done) < len(p.services) {
+	for e.waiting > 0 || len(e.done) < len(p.services) {
 		select {
-		case r := <-results:
-			done[r.name] = true
-			if r.err != nil {
-				errs = append(errs, fmt.Errorf("target %s: %w", r.name, r.err))
+		case r := <-e.results:
+			e.returned(r)
+		case err := <-e.watched:
+			e.waiting--
+			if err != nil { // lỗi nó thấy đúng lúc tắt vẫn đáng báo
+				e.errs = append(e.errs, err)
 			}
 		case <-stopCtx.Done():
 			// Goroutine của target treo còn chạy, nhưng tiến trình thoát ngay sau khi Run trả về.
-			errs = append(errs, fmt.Errorf("shutdown timed out after %s waiting for %s", p.timeout, strings.Join(p.pending(done), ",")))
-			p.closeReturned(stopCtx, done)
-			return errors.Join(errs...)
+			e.errs = append(e.errs, fmt.Errorf("shutdown timed out after %s waiting for %s", p.timeout, strings.Join(p.pending(e), ",")))
+			p.closeReturned(stopCtx, e.done)
+			return errors.Join(e.errs...)
 		}
 	}
-	p.closeReturned(stopCtx, done)
+	p.closeReturned(stopCtx, e.done)
 	if err := stopCtx.Err(); err != nil {
-		errs = append(errs, fmt.Errorf("shutdown timed out after %s closing targets", p.timeout))
+		e.errs = append(e.errs, fmt.Errorf("shutdown timed out after %s closing targets", p.timeout))
 	}
-	return errors.Join(errs...)
+	return errors.Join(e.errs...)
 }
 
-// pending trả tên target chưa trả về.
-func (p *process) pending(done map[string]bool) []string {
+// pending trả tên những thứ chưa trả về: từng target, và một mục chung cho các watcher.
+func (p *process) pending(e *exits) []string {
 	var names []string
 	for _, r := range p.services {
-		if !done[r.name] {
+		if !e.done[r.name] {
 			names = append(names, r.name)
 		}
+	}
+	if e.waiting > 0 {
+		names = append(names, fmt.Sprintf("%d background check(s)", e.waiting))
 	}
 	return names
 }

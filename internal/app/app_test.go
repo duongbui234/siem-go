@@ -349,7 +349,7 @@ func TestRun_LifecycleProbes(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Errorf("Run sau khi tắt êm = %v, muốn nil", err)
 		}
-		if diff := cmp.Diff([]string{"starting", "installation", "ready", "stopped"}, logs.messages()); diff != "" {
+		if diff := cmp.Diff([]string{"starting", "installation", "ready", "shutting down", "stopped"}, logs.messages()); diff != "" {
 			t.Errorf("các mốc vòng đời trong log (-muốn +nhận):\n%s", diff)
 		}
 		if !svc.closed.Load() {
@@ -573,7 +573,8 @@ func TestRun_CloseIsBoundedByShutdownTimeout(t *testing.T) {
 		svc := newFakeService()
 		svc.hangs = true
 		close(svc.ready)
-		done := run(ctx, newPipeListener(), []string{"-target=event-sink"}, []string{"SIEM_SHUTDOWN_TIMEOUT=10s"},
+		done := run(ctx, newPipeListener(), []string{"-target=event-sink"},
+			[]string{"SIEM_SHUTDOWN_TIMEOUT=10s", "SIEM_SHUTDOWN_DRAIN_DELAY=0s"}, // 10 giây không đủ cho khoảng chờ của kiểu lab
 			target("event-sink", svc, nil))
 		synctest.Wait()
 
@@ -622,7 +623,7 @@ func TestRun_LogsCarryOneTargetKey(t *testing.T) {
 			}
 			got = append(got, rec.Msg+"="+rec.Target)
 		}
-		want := []string{"starting=all", "installation=all", "created=normalizer", "ready=all", "stopped=all"}
+		want := []string{"starting=all", "installation=all", "created=normalizer", "ready=all", "shutting down=all", "stopped=all"}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("msg=target của từng dòng (-muốn +nhận):\n%s", diff)
 		}

@@ -323,3 +323,31 @@ func TestStalled(t *testing.T) {
 		}
 	})
 }
+
+// TestPublish_Pending: Pending đếm đúng những bản ghi Kafka chưa trả lời, vì con số đó là thứ người vận hành đọc khi tắt mà
+// hàng đợi chưa xả hết. Bản ghi bị từ chối cũng đã có kết quả nên không còn được đếm.
+func TestPublish_Pending(t *testing.T) {
+	t.Parallel()
+	k := &fakeKafka{}
+	p := newPublisher(t, k, publish.Limits{})
+	expect := func(when string, records int, bytes int64) {
+		t.Helper()
+		if n, b := p.Pending(); n != records || b != bytes {
+			t.Errorf("%s: Pending = %d bản ghi, %d byte; muốn %d, %d", when, n, b, records, bytes)
+		}
+	}
+	expect("chưa gửi gì", 0, 0)
+	a, b := rec("a", 10), rec("b", 500)
+	for _, r := range []*ingestv1.RawRecord{a, a, b} {
+		if err := p.PublishWait(t.Context(), r, func(error) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect("gửi ba bản", 3, 2*size(a)+size(b))
+	k.finish(t, "a", nil)
+	expect("một bản được xác nhận", 2, size(a)+size(b))
+	k.finish(t, "b", errors.New("rejected"))
+	expect("một bản bị từ chối", 1, size(a))
+	k.finish(t, "a", nil)
+	expect("xong hết", 0, 0)
+}

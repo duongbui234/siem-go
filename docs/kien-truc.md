@@ -364,7 +364,7 @@ Hành vi mong đợi của kiểu **ba máy**. Trừ dòng ghi "đã đo", đây
 
 **Kiểu một máy:** mọi dòng "1 bản" thành "dừng tới khi khởi động lại". Log đã nhận 200 còn nguyên sau khi tiến trình chết hay mất điện, và **mất nếu hỏng đĩa**, trừ phần đã xuất ra kho đối tượng. Keeper nhúng mất dữ liệu thì bảng thành chỉ đọc: vẫn tìm được, Kafka đệm phần ghi, chờ người chạy lệnh sửa.
 
-**Tắt có chủ ý (SIGTERM):** `/readyz` 503, chờ 6–10 giây mà vẫn nhận, ngừng nhận, xử lý nốt, đẩy hết, thoát; dưới 30 giây ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md)).
+**Tắt có chủ ý (SIGTERM):** `/readyz` 503, `ingest` và `api` vẫn nhận thêm 8 giây (kiểu một máy: 0), ngừng nhận, xử lý nốt, đẩy hết, thoát; dưới 30 giây ([ADR-0029](adr/0029-can-bang-tai-va-san-sang.md), [LLD 15c mục 3.5](thiet-ke/15c-dia-chi-nguoi-gui-va-cach-tat.md)).
 
 ## 6. Yêu cầu và cách đo
 

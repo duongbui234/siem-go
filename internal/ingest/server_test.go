@@ -226,8 +226,8 @@ func TestIngest_SlowBody_T22(t *testing.T) {
 	}
 }
 
-// Lúc tắt: yêu cầu đang đọc dở nhận 503 ngay, yêu cầu đang chờ Kafka được chờ nốt và vẫn 200, và
-// không kết nối mới nào được nhận (LLD 03 mục 3.8).
+// Lúc cổng đóng: thân đang đọc dở có thêm bodyGrace rồi nhận 503, yêu cầu đang chờ Kafka được chờ nốt và vẫn 200, và
+// không kết nối mới nào được nhận (LLD 03 mục 3.8, LLD 15c mục 3.5).
 func TestIngest_GracefulStop(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -243,8 +243,8 @@ func TestIngest_GracefulStop(t *testing.T) {
 			defer close(stopped)
 			stop()
 		}()
-		if code := <-halfRead; code != http.StatusServiceUnavailable || time.Since(start) != 0 {
-			t.Errorf("đang đọc dở: mã %d sau %v, muốn 503 ngay", code, time.Since(start))
+		if code := <-halfRead; code != http.StatusServiceUnavailable || time.Since(start) != bodyGrace {
+			t.Errorf("đang đọc dở: mã %d sau %v, muốn 503 sau %v", code, time.Since(start), bodyGrace)
 		}
 		synctest.Wait()
 		select {
@@ -260,6 +260,126 @@ func TestIngest_GracefulStop(t *testing.T) {
 			t.Errorf("đang chờ Kafka: mã %d, muốn 200", code)
 		}
 		<-stopped
+	})
+}
+
+// TestIngest_SlowBodyAtShutdown: thân đang đọc dở lúc cổng đóng. Tới đủ trong bodyGrace thì lô đi hết đường như mọi lô khác và
+// được 200, kể cả khi Kafka trả lời sau mốc bodyGrace: hạn đọc đặt lúc đóng phải được gỡ, không thì net/http tưởng client đã
+// đi và huỷ lời chờ Kafka. Không tới đủ thì 503 đúng ở mốc đó, nên bên gửi nhỏ giọt không giữ được tiến trình (T-22), và
+// không bản ghi nào của nó tới Kafka.
+func TestIngest_SlowBodyAtShutdown(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		rest   time.Duration // phần còn lại của thân tới sau ngần này; 0 là không bao giờ
+		kafka  time.Duration // Kafka xác nhận sau khi nhận lô ngần này
+		code   int
+		at     time.Duration
+		copies int // số bản ghi tới Kafka
+	}{
+		{name: "xong ở giây 2", rest: 2 * time.Second, code: http.StatusOK, at: 2 * time.Second, copies: 1},
+		{name: "xong ở giây 2, Kafka trả lời ở giây 7", rest: 2 * time.Second, kafka: 5 * time.Second, code: http.StatusOK, at: 7 * time.Second, copies: 1},
+		{name: "xong ở giây 4, quá hạn", rest: 4 * time.Second, code: http.StatusServiceUnavailable, at: bodyGrace},
+		{name: "không bao giờ xong", code: http.StatusServiceUnavailable, at: bodyGrace},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := newDoor(t, publish.Limits{})
+				l, stop := serveDoor(t, d)
+				c := send(t, l, head("6")+"abc")
+				code := answered(t, c)
+				synctest.Wait()
+
+				start := time.Now()
+				type reply struct {
+					code int
+					at   time.Duration
+				}
+				got := make(chan reply, 1)
+				go func() {
+					c := <-code
+					got <- reply{code: c, at: time.Since(start)}
+				}()
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					stop()
+				}()
+				if tt.rest > 0 {
+					time.Sleep(tt.rest)
+					_, _ = io.WriteString(c, "def") // quá hạn thì máy chủ đã đóng: lỗi ghi là điều mong đợi
+					synctest.Wait()
+				}
+				if tt.copies > 0 {
+					time.Sleep(tt.kafka)
+					synctest.Wait()
+					d.kafka.answer(t, 1, nil)
+				}
+				if g := <-got; g.code != tt.code || g.at != tt.at {
+					t.Errorf("mã %d sau %v, muốn %d sau %v", g.code, g.at, tt.code, tt.at)
+				}
+				<-stopped
+				if n := len(d.kafka.sent(t)); n != tt.copies {
+					t.Errorf("%d bản ghi tới Kafka, muốn %d", n, tt.copies)
+				}
+			})
+		})
+	}
+}
+
+// deadlineRecorder là ResponseWriter ghi lại mọi lần đặt hạn đọc. Lần đặt một hạn thật mất một mili giây, lần gỡ thì không:
+// người gỡ mà không chờ lần đặt xong sẽ bị nó đè lên.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	mu   sync.Mutex
+	sets []time.Time
+}
+
+// SetReadDeadline là phép mà http.ResponseController tìm trên ResponseWriter.
+func (w *deadlineRecorder) SetReadDeadline(at time.Time) error {
+	if !at.IsZero() {
+		time.Sleep(time.Millisecond)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sets = append(w.sets, at)
+	return nil
+}
+
+// stopAtEOF là thân đọc được một lần, và lệnh đóng cổng tới đúng lúc byte cuối vừa đọc xong.
+type stopAtEOF struct {
+	data string
+	stop func()
+}
+
+// Read trả cả data cùng io.EOF.
+func (b *stopAtEOF) Read(p []byte) (int, error) {
+	b.stop()
+	return copy(p, b.data), io.EOF
+}
+
+// TestIngest_ShutdownAsBodyEnds: cổng đóng đúng lúc thân vừa đọc xong, khi hàm đặt hạn và handler chạy song song. Sau khi
+// thân đã đủ thì không được còn hạn đọc nào: còn là net/http đọc thử kết nối gặp hạn, tưởng client đã đi, và một lô Kafka
+// đã ghi bị trả 503. Gọi thẳng handler, vì khe này hẹp tới mức qua kết nối thật thì hầu như không bao giờ trúng.
+func TestIngest_ShutdownAsBodyEnds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newDoor(t, publish.Limits{})
+		d.kafka.auto = true
+		r := call{body: "abc"}.request(t.Context())
+		r.Body = io.NopCloser(&stopAtEOF{data: "abc", stop: d.shutdown})
+		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		d.ServeHTTP(w, r)
+		synctest.Wait()
+		if w.Code != http.StatusOK {
+			t.Errorf("mã %d, muốn 200: thân đã tới đủ và Kafka đã xác nhận", w.Code)
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if len(w.sets) != 2 || w.sets[0].IsZero() || !w.sets[1].IsZero() {
+			t.Errorf("các lần đặt hạn đọc %v, muốn một hạn rồi một lần gỡ", w.sets)
+		}
 	})
 }
 
@@ -310,7 +430,7 @@ func TestIngest_HalfClosedClientNeverGets200_INV01(t *testing.T) {
 }
 
 // Sau lớp TLS thì các hạn vẫn như cũ: thân nhỏ giọt là 408, và lúc tắt thân đang đọc dở nhận 503
-// ngay. Đặt hạn đọc trên kết nối TLS không làm hỏng chiều ghi.
+// sau bodyGrace. Đặt hạn đọc trên kết nối TLS không làm hỏng chiều ghi.
 func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
 	t.Parallel()
 	pki := testkit.NewPKI(t)
@@ -326,7 +446,7 @@ func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
 		at   time.Duration
 	}{
 		{name: "thân không bao giờ xong", code: http.StatusRequestTimeout, at: readTimeout},
-		{name: "tắt khi đang đọc dở", stop: true, code: http.StatusServiceUnavailable},
+		{name: "tắt khi đang đọc dở", stop: true, code: http.StatusServiceUnavailable, at: bodyGrace},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -67,6 +67,8 @@ func newAllTargets(t *testing.T, extra ...string) allTargets {
 	a.env = append([]string{
 		"SIEM_INSTALL_DESIGN_EPS=5",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
+		// Bản cài của bài không có máy cân bằng tải: không chờ 8 giây của kiểu lab mỗi lần tắt (LLD 15c mục 3.5).
+		"SIEM_SHUTDOWN_DRAIN_DELAY=0s",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),
 		"SIEM_CLICKHOUSE_DATABASE=" + chtest.Database(t),
 		"SIEM_SINK_CLICKHOUSE_PASSWORD=" + chtest.Password.Reveal(),

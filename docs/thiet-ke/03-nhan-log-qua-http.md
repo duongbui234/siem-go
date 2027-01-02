@@ -376,11 +376,13 @@ Câu của 503 sau khi lô đã giao cho Kafka (quá 10 giây, bản ghi bị t�
 
 ```text
 /readyz thành 503, thôi nhận kết nối mới
-yêu cầu đang đọc dở thân     → hạn đọc đặt về quá khứ → 503 ngay
+yêu cầu đang đọc dở thân     → còn 3 giây để tới đủ → đi tiếp, hoặc 503
 yêu cầu đang chờ Kafka       → chờ tiếp, tối đa phần còn lại của 10 giây → 200 hoặc 503
 cửa syslog                   → như cũ
 đẩy hết producer             → tổng cộng dưới 30 giây
 ```
+
+Từ giai đoạn 3C, ở kiểu cài nhiều bản, `/readyz` thành 503 rồi cổng **vẫn nhận thêm 8 giây** trước các bước trên: [LLD 15c mục 3.5](15c-dia-chi-nguoi-gui-va-cach-tat.md).
 
 ### 3.9 Dòng dài, sự kiện to
 

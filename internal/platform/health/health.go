@@ -30,9 +30,10 @@ const (
 // ký, mọi target đã báo sẵn sàng và chưa bắt đầu tắt. Cũng là một prometheus.Collector của
 // siem_dependency_up, để số đo và thân /readyz đọc cùng một chỗ. Dùng đồng thời được.
 type Checker struct {
-	onReady      func()    // chỉ đọc sau NewChecker
-	readyOnce    sync.Once // onReady chạy đúng một lần
-	shuttingDown atomic.Bool
+	onReady   func()        // chỉ đọc sau NewChecker
+	readyOnce sync.Once     // onReady chạy đúng một lần
+	draining  chan struct{} // đóng lúc bắt đầu tắt; đây cũng là cờ mà /readyz đọc
+	drainOnce sync.Once     // đóng draining đúng một lần
 
 	// mu bảo vệ các trường dưới. Cờ sẵn sàng của từng Probe là atomic riêng của nó.
 	mu     sync.Mutex
@@ -50,7 +51,7 @@ type dependency struct{ target, name string }
 // NewChecker tạo Checker chưa có target nào. onReady (có thể nil) được gọi đúng một lần,
 // lần đầu mọi target đã đăng ký cùng sẵn sàng; app dùng nó để log mốc "ready".
 func NewChecker(onReady func()) *Checker {
-	return &Checker{onReady: onReady, up: map[dependency]bool{}, paused: map[string]string{}}
+	return &Checker{onReady: onReady, draining: make(chan struct{}), up: map[dependency]bool{}, paused: map[string]string{}}
 }
 
 // SetInstall đặt kiểu cài và câu cảnh báo (rỗng: không có) mà /readyz trả kèm, để người nhìn một
@@ -111,9 +112,39 @@ func (c *Checker) Probe(name string) *Probe {
 	return p
 }
 
-// ShuttingDown đánh dấu tiến trình bắt đầu tắt: /readyz trả 503 từ lúc này,
-// trước khi target ngừng nhận việc, để bộ cân bằng tải rút tiến trình ra sớm nhất.
-func (c *Checker) ShuttingDown() { c.shuttingDown.Store(true) }
+// ShuttingDown đánh dấu tiến trình bắt đầu tắt: /readyz trả 503 từ lúc này và kênh Draining của mọi Probe đóng, trước khi
+// target ngừng nhận việc, để bộ cân bằng tải rút tiến trình ra sớm nhất. Gọi nhiều lần được.
+func (c *Checker) ShuttingDown() { c.drainOnce.Do(func() { close(c.draining) }) }
+
+// Draining trả kênh đóng lúc tiến trình bắt đầu tắt, trước khi ctx của target bị huỷ: từ đó target vẫn nhận việc nhưng biết
+// mình sắp đi (LLD 15c mục 3.5). Mọi Probe của một Checker trả cùng một kênh.
+func (p *Probe) Draining() <-chan struct{} { return p.c.draining }
+
+// closed cho biết kênh c đã đóng chưa. Không chặn.
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// CloseWhenDraining thêm "Connection: close" vào câu trả lời của mọi yêu cầu tới sau khi draining đóng, rồi gọi next như
+// thường. net/http đóng kết nối sau câu trả lời đó, nên tới lúc cổng đóng thì không còn kết nối nào mà bên gửi có thể đang
+// đẩy một yêu cầu mới vào.
+//
+// Không dùng Server.SetKeepAlivesEnabled(false): nó đóng ngay mọi kết nối rảnh, đúng lúc máy cân bằng tải có thể đang dùng
+// một cái. Yêu cầu đã vào trước khi draining đóng thì không được thêm header: muốn thêm phải bọc ResponseWriter, mà bọc thì
+// mất phép mà http.MaxBytesReader dùng để cắt thân quá lớn. Kết nối của nó sẽ nhận header ở yêu cầu kế.
+func CloseWhenDraining(draining <-chan struct{}, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if closed(draining) {
+			w.Header().Set("Connection", "close")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // waiting trả tên các target chưa sẵn sàng. all = true khi có target đăng ký và không target nào
 // phải chờ. Chưa target nào đăng ký thì cũng chưa sẵn sàng: cổng quản trị phục vụ trước khi target
@@ -148,7 +179,7 @@ func (c *Checker) status() (int, status) {
 	s := status{Status: "ready"}
 	code := http.StatusOK
 	switch {
-	case c.shuttingDown.Load():
+	case closed(c.draining):
 		s.Status, code = "stopping", http.StatusServiceUnavailable
 	case !all:
 		s.Status, s.Waiting, code = "not_ready", names, http.StatusServiceUnavailable

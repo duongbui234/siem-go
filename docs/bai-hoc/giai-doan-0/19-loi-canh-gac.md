@@ -42,18 +42,17 @@ if old, ok := g.ids[name]; ok && old != id {  // A != B → vào nhánh này
 `Guard.Run` trả lỗi đó. Trong `process.run` (tệp `internal/app/app.go`):
 
 ```go
-var watched chan error                     // nil khi không target nào dùng Kafka
-// …
-watched = make(chan error, 1)
-go func() { watched <- watch(runCtx) }()   // Guard chạy cạnh các target
-
+for _, w := range watchers {                 // Guard là một watcher
+	go func() { e.watched <- w(runCtx) }()     // chạy cạnh các target
+}
+// … rồi e.until đứng chờ:
 select {
-case <-ctx.Done():                         // không: chưa ai yêu cầu tắt
-case err := <-adminFailed:                 // không: cổng quản trị vẫn sống
-case err := <-watched:                     // nhận ở đây
-	watched = nil                            // đã nhận, đoạn tắt không chờ lần nữa
-	errs = append(errs, fmt.Errorf("topic guard: %w", err))
-case r := <-results:                       // không: target vẫn đang chạy
+case <-stop:                               // không: chưa ai yêu cầu tắt
+case err := <-e.admin:                     // không: cổng quản trị vẫn sống
+case err := <-e.watched:                   // nhận ở đây
+	e.waiting--                              // đã nhận, đoạn tắt không chờ lần nữa
+	e.errs = append(e.errs, err)             // lỗi khác nil → tắt vì hỏng
+case r := <-e.results:                     // không: target vẫn đang chạy
 }
 // xuống dưới: cancel() → mọi target dừng, rồi Close, rồi thoát mã 1
 ```

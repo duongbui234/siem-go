@@ -53,9 +53,10 @@ const (
 	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz ghi
 	// kafka "down".
 	stallAfter = 30 * time.Second
-	// drainTimeout là hạn của cả phần tắt, tính từ lúc được yêu cầu: hai cửa ngừng và producer xả
-	// hàng đợi. Nhỏ hơn shutdown_timeout mặc định 30 s.
-	drainTimeout = 20 * time.Second
+	// drainTimeout là hạn của cả phần tắt, tính từ lúc ctx của Run bị huỷ: các cửa ngừng và producer xả hàng đợi. Cộng
+	// shutdown_drain_delay 8 giây là 26, nên còn 4 giây của shutdown_timeout mặc định 30 giây để ghi nốt số đếm và đóng
+	// (config.drainedStop tính cả ba phần).
+	drainTimeout = 18 * time.Second
 	// acceptBackoff là thời gian chờ trước khi Accept lại sau lỗi tạm (hết file descriptor).
 	acceptBackoff = 100 * time.Millisecond
 	// produceLinger là thời gian producer chờ gom lô. Dài hơn mặc định vì một kết nối gửi liên tục
@@ -281,8 +282,10 @@ func (g *Gateway) HTTPAddr() net.Addr {
 }
 
 // Run mở các cửa và phục vụ tới khi ctx bị huỷ, rồi tắt: ngừng nhận kết nối mới; các cửa syslog ngừng
-// đọc mọi kết nối; cửa UDP đọc nốt phần nhân còn giữ; cửa HTTP trả 503 cho thân đang đọc dở và chờ nốt lô đang chờ Kafka; cuối cùng
-// producer xả hàng đợi, cả thảy trong drainTimeout. Phần nguồn syslog đã gửi mà gateway chưa đọc
+// đọc mọi kết nối; cửa UDP đọc nốt phần nhân còn giữ; cửa HTTP cho thân
+// đang đọc dở thêm bodyGrace và chờ nốt lô đang chờ Kafka; cuối cùng producer xả hàng đợi, cả thảy
+// trong drainTimeout. Trước đó, kể từ lúc p.Draining đóng, mọi cửa vẫn nhận như thường và cửa HTTP
+// trả kèm "Connection: close". Phần nguồn syslog đã gửi mà gateway chưa đọc
 // khỏi socket thì mất (syslog không có Ack) và không được đếm. Phép đo hàng đợi chạy cạnh hai cửa;
 // target chỉ báo sẵn sàng sau lần đo đầu tiên (watchQueue).
 func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
@@ -359,6 +362,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	wg.Go(func() {
 		clients := clientaddr.Config{Trusted: g.trusted, Invalid: g.m.forwardedInvalid, Log: g.log}
 		srv := newHTTPServer(door, clients, g.log, g.m.rejected.WithLabelValues(reasonHandshake))
+		srv.Handler = health.CloseWhenDraining(p.Draining(), srv.Handler)
 		if httpErr = serveHTTP(ctx, srv, web, g.log); httpErr != nil {
 			fail(httpErr)
 		}
@@ -405,7 +409,8 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		return err
 	}
 	if err != nil {
-		return fmt.Errorf("drain ingest queue: %w", err)
+		records, bytes := g.pub.Pending()
+		return fmt.Errorf("drain ingest queue: %d records (%d bytes) not confirmed by kafka: %w", records, bytes, err)
 	}
 	return nil
 }

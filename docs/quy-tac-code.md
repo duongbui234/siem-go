@@ -182,7 +182,7 @@ func (s Secret) Reveal() string { return string(s) }
 - Kiểu cài khác `lab` mà một bí mật của cấu hình chứa giá trị trong `config/known-public-secrets.txt` thì `siem-go` không khởi động, mã 2. Thêm mật khẩu mẫu vào repo thì thêm nó vào tệp đó. Mật khẩu quản trị mà chỉ `siemctl` đọc thì chưa kiểm, vì bài integration cài thử kiểu `single` lên kho của lab.
 - Mỗi trường cấu hình có comment: điều khiển gì, đơn vị, giá trị mặc định, sai thì hỏng thế nào.
 - Thứ tự khởi động: đọc và kiểm cấu hình → log, metric, trace → kết nối phụ thuộc có timeout → mở cổng quản trị (`/healthz`, `/metrics`) → mở cổng dịch vụ → `MarkReady()`.
-- Thứ tự tắt khi nhận SIGTERM: `/readyz` trả 503 → ngừng nhận việc mới → làm xong việc dở (không trả 200 cho cái chưa bền, không tiến mốc khi cửa sổ chưa xong) → đóng phụ thuộc. Tổng thời gian tắt có hạn (mặc định 30 s), nhỏ hơn thời gian chờ của nền tảng chạy.
+- Thứ tự tắt khi nhận SIGTERM: `/readyz` trả 503 → `ingest` và `api` ở kiểu cài nhiều bản vẫn nhận thêm 8 giây (`shutdown_drain_delay`), để máy cân bằng tải kịp thôi gửi tới → ngừng nhận việc mới → làm xong việc dở (không trả 200 cho cái chưa bền, không tiến mốc khi cửa sổ chưa xong) → đóng phụ thuộc. Tổng thời gian tắt có hạn (mặc định 30 s), nhỏ hơn thời gian chờ của nền tảng chạy.
 - Hàm khởi tạo nhiều tham số tuỳ chọn dùng functional options; tham số bắt buộc là tham số vị trí.
 
 ## 7. Tên, gói và comment

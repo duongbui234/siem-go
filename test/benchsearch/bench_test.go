@@ -153,6 +153,8 @@ func commonEnv() []string {
 	return []string{
 		"SIEM_INSTALL_ID=" + testkit.InstallID.String(),
 		"SIEM_INSTALL_PROFILE=lab",
+		// Không có máy cân bằng tải: khỏi chờ 8 giây của kiểu lab mỗi lần tắt (LLD 15c mục 3.5).
+		"SIEM_SHUTDOWN_DRAIN_DELAY=0s",
 		"SIEM_INSTALL_DESIGN_EPS=1000",
 		"SIEM_INSTALL_DESIGN_LOG_BYTES=310",
 		"SIEM_KAFKA_BROKERS=" + strings.Join(testkit.KafkaBrokers(), ","),

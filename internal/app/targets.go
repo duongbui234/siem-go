@@ -79,7 +79,7 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 // (quy-tac-code mục 6): nhìn một chỗ thấy đủ target, và F-10 so được với docs/kien-truc.md.
 func defaultTargets() []Target {
 	return []Target{
-		{Name: "ingest", Counted: live.Ingest, New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
+		{Name: "ingest", Counted: live.Ingest, Drains: true, New: newIngest, Sources: true, Topics: func(n kafkax.Names) []string {
 			return []string{n.IngestRaw}
 		}},
 		{Name: "normalizer", Counted: live.Normalizer, New: newNormalizer, Sources: true, Parsers: true, Topics: func(n kafkax.Names) []string {
@@ -100,7 +100,7 @@ func defaultTargets() []Target {
 		}, StoreAccount: func(c config.Config) (string, logging.Secret) {
 			return c.Jobs.ClickHouseUser, c.Jobs.ClickHousePassword
 		}},
-		{Name: "api", New: newAPI, StoreAccount: func(c config.Config) (string, logging.Secret) {
+		{Name: "api", Drains: true, New: newAPI, StoreAccount: func(c config.Config) (string, logging.Secret) {
 			return c.API.ClickHouseUser, c.API.ClickHousePassword
 		}},
 	}
