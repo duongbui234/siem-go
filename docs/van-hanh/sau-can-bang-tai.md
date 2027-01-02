@@ -2,7 +2,7 @@
 
 Đặt HAProxy hay proxy khác trước `ingest` và `api` thì siem-go chỉ thấy địa chỉ của proxy, trừ khi bạn khai nó. Chưa khai thì log vẫn vào và web vẫn dùng được, nhưng kiểm toán ghi địa chỉ của proxy, và **một người gõ sai mật khẩu nhiều lần làm mọi người phải chờ**, vì bộ chặn đếm theo địa chỉ.
 
-**Đã thử:** hai `api` chạy trong bài test, sau một proxy nhỏ viết bằng Go (02/01/2027). **Chưa thử** với HAProxy thật. Không có proxy (kiểu một máy) thì để trống cả hai khoá.
+**Đã thử:** hai `api` sau HAProxy 3.4 ở lab nhiều bản (02/01/2027). Không có proxy (kiểu một máy) thì để trống cả hai khoá.
 
 ## Khai
 
