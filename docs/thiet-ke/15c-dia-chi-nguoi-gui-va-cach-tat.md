@@ -516,10 +516,10 @@ loggen -url https://<địa chỉ ảo>:8444/ingest -token-file t -ca-file ca.cr
 
 - Cờ `-no-retry` cần `-url`, và không đi cùng `-resend` lớn hơn 1. `HTTPConfig.NoRetry bool`.
 - Mỗi lô gửi **đúng một yêu cầu**. Lỗi loại nào cũng đếm rồi sang lô kế, kể cả 401 hay sai chứng chỉ; không dừng ở lỗi đầu, không chờ `Retry-After`.
-- **Chặn `http.Transport` tự gửi lại:** đặt `req.GetBody = nil`. Giữ header `Idempotency-Key`, vì nó là mã lô. Transport còn tự đổi kết nối khi **chưa ghi byte nào**; việc đó không che lỗi nào.
+- **Chặn `http.Transport` tự gửi lại:** đặt `req.GetBody = nil`. Giữ header `Idempotency-Key`, vì nó là mã lô. Không có `GetBody` thì với HTTP/1.1, Transport cũng thôi tự đổi kết nối khi chưa ghi byte nào (đã đọc mã Go 1.27.5, `shouldRetryRequest`): kết nối rảnh vừa bị bên kia đóng thành một lỗi `broken`. Đó là số đếm chặt hơn, không phải nhẹ hơn.
 - Kết nối vẫn được dùng lại, như người gửi thật. Tắt keep-alive là bỏ mất đúng ca dễ lỗi nhất.
 
-`HTTPStats` thêm `Failed int` và `FailedBy map[string]int`. Mỗi yêu cầu lỗi vào đúng một loại:
+`HTTPStats` thêm `Failed int` và `FailedBy map[string]int`. Mỗi yêu cầu lỗi vào đúng một loại. Câu trả lời khác 200 xếp theo mã, kể cả khi thân của nó đọc dở:
 
 | Loại | Khi nào |
 |---|---|
@@ -527,7 +527,7 @@ loggen -url https://<địa chỉ ảo>:8444/ingest -token-file t -ca-file ca.cr
 | `timeout` | Đã nối, quá `-write-timeout` |
 | `broken` | Đã nối, đứt trước khi có trọn câu trả lời |
 | `429`, `5xx`, `4xx` | Theo mã trả lời |
-| `bad_reply` | 200 mà thân không đúng số dòng |
+| `bad_reply` | 200 mà thân không đúng số dòng, hay một mã dưới 400 khác 200 (202, 301) |
 
 Dòng tổng kết `loggen stopped` thêm `failed=0` và một khoá `failed.<loại>` cho mỗi loại khác 0. Bài drill đọc `failed`, rồi tự in "yêu cầu lỗi 0".
 

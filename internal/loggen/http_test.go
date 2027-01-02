@@ -2,6 +2,7 @@ package loggen
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -425,12 +426,18 @@ func tlsDoor(t *testing.T, handler http.HandlerFunc, onConn func(net.Conn, http.
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // bắt tay hỏng là điều một ca cố ý gây ra
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	caFile = filepath.Join(t.TempDir(), "ca.crt")
-	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-	if err := os.WriteFile(caFile, block, 0o600); err != nil {
+	return srv.URL + "/ingest", writeCA(t, srv.Certificate())
+}
+
+// writeCA ghi cert ra một tệp PEM tạm để dùng làm -ca-file, và trả đường dẫn.
+func writeCA(t *testing.T, cert *x509.Certificate) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	if err := os.WriteFile(path, block, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return srv.URL + "/ingest", caFile
+	return path
 }
 
 // Gửi 400 lô qua TLS thật bằng 8 goroutine: mọi dòng tới nơi, và kết nối được dùng lại. Bỏ
@@ -552,6 +559,8 @@ func TestNewHTTPSender_Config(t *testing.T) {
 		{name: "batch quá trần", edit: func(c *HTTPConfig) { c.Batch = 10_001 }, want: "batch"},
 		{name: "clients 0", edit: func(c *HTTPConfig) { c.Clients = 0 }, want: "clients"},
 		{name: "resend 0", edit: func(c *HTTPConfig) { c.Resend = 0 }, want: "resend"},
+		{name: "không gửi lại", edit: func(c *HTTPConfig) { c.NoRetry = true }},
+		{name: "không gửi lại mà resend 2", edit: func(c *HTTPConfig) { c.NoRetry, c.Resend = true, 2 }, want: "no-retry"},
 		{name: "timeout 0", edit: func(c *HTTPConfig) { c.Timeout = 0 }, want: "timeout"},
 		{name: "tệp token không có", edit: func(c *HTTPConfig) { c.TokenFile = good + ".thiếu" }, want: "read token file"},
 		{name: "tệp token rỗng", edit: func(c *HTTPConfig) { c.TokenFile = empty }, want: "exactly one token"},

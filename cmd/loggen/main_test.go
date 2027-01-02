@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +78,15 @@ func TestCheckDestFlags(t *testing.T) {
 			name: "-resend không có -url", flags: destFlags{out: "-", set: map[string]bool{"resend": true}},
 			wantErr: []string{"-resend", "-url"},
 		},
+		{name: "-no-retry", flags: destFlags{url: url, tokenFile: "t", out: "-", noRetry: true, resend: 1}},
+		{
+			name: "-no-retry không có -url", flags: destFlags{out: "-", noRetry: true, set: map[string]bool{"no-retry": true}},
+			wantErr: []string{"-no-retry", "-url"},
+		},
+		{
+			name: "-no-retry cùng -resend 2", flags: destFlags{url: url, tokenFile: "t", out: "-", noRetry: true, resend: 2},
+			wantErr: []string{"-no-retry", "-resend"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,6 +148,39 @@ func TestSelectOnce(t *testing.T) {
 				t.Errorf("selectOnce() = %q, %v, muốn %q, %v", sc.Name, start, tt.scenario, tt.want)
 			}
 		})
+	}
+}
+
+// TestNoRetry_Report: dòng tổng kết và mã thoát là thứ bài drill đọc. failed có mặt cả khi bằng 0 để "không lỗi" khác
+// "quên bật cờ"; không bật cờ thì dòng tổng kết y như trước.
+func TestNoRetry_Report(t *testing.T) {
+	t.Parallel()
+	clean := loggen.HTTPStats{Batches: 9, Requests: 9}
+	dirty := loggen.HTTPStats{Batches: 6, Requests: 9, Failed: 3, FailedBy: map[string]int{"connect": 2, "5xx": 1}}
+	common := func(batches int) []any { return []any{"batches", batches, "requests", 9, "retries", 0} }
+	tests := []struct {
+		name    string
+		st      loggen.HTTPStats
+		noRetry bool
+		want    []any
+	}{
+		{name: "không bật cờ", st: clean, want: common(9)},
+		{name: "không lỗi", st: clean, noRetry: true, want: append(common(9), "failed", 0)},
+		{name: "có lỗi", st: dirty, noRetry: true, want: append(common(6), "failed", 3, "failed.5xx", 1, "failed.connect", 2)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := httpAttrs(tt.st, tt.noRetry); !slices.Equal(got, tt.want) {
+				t.Errorf("httpAttrs() = %v, muốn %v", got, tt.want)
+			}
+		})
+	}
+	if got := exitCode(fmt.Errorf("%w: 3 of 9", errRequestsFailed)); got != 3 {
+		t.Errorf("mã thoát khi có yêu cầu lỗi = %d, muốn 3", got)
+	}
+	if got := exitCode(errors.New("unknown source")); got != 1 {
+		t.Errorf("mã thoát của lỗi khác = %d, muốn 1", got)
 	}
 }
 

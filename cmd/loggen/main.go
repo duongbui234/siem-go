@@ -13,6 +13,9 @@
 // Thêm -ledger so.jsonl để có sổ đối chiếu sau một lần mất điện: mỗi lô đã nhận 200 là một dòng nằm chắc
 // trên đĩa trước khi lô kế đi (make powercut).
 //
+// Thêm -no-retry để biết người gửi có thấy lỗi nào không: mỗi lô đúng một yêu cầu, lỗi thì đếm chứ không gửi lại. Mã
+// thoát 3 là có ít nhất một yêu cầu lỗi.
+//
 // Một lần chạy là một nguồn: cửa nhận lấy nguồn từ token hay vân tay chứng chỉ client (ADR-0023,
 // T-01), không từ nội dung. Cần nhiều nguồn thì chạy nhiều loggen, mỗi cái một token hay chứng chỉ.
 //
@@ -73,8 +76,21 @@ func main() {
 	// luôn chạy xong trước khi thoát.
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "loggen:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// errRequestsFailed là kết cục của một lượt -no-retry chạy trọn mà có yêu cầu lỗi. Tách riêng để bài drill phân biệt
+// "người gửi thấy lỗi" (mã 3) với "loggen không chạy được" (mã 1).
+var errRequestsFailed = errors.New("some requests failed")
+
+// exitCode đổi lỗi của run thành mã thoát: 3 khi lượt -no-retry có yêu cầu lỗi, 1 cho mọi lỗi khác. Mã 2 để dành cho
+// gói flag, nó tự thoát bằng mã đó khi gặp cờ lạ.
+func exitCode(err error) int {
+	if errors.Is(err, errRequestsFailed) {
+		return 3
+	}
+	return 1
 }
 
 // run đọc cờ, dựng bên sinh và đích, rồi chuyển bản ghi từ bên này sang bên kia tới khi hết giờ,
@@ -109,6 +125,7 @@ func run() error {
 	flag.IntVar(&web.Batch, "batch", batchDefault, "số dòng tối đa của một lô HTTP")
 	flag.IntVar(&web.Clients, "clients", clientsDefault, "số lô HTTP gửi cùng lúc")
 	flag.IntVar(&web.Resend, "resend", resendDefault, "tổng số lần gửi mỗi lô HTTP, để thử rằng gửi lại không nhân đôi")
+	flag.BoolVar(&web.NoRetry, "no-retry", false, "mỗi lô HTTP đúng một yêu cầu: lỗi thì đếm rồi sang lô kế, xong thoát mã 3 nếu có lỗi")
 	flag.Parse()
 
 	// flag.Visit chỉ đi qua cờ người dùng đã đặt: cách duy nhất phân biệt "-batch 100" với mặc định.
@@ -122,7 +139,8 @@ func run() error {
 	// Kiểm cờ trước mọi thứ khác: cấu hình sai thì dừng trước khi đọc tệp hay mở kết nối.
 	if err := checkDestFlags(destFlags{
 		addr: *addr, out: *outPath, tls: tlsFiles,
-		url: web.URL, tokenFile: web.TokenFile, caFile: web.CAFile, set: set,
+		url: web.URL, tokenFile: web.TokenFile, caFile: web.CAFile,
+		resend: web.Resend, noRetry: web.NoRetry, set: set,
 	}); err != nil {
 		return err
 	}
@@ -230,7 +248,10 @@ func run() error {
 		records, halt := startProducer(genCtx, produce)
 		defer halt()
 		st, err := sender.Send(context.Background(), truth, enc, records)
-		logStats(logger, st.Stats, "batches", st.Batches, "requests", st.Requests, "retries", st.Retries)
+		logStats(logger, st.Stats, httpAttrs(st, web.NoRetry)...)
+		if err == nil && st.Failed > 0 {
+			return fmt.Errorf("%w: %d of %d", errRequestsFailed, st.Failed, st.Requests)
+		}
 		return err
 	}
 
@@ -314,6 +335,8 @@ type destFlags struct {
 	url       string
 	tokenFile string
 	caFile    string
+	resend    int
+	noRetry   bool
 	set       map[string]bool
 }
 
@@ -339,6 +362,9 @@ func checkDestFlags(f destFlags) error {
 		if f.tokenFile == "" {
 			return errors.New("-url requires -token-file")
 		}
+		if f.noRetry && f.resend > 1 {
+			return errors.New("-no-retry and -resend are mutually exclusive")
+		}
 		return nil
 	}
 	if f.tokenFile != "" {
@@ -350,7 +376,7 @@ func checkDestFlags(f destFlags) error {
 	if f.caFile != "" {
 		return errors.New("-ca-file requires -url")
 	}
-	for _, name := range []string{"batch", "clients", "resend"} {
+	for _, name := range []string{"batch", "clients", "resend", "no-retry"} {
 		if f.set[name] {
 			return fmt.Errorf("-%s requires -url", name)
 		}
@@ -408,6 +434,20 @@ func openDest(ctx context.Context, addr, out string, files loggen.TLSFiles, writ
 		return nil, 0, nil, err
 	}
 	return conn, loggen.FramingOctetCounting, conn.Close, nil
+}
+
+// httpAttrs là các số riêng của đường HTTP trong dòng tổng kết. failed chỉ có ở chế độ -no-retry, và luôn có ở đó kể cả
+// khi bằng 0: bài drill đọc nó, mà "không thấy khoá" thì không phân biệt được với "quên bật cờ".
+func httpAttrs(st loggen.HTTPStats, noRetry bool) []any {
+	attrs := []any{"batches", st.Batches, "requests", st.Requests, "retries", st.Retries}
+	if !noRetry {
+		return attrs
+	}
+	attrs = append(attrs, "failed", st.Failed)
+	for _, kind := range sortedKeys(st.FailedBy) {
+		attrs = append(attrs, "failed."+kind, st.FailedBy[kind])
+	}
+	return attrs
 }
 
 // logStats ghi dòng tổng kết: số bản ghi đã tới đích theo loại và theo kịch bản, cùng các số riêng

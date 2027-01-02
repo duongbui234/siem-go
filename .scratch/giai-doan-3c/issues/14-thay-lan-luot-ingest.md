@@ -15,3 +15,7 @@
 - [ ] Ba lượt liên tiếp: yêu cầu lỗi 0, đối soát đủ
 - [ ] Cố ý đặt khoảng chờ lúc tắt về 0 giây: bài **phải đỏ**. Bài chưa từng đỏ thì chưa biết nó bắt được gì
 - [ ] Chế độ không gửi lại không đổi hành vi có sẵn của `loggen`
+
+## Comments
+
+02/01/2027: `loggen -no-retry` đã có: mỗi lô đúng một yêu cầu, `failed` trong dòng `loggen stopped`, mã thoát 3 khi có yêu cầu lỗi. Còn `make drill-rolling-ingest`.

@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -55,6 +57,9 @@ type HTTPConfig struct {
 	Clients int
 	// Resend là tổng số lần gửi mỗi lô, ít nhất 1. Lớn hơn 1 để thử rằng gửi lại không nhân đôi.
 	Resend int
+	// NoRetry gửi mỗi lô đúng một yêu cầu: lỗi loại nào cũng chỉ đếm vào HTTPStats.Failed rồi sang lô kế. Dùng để
+	// biết người gửi có thấy lỗi không, điều mà chế độ tự gửi lại che mất. Không đi cùng Resend lớn hơn 1.
+	NoRetry bool
 	// Timeout là hạn một lần gửi, gồm cả chờ câu trả lời.
 	Timeout time.Duration
 	// Logger ghi mỗi lần phải thử lại; nil là không ghi. Không bao giờ có token hay nội dung log.
@@ -71,7 +76,22 @@ type HTTPStats struct {
 	Batches  int // số lô đã nhận 200 ít nhất một lần
 	Requests int // số yêu cầu HTTP đã gửi
 	Retries  int // số yêu cầu phải làm lại vì 429, 5xx hay mất kết nối
+	Failed   int // số yêu cầu lỗi; chỉ khác 0 ở chế độ NoRetry
+	// FailedBy chia Failed theo loại (các hằng fail…); tổng các giá trị bằng Failed. nil khi chưa có lỗi nào.
+	FailedBy map[string]int
 }
+
+// Loại của một yêu cầu lỗi ở chế độ NoRetry. Mỗi yêu cầu lỗi vào đúng một loại. Chuỗi là khoá "failed.<loại>" của dòng
+// tổng kết mà các bài make drill-… đọc, nên đổi chuỗi là đổi hợp đồng với chúng.
+const (
+	failConnect  = "connect"   // chưa có kết nối dùng được: bị từ chối, hết hạn nối, bắt tay TLS hỏng
+	failTimeout  = "timeout"   // đã nối, quá hạn mà chưa có trọn câu trả lời
+	failBroken   = "broken"    // đã nối, đứt trước khi có trọn câu trả lời
+	fail429      = "429"       // cửa nhận báo quá tải
+	fail5xx      = "5xx"       // máy chủ hay máy cân bằng tải không nhận được lô
+	fail4xx      = "4xx"       // cửa nhận từ chối lô: sai token, thân quá lớn
+	failBadReply = "bad_reply" // 200 mà không nhận đủ số dòng, hay một mã dưới 400 khác 200
+)
 
 // errNotAccepted là lý do huỷ khi một lô quá giveUpAfter mà chưa được 200. Nó bọc
 // context.DeadlineExceeded để errors.Is của người gọi vẫn đúng.
@@ -101,6 +121,7 @@ type HTTPSender struct {
 	ledger Ledger // nil = không ghi sổ
 
 	batch, clients, resend int
+	noRetry                bool
 }
 
 // NewHTTPSender kiểm cấu hình, đọc token và CA. Mọi lỗi cấu hình trả về ở đây, trước khi sinh bản
@@ -127,6 +148,8 @@ func NewHTTPSender(cfg HTTPConfig) (*HTTPSender, error) {
 		return nil, fmt.Errorf("clients must be >= 1, got %d", cfg.Clients)
 	case cfg.Resend < 1:
 		return nil, fmt.Errorf("resend must be >= 1, got %d", cfg.Resend)
+	case cfg.NoRetry && cfg.Resend > 1:
+		return nil, fmt.Errorf("no-retry sends each batch once, it cannot be combined with resend %d", cfg.Resend)
 	case cfg.Timeout <= 0:
 		return nil, fmt.Errorf("timeout must be > 0, got %v", cfg.Timeout)
 	}
@@ -159,6 +182,7 @@ func NewHTTPSender(cfg HTTPConfig) (*HTTPSender, error) {
 		batch:   cfg.Batch,
 		clients: cfg.Clients,
 		resend:  cfg.Resend,
+		noRetry: cfg.NoRetry,
 	}, nil
 }
 
@@ -251,6 +275,17 @@ func (l *tally) retry() {
 	l.st.Retries++
 }
 
+// failed đếm một yêu cầu lỗi thuộc loại kind. Chỉ chế độ NoRetry gọi.
+func (l *tally) failed(kind string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.st.Failed++
+	if l.st.FailedBy == nil {
+		l.st.FailedBy = map[string]int{}
+	}
+	l.st.FailedBy[kind]++
+}
+
 // acked ghi một lô vừa nhận 200 lần đầu: vào sổ (nếu có), đếm, rồi ghi vào tệp đáp án từng bản ghi tấn
 // công và một dòng số dòng của lô. Chỉ lúc này dữ liệu mới bền, nên tệp đáp án không bao giờ hứa nhiều hơn
 // siem-go đã hứa (INV-01).
@@ -290,7 +325,8 @@ func (l *tally) acked(b *httpBatch) error {
 // Batch dòng, hoặc 200 ms sau dòng đầu tiên, để tốc độ thấp không làm log nằm chờ.
 //
 // Trả về khi mọi lô đã được 200 đủ Resend lần, hoặc ngay khi một lô hỏng hẳn (bị từ chối, quá 15
-// phút) hay ctx bị huỷ; khi đó lỗi nêu số lô chưa được 200. Lúc trả về không còn goroutine nào
+// phút) hay ctx bị huỷ; khi đó lỗi nêu số lô chưa được 200. Ở chế độ NoRetry, yêu cầu lỗi không phải lỗi của Send:
+// nó nằm ở HTTPStats.Failed, và Send chỉ trả lỗi khi ctx bị huỷ hay sổ không ghi được. Lúc trả về không còn goroutine nào
 // của Send chạy. Như Stream, người gọi phải đọc cạn `in` sau một lỗi để bên sinh thoát.
 func (s *HTTPSender) Send(ctx context.Context, truth io.Writer, enc Encoder, in <-chan Record) (HTTPStats, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -371,6 +407,9 @@ gather:
 // deliver gửi b cho đủ Resend lần được 200. Lô được ghi sổ sau lần 200 đầu tiên: các lần sau chỉ
 // để thử chống trùng, hỏng cũng không làm dữ liệu kém bền đi.
 func (s *HTTPSender) deliver(ctx context.Context, b *httpBatch, book *tally) error {
+	if s.noRetry {
+		return s.deliverOnce(ctx, b, book)
+	}
 	for i := range s.resend {
 		if err := s.post(ctx, b, book); err != nil {
 			return err
@@ -381,6 +420,29 @@ func (s *HTTPSender) deliver(ctx context.Context, b *httpBatch, book *tally) err
 			}
 		}
 	}
+	return nil
+}
+
+// deliverOnce gửi b đúng một yêu cầu, rồi ghi sổ (đã nhận 200) hoặc đếm một lỗi. Không dừng lượt chạy vì yêu cầu lỗi,
+// kể cả lỗi mà gửi lại cũng vô ích như 401: bài đo cần biết tổng số lỗi, không phải lỗi đầu tiên.
+//
+// Lỗi trả về chỉ có hai loại: ctx đã bị huỷ (người chạy dừng giữa chừng, nên không tính là một yêu cầu lỗi), và sổ hay
+// tệp đáp án không ghi được.
+func (s *HTTPSender) deliverOnce(ctx context.Context, b *httpBatch, book *tally) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	book.request()
+	out := s.attempt(ctx, b)
+	if out.err == nil {
+		return book.acked(b)
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	book.failed(out.kind)
+	s.log.WarnContext(ctx, "batch failed, not retrying", logging.KeyBatch, b.id,
+		logging.KeyReason, out.kind, logging.KeyStatus, out.status, logging.KeyError, out.err)
 	return nil
 }
 
@@ -436,6 +498,7 @@ type outcome struct {
 	fatal      bool          // true: gửi lại cũng vô ích
 	status     int           // mã HTTP; 0 khi không có câu trả lời
 	retryAfter time.Duration // khoảng chờ máy chủ yêu cầu; 0 là tự giãn cách
+	kind       string        // loại lỗi, một hằng fail…; rỗng khi err là nil. Chỉ chế độ NoRetry đọc
 }
 
 // attempt gửi đúng một yêu cầu cho b và phân loại câu trả lời.
@@ -443,7 +506,11 @@ func (s *HTTPSender) attempt(ctx context.Context, b *httpBatch) outcome {
 	// bytes.NewReader trên cùng một slice: mỗi lần thử đọc lại từ byte đầu.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(b.body))
 	if err != nil {
-		return outcome{err: err, fatal: true}
+		return outcome{err: err, fatal: true, kind: failConnect}
+	}
+	var connected atomic.Bool // chỉ chế độ NoRetry theo dõi
+	if s.noRetry {
+		req = onlyOnce(req, &connected)
 	}
 	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
@@ -451,7 +518,7 @@ func (s *HTTPSender) attempt(ctx context.Context, b *httpBatch) outcome {
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return outcome{err: err, fatal: permanent(err)}
+		return outcome{err: err, fatal: permanent(err), kind: failureKind(err, connected.Load())}
 	}
 	// Đọc hết rồi đóng thì kết nối được dùng lại cho lô sau.
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
@@ -462,6 +529,7 @@ func (s *HTTPSender) attempt(ctx context.Context, b *httpBatch) outcome {
 	case resp.StatusCode == http.StatusOK:
 		if readErr != nil {
 			out.err = fmt.Errorf("read the 200 reply: %w", readErr) // chưa chắc đã bền: gửi lại
+			out.kind = failureKind(readErr, true)
 			return out
 		}
 		var ok struct {
@@ -470,12 +538,15 @@ func (s *HTTPSender) attempt(ctx context.Context, b *httpBatch) outcome {
 		// Kiểm cả số dòng: một máy chủ khác trả 200 không được tính là đã bền.
 		if err := json.Unmarshal(body, &ok); err != nil || ok.Accepted != len(b.records) {
 			out.err = fmt.Errorf("status 200 but the reply does not accept %d line(s): is the url a siem-go ingest door?", len(b.records))
-			out.fatal = true
+			out.fatal, out.kind = true, failBadReply
 		}
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError:
 		// 5xx khác 503 (proxy trả 502, 504) cũng là "không biết đã ghi chưa": gửi lại cùng mã lô
 		// thì an toàn.
-		out.err = fmt.Errorf("status %d", resp.StatusCode)
+		out.err, out.kind = fmt.Errorf("status %d", resp.StatusCode), fail5xx
+		if resp.StatusCode == http.StatusTooManyRequests {
+			out.kind = fail429
+		}
 		if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
 			out.retryAfter = time.Duration(min(secs, int(giveUpAfter/time.Second))) * time.Second
 		}
@@ -485,8 +556,43 @@ func (s *HTTPSender) attempt(ctx context.Context, b *httpBatch) outcome {
 		}
 		_ = json.Unmarshal(body, &problem) // thân không phải problem+json thì Type để rỗng
 		out.err, out.fatal = &RejectedError{Status: resp.StatusCode, Type: problem.Type}, true
+		out.kind = fail4xx
+		if resp.StatusCode < http.StatusBadRequest {
+			out.kind = failBadReply // 202, 301…: có câu trả lời, nhưng không phải lời nhận
+		}
 	}
 	return out
+}
+
+// onlyOnce trả req mà http.Transport không tự gửi lại được, và đặt connected thành true khi yêu cầu có kết nối.
+//
+// Transport lặng lẽ gửi lại một POST khi kết nối dùng lại bị đứt, nếu yêu cầu có Idempotency-Key và có GetBody để lấy
+// lại thân từ đầu. Người gọi chỉ thấy 200, nên đúng lỗi mà NoRetry phải đếm thì biến mất. Bỏ GetBody là chặn đường đó;
+// bỏ Idempotency-Key thì cũng chặn được, nhưng nó là mã lô và là nửa của event_id.
+//
+// connected là atomic vì httptrace được phép gọi hàm của nó từ goroutine khác, kể cả sau khi yêu cầu đã xong. GotConn
+// chỉ chạy sau khi bắt tay TLS xong, nên bắt tay hỏng vẫn là "chưa nối được".
+func onlyOnce(req *http.Request, connected *atomic.Bool) *http.Request {
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GetConn: func(string) { connected.Store(false) }, // HTTP/2 có thể đổi kết nối khi chưa ghi byte nào
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}))
+	req.GetBody = nil
+	return req
+}
+
+// failureKind xếp một lỗi không có trọn câu trả lời vào loại của nó. connected là đã có kết nối hay chưa: hết hạn lúc
+// đang nối là "connect", vì chưa byte nào của lô rời máy.
+func failureKind(err error, connected bool) string {
+	var netErr net.Error
+	switch {
+	case !connected:
+		return failConnect
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return failTimeout
+	default:
+		return failBroken
+	}
 }
 
 // permanent cho biết lỗi kết nối nào chờ bao lâu cũng không hết: chứng chỉ máy chủ không kiểm
