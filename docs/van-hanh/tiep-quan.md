@@ -28,6 +28,8 @@ Bản cài có khai sao lưu ngoài máy (`pgbackrest.conf`) thì tiếp quản 
 
 Nó tải lần lượt từng tệp bản lưu của mấy ngày gần nhất, nên lâu dần theo số tệp: 414 tệp mất 10 phút (02/01/2027). Đừng đặt giới hạn thời gian ngắn cho nó: bị cắt giữa chừng thì phải chạy lại từ đầu.
 
+**Bucket Backblaze không có thẻ: mỗi ngày GMT chỉ chạy một lần.** Một lần thử tốn khoảng 1.250 trên 2.500 lượt đọc mỗi ngày ([số đo](../nghien-cuu/2026-12-26-gioi-han-backblaze-khong-the.md)), bộ đếm về 0 lúc 7 giờ sáng giờ Việt Nam. Tính cả lần timer chạy lúc 3 giờ sáng Chủ nhật: nó thuộc ngày GMT thứ Bảy, nên đừng tiếp quản vào thứ Bảy. Vượt thì Backblaze trả 403 và WAL, sao lưu, bản lưu đều đứng tới lúc đếm lại, rồi WAL tự chạy tiếp. Đã gặp ngày 02/01/2027, vì chạy hai lần.
+
 Bản cài chưa khai sao lưu thì phải thêm `-without-backup`, tức là chấp nhận chỉ có bản dump nằm trên cùng đĩa.
 
 ## 2. Tiếp quản làm gì
@@ -108,6 +110,14 @@ Người chạy phải là người đã cài (chủ của thư mục). Đạt t
 Mật khẩu đầu phải đổi ở lần đăng nhập đầu, trong 72 giờ. Đã có quản trị đang dùng được thì lệnh không đổi gì. Chưa đổi mà đã mất mật khẩu đầu hay để quá hạn thì chạy lại, thêm `-reissue` ở cuối.
 
 Sau vài ngày ổn thì xoá `/etc/siem-go/*.pre-adopt`: chúng còn giữ bí mật.
+
+**Sự cố nhẹ sau khoảng mười phút.** Bản cài cũ có `loggen` thì nguồn `gia-lap` bị báo im, vì log giả đã dừng mà nguồn vẫn được canh. Thôi canh nó:
+
+```sh
+/etc/siem-go/siemctl source update gia-lap -silent-after ''
+```
+
+Hai sự cố `geoip-missing` thì bật GeoIP như dưới là tự đóng.
 
 **Luật mới** của bản mới vào ở chế độ ghi: lần diễn tập có 36 luật, số luật cảnh báo vẫn là 3 như trước, nên kênh báo không nhận thêm tin. Ba luật "chưa từng thấy" chỉ nói "mới" khi lịch sử đủ 14 ngày; lịch sử được gom bù từ dữ liệu đang có.
 

@@ -47,4 +47,9 @@ Còn lại, cần chủ máy quyết: tiếp quản bản thật (tiep-quan.md m
 - 36 luật, 3 luật cảnh báo như trước; 33 việc nền không lỗi; lần đầu thấy gom bù xong;
 - bốn lệnh `sudo systemctl` đã chạy, unit trỏ vào lệnh mới; `backup run` đạt.
 
-Còn lại: xoá `setup.sh`, `up.sh`, `single-upgrade.sh` (TD-108). Chờ đêm 03/01 xem hai timer chạy dưới quyền root có đạt không. Bản cài chưa có tài khoản web nào, ddevtk tự tạo bằng `user first-admin`; GeoIP chưa bật.
+Còn lại: xoá `setup.sh`, `up.sh`, `single-upgrade.sh` (TD-108). Bản cài chưa có tài khoản web nào, ddevtk tự tạo bằng `user first-admin`.
+
+Sau đó, cùng ngày:
+
+- Mười phút sau tiếp quản có ba sự cố nhẹ mà diễn tập không thấy: `gia-lap` im (loggen đã dừng) và hai `geoip-missing`. ddevtk đồng ý: thôi canh `gia-lap`, bật `enrich.geoip.download`. Cả ba đã đóng; GeoIP đã nạp, chưa thấy trên một sự kiện thật có IP công khai.
+- `restore verify` chạy hai lần trong ngày (lần đầu Claude đặt giới hạn 10 phút nên bị cắt) làm hết lượt đọc trong ngày của Backblaze. WAL không ra khỏi máy từ 09:39 UTC (sự cố `wal-late`), tới khi bộ đếm về 0 lúc 00:00 UTC ngày 03/01. Hai timer đêm đó vì thế sẽ hỏng, nên **chưa** nói được gì về quyền root: chạy lại tay sau 07:00 giờ Việt Nam. Câu báo của `wal-late` không nêu nguyên nhân 403; phải đọc log của PostgreSQL mới biết.

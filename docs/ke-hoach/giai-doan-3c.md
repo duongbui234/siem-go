@@ -1,8 +1,8 @@
 # Giai đoạn 3C: Nhân bản phần Go
 
-**Trạng thái:** Nháp để grill. Ngày 27/12/2026 đã soát mục 2 theo mã giai đoạn 2; soát lại lần nữa ngay trước khi grill. Chưa có mã.
+**Trạng thái:** Đang grill. Soát lại theo mã 3B và thử trước phần cân bằng tải ngày 02/01/2027 ([số đo 02/01/2027](../nghien-cuu/2027-01-02-do-truoc-giai-doan-3c.md)); vòng 1 đã chốt cùng ngày (mục 9). Chưa có mã.
 
-**Cần xong trước:** giai đoạn [2](giai-doan-2.md) và [3B](giai-doan-3b.md). **ADR:** [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md). **Tag khi xong:** `v0.3.0`, tag chung của cả giai đoạn 3.
+**Cần xong trước:** mã của giai đoạn [2](giai-doan-2.md) và [3B](giai-doan-3b.md); bài thoát của 2, 3A, 3B chỉ chặn tag `v0.3.0` (G3C-13). **ADR:** [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md). **Tag khi xong:** `v0.3.0`, tag chung của cả giai đoạn 3.
 
 ## 1. Xong thì bạn làm được gì
 
@@ -33,10 +33,12 @@ make drill-rolling FROM=v0.3.0-rc.1 TO=HEAD    # nâng từng tiến trình rồ
 | Trong mã | Còn thiếu |
 |---|---|
 | `internal/app/app.go`: nhận SIGTERM thì hạ `/readyz` rồi **huỷ ngay** mọi việc; `-target` nhận một tên hoặc `all`; hạn tắt mặc định 30 giây | Khoảng chờ 6–10 giây của ADR-0029. Hôm nay cổng đóng trước khi cân bằng tải biết |
-| `internal/ingest`: syslog TLS và `POST /ingest`; Kafka đứng thì trả 503 mà `/readyz` vẫn 200 | HEC, OTLP, syslog UDP và TCP (3A.7) |
+| `internal/ingest`: syslog TLS và `POST /ingest`; Kafka đứng thì trả 503 mà `/readyz` vẫn 200 | Năm cửa đã đủ từ 3A.7. Chưa cửa nào biết mình đứng sau cân bằng tải |
 | `internal/ingest/conn.go`: địa chỉ người gửi là `RemoteAddr()`; lúc tắt thì ngừng đọc ngay | Sau cân bằng tải, `RemoteAddr()` là địa chỉ cân bằng tải. Dữ liệu đã tới socket mà chưa đọc thì mất |
 | `ingest.queue_bytes` 8 MiB mỗi nguồn, `ingest.total_queue_bytes` 64 MiB cả tiến trình; mỗi cửa tối đa 1.024 kết nối | Hạn mức theo giây cho từng nguồn; trần kết nối theo nguồn (TD-33) |
-| `kafkax.Fill`: đo hàng đợi, dừng ở 90% | Mất số đo thì mỗi bản chỉ đếm byte của mình. 3A.5b đã nhân với số bên ghi cố định; ở đây phải là số bản đang sống (TD-37) |
+| `kafkax.Fill`: đo hàng đợi, dừng ở 90% | Mất số đo thì mỗi bản chỉ đếm byte của mình, nhân với số bên ghi cố định (`FillConfig.Writers`, 2 với `events.norm`); ở đây phải là số bản đang sống (TD-37) |
+| `internal/auth/limiter.go`: đăng nhập hỏng 20 lần trong 10 phút từ một địa chỉ thì địa chỉ đó phải chờ, tối đa một phút mỗi lần | Địa chỉ lấy từ `RemoteAddr()`. Sau HAProxy mọi người chung một địa chỉ, nên một người gõ sai làm **cả tổ chức** phải chờ; kiểm toán cũng ghi địa chỉ của HAProxy |
+| `internal/e2e/chaos_test.go`: giết `ingest`, `normalizer`, `event-sink`, `jobs` hay bản `all` | Chưa giết `matcher` và `api`; mỗi loại mới một bản |
 | `internal/lease`: quyền chạy, thế hệ, trả quyền khi tắt; dùng cho luật và mọi việc nền | Không thiếu |
 | `internal/platform/kafkax`: nhận ra lúc bị loại khỏi nhóm đọc (`ErrFenced`), không tự commit | Không thiếu; `matcher` (3B.4) dùng lại |
 | `internal/sink`: test hai bản chia lại, bị loại khi đang ghi, bị giết sau khi ghi | Test hai bản cho `matcher`, `jobs`, `normalizer`; test dừng hình tiến trình thật |
@@ -171,8 +173,8 @@ Trong container, `ingest` không còn chỉ nghe ở `127.0.0.1`, nên theo T-21
 **Khi hỏng:**
 
 - Một `ingest` chết: HAProxy không nối được thì chuyển sang máy khác (`option redispatch`); yêu cầu đang dở nhận 502, người gửi gửi lại. Loại hẳn sau tối đa 6 giây.
-- `lb-1` chết: `lb-2` nhận địa chỉ sau khoảng 3,6 giây ([RFC 5798](https://www.rfc-editor.org/rfc/rfc5798.txt), ba nhịp cộng một phần theo độ ưu tiên). Mọi kết nối TCP qua `lb-1` đứt. Người gửi HTTP gửi lại; dòng syslog đang bay thì mất.
-- HAProxy chết mà keepalived sống: `track_process` phải làm keepalived nhả địa chỉ. Thiếu dòng này thì địa chỉ ảo trỏ vào chỗ không ai nghe.
+- `lb-1` chết: `lb-2` nhận địa chỉ sau khoảng 3,6 giây, đo được 3,0–3,7 ([RFC 5798](https://www.rfc-editor.org/rfc/rfc5798.txt), ba nhịp cộng một phần theo độ ưu tiên). Mọi kết nối TCP qua `lb-1` đứt. Người gửi HTTP gửi lại; dòng syslog đang bay thì mất.
+- HAProxy chết mà keepalived sống: `vrrp_script` hỏi mỗi giây và làm keepalived nhả địa chỉ, gián đoạn khoảng 1 giây. Không dùng `track_process`: đã thử, trong container nó không nhả ([số đo 02/01/2027](../nghien-cuu/2027-01-02-do-truoc-giai-doan-3c.md)).
 - Kafka nghẽn: cả ba `/readyz` vẫn 200, yêu cầu nhận 503.
 
 **Test:**
@@ -183,7 +185,8 @@ Trong container, `ingest` không còn chỉ nghe ở `127.0.0.1`, nên theo T-21
 - `FuzzReadHeader`: byte bất kỳ không làm panic, không đọc quá 4 KiB.
 - `TestE2E_RevokeAcrossThreeIngest_INV09`: thu token, cả ba bản trả 401 trong 10 giây.
 - `TestE2E_KafkaStalled60s`: `/readyz` của cả ba là 200, yêu cầu nhận 503 kèm `Retry-After`, không yêu cầu nào treo.
-- `TestE2E_AnyAPIInstance`: đăng nhập ở `api-1`, trang kế tiếp và huỷ tìm kiếm ở `api-2` đều được. Bài này chỉ xanh khi TD-04 đã trả ở 3A.1.
+- `TestLogin_LimiterSeesClientBehindProxy_T30`: 20 lần sai từ một người sau HAProxy không làm người khác phải chờ; `X-Forwarded-For` từ nơi chưa khai không đổi địa chỉ được đếm.
+- `TestE2E_AnyAPIInstance`: đăng nhập ở `api-1`, trang kế tiếp và huỷ tìm kiếm ở `api-2` đều được.
 - `drill-lb-kill`: giết `lb-1`; HTTP có gửi lại 0 mất, in ra số gói UDP mất.
 
 **Bài học Go:** tự bọc `net.Listener` và `net.Conn`, giống middleware nhưng nằm dưới cả HTTP lẫn TLS. `Accept` trả về ngay, việc chậm để lần `Read` đầu tiên làm.
@@ -265,7 +268,7 @@ ADR-0029 bảo tính trần **trước khi giải nén**, còn T-23 (bom nén) c
 **Việc:** Làm đúng năm bước tắt của ADR-0029, và đóng kết nối syslog sao cho dòng đang bay ít mất nhất.
 
 ```text
-giây  0       SIGTERM: /readyz 503, xoá dòng ở ingest_instances
+giây  0       SIGTERM: /readyz 503, xoá dòng ở siem.instances
 giây  0 – 8   VẪN nhận; mỗi trả lời kèm "Connection: close"
 giây  8       đóng cổng nghe; http.Server.Shutdown
 giây  8 – 20  chờ yêu cầu đang chạy; mỗi yêu cầu chờ Kafka tối đa 10 giây
@@ -280,7 +283,7 @@ giây 25 – 28  đóng Kafka, PostgreSQL; thoát
 
 Ba chỗ dễ sai:
 
-- `Shutdown` **không** đóng SSE. Trang web đang nghe cảnh báo sẽ giữ tiến trình tới hết hạn. Dùng `RegisterOnShutdown` để báo cho các luồng đó tự kết thúc; trình duyệt nối lại vào `api` kia.
+- `Shutdown` **không** đóng SSE. Phần này đã có từ 3A (`StopStreams` gắn vào `RegisterOnShutdown`); ở đây chỉ thêm bài thử trình duyệt nối lại vào `api` kia.
 - Người gửi thân rất chậm giữ yêu cầu mãi. Dùng `http.ResponseController` đặt hạn đọc cho riêng yêu cầu đó.
 - Chờ 8 giây lúc bấm Ctrl+C khi viết mã thì khó chịu, nên kiểu `single` là 0.
 
@@ -392,7 +395,7 @@ Chương trình thấy lược đồ **mới hơn** mình thì vẫn chạy; th�
 **Test:**
 
 - `drill-rolling` (F-17, NFR-26): 0 yêu cầu lỗi; số dòng đã nhận 200 bằng số `event_id` trong kho; mỗi kịch bản một cảnh báo.
-- `TestMigrations_ExpandOnly_F17`: có `DROP`, `RENAME`, đổi kiểu, hay `NOT NULL` không mặc định mà không ghi rõ "phiên bản nào đã thôi dùng" thì đỏ.
+- `TestMigrations_UpOnlyAdds` đã có từ 3B.10 và bắt `DROP`, `RENAME`, đổi kiểu. Thêm vào nó: `NOT NULL` không mặc định, và đường cho phép xoá khi migration ghi rõ phiên bản nào đã thôi dùng.
 - `TestRolling_CatchesBreakingMigration_F17`: cố ý cho một migration xoá cột bản cũ còn dùng; `drill-rolling` **phải đỏ**. Bài thử chưa từng đỏ thì chưa biết nó có bắt được gì không.
 - `TestSnapshot_FutureFileIgnored`, `TestNormalizer_FutureRecordAccepted`: tệp mẫu và bản ghi mẫu từ "phiên bản tương lai".
 
@@ -442,9 +445,9 @@ Bài 6 rút gọn vì một máy không thử được: bảng ARP của switch 
 
 | # | Câu hỏi | Cách thử | Kết quả nào đổi thiết kế |
 |---|---|---|---|
-| 1 | keepalived có đổi địa chỉ ảo được trên mạng cầu nối của Docker không, và máy chủ có gọi tới địa chỉ đó được không? Dùng `unicast_peer`, quyền `NET_ADMIN`, `NET_RAW`. Nguồn trên mạng nói ngược nhau | Hai container, giết một, đo số giây `curl` hỏng | Không được: chạy cặp cân bằng tải ở mạng `macvlan` hoặc mạng của máy |
-| 2 | IPVS có chạy trong container không? Module `ip_vs` có trên máy nhưng chưa nạp; nạp cần quyền root của bạn | Nạp module, keepalived `virtual_server` UDP, gửi 10.000 gói, xem địa chỉ nguồn ở ba `ingest` | Không được: câu G3C-9 lấy phương án B |
-| 3 | Khi `ingest` đóng chiều gửi, HAProxy có báo cho người gửi mà vẫn chuyển nốt dữ liệu không? | rsyslog gửi 1.000 dòng/giây qua HAProxy, đóng nửa, đếm dòng | Mất nhiều: thôi đóng êm qua HAProxy, chỉ đóng lúc kết nối im 1 giây |
+| 1 | keepalived có đổi địa chỉ ảo được trên mạng cầu nối của Docker không? | **Đã thử:** được, gián đoạn 3,0–3,7 giây ([số đo 02/01/2027](../nghien-cuu/2027-01-02-do-truoc-giai-doan-3c.md)) | Giữ thiết kế |
+| 2 | IPVS có chạy trong container không? | **Không thử:** ddevtk chọn không nạp module nhân (02/01/2027) | Câu G3C-9 bỏ phương án IPVS |
+| 3 | Khi `ingest` đóng chiều gửi, HAProxy có báo cho người gửi mà vẫn chuyển nốt dữ liệu không? | **Đã thử** với rsyslog: có, 0 mất trên 25.000 dòng; đóng thẳng mất 3 | Giữ cách đóng êm |
 | 4 | Thiết bị thật phản ứng thế nào khi bị đóng mỗi giờ? | Chỉ thử được rsyslog, syslog-ng; thiết bị mạng thì chưa kiểm | Câu G3C-10 |
 | 5 | RAM thật của lab nhiều bản | Dựng, chạy 1.000 EPS 30 phút, `docker stats` | Quá 17 GB: hạ ClickHouse, tắt Grafana và Jaeger |
 | 6 | F-17 có vừa máy CI miễn phí không? [4 CPU, 16 GB RAM, 14 GB đĩa](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) | Chạy bản gọn: không Prometheus, Grafana, Jaeger; 200 EPS | Quá 15 phút hay chập chờn: câu G3C-12 lấy phương án B |
@@ -458,43 +461,17 @@ Rủi ro khác:
 
 ### Vòng 1
 
-**G3C-1. HTTP chia ở tầng nào?** ADR-0029 cho cả hai. Ví dụ: Vector mở một kết nối và gửi 100 lô qua đó.
+Chốt ngày 02/01/2027; ddevtk chọn theo cả bảy đề nghị. G3C-13 là câu mới khi soát lại. Ba câu có chỗ **yếu hơn** và đã nói riêng: G3C-1 (bảo mật), G3C-2 (HA của kiểu một máy), G3C-10 (có thể mất vài dòng syslog).
 
-- **A.** L7: HAProxy giải TLS, chia từng lô, mã hoá lại. Được: 100 lô rải đều ba máy; thay `ingest` không đứt kết nối của người gửi; HAProxy thấy 503 của từng máy. Mất: HAProxy thấy token và nội dung log; thêm một lần mã hoá.
-- **B.** L4: chuyển thẳng. Được: token chỉ `ingest` thấy; cấu hình ngắn. Mất: 100 lô vào một máy; HAProxy không thấy 503; lúc thay bản, "0 yêu cầu lỗi" phụ thuộc người gửi có nghe `Connection: close` không.
-
-➡️ **Đề nghị: A**, vì "0 yêu cầu lỗi khi thay" là điều kiện thoát và chỉ A bảo đảm được mà không cần người gửi hợp tác. **Cái mất:** ai chiếm được máy cân bằng tải thì đọc được token. Nguồn cần chặt hơn dùng mTLS, đường đó vẫn L4.
-
-**G3C-2. Kiểu `single` nâng cấp có gián đoạn không?** Bản cài hằng ngày của bạn là kiểu này.
-
-- **A.** Dừng rồi chạy lại, như `siemctl upgrade` của 3B.10 đang định làm. Được: đơn giản, không thêm gì vào máy. Mất: vài giây tới nửa phút không nhận log; người gửi HTTP có đệm thì gửi lại, UDP thì mất.
-- **B.** Hai tiến trình sau một HAProxy, cả ở kiểu `single`. Được: nâng cấp không gián đoạn. Mất: thêm một thành phần và một tiến trình `all` nữa (ước chừng 1–2 GB RAM, chưa đo) cho mọi người dùng một máy.
-- **C.** Bản mới mở cùng cổng bằng `SO_REUSEPORT` rồi bản cũ mới tắt. Được: không cần HAProxy. Mất: hai bản `all` cùng chạy một lát, cần đủ RAM cho cả hai; kết nối đang chờ ở bản cũ có thể bị rớt lúc nó đóng cổng.
-
-➡️ **Đề nghị: A**, vì ADR-0030 đã nói kiểu một máy chỉ chịu được tiến trình chết, và log HTTP không mất nhờ đệm của người gửi. **Cái mất:** mỗi lần nâng cấp mất vài giây log UDP, và câu ở mục 10 không dùng được cho kiểu `single`.
-
-**G3C-3. Ai biết có bao nhiêu `ingest` đang sống?**
-
-- **A.** Mỗi `ingest` ghi nhịp vào PostgreSQL, đọc số đếm cùng nhịp với bản chụp. Được: đúng chữ "số máy lấy từ bản chụp" của ADR-0029; không thêm hệ nào. Mất: PostgreSQL chết **và** một `ingest` chết cùng lúc thì hạn mức không chia lại.
-- **B.** Các `ingest` vào chung một nhóm Kafka chỉ để đếm nhau. Được: không cần PostgreSQL. Mất: một topic giả, và số đếm đứng yên khi Kafka chia lại.
-- **C.** Khai số máy trong cấu hình. Được: không có mã. Mất: chết một máy thì nguồn chỉ còn hai phần ba hạn mức, trái yêu cầu của khối.
-
-➡️ **Đề nghị: A**, vì cơ chế chụp và ghi đĩa đã có. **Cái mất:** ca hai thứ cùng chết, nguồn bị nhận chậm hơn hạn mức chứ không mất log HTTP.
-
-**G3C-4. "Bản cũ" trong bài nâng rồi lùi đầu tiên là bản nào?** Bản của 3B chưa có PROXY protocol và chưa có khoảng chờ khi tắt, nên thay **nó** thì không thể 0 lỗi.
-
-- **A.** Đặt tag `v0.3.0-rc.1` khi xong 3C.4, dùng làm bản cũ. Được: đo đúng thứ cần hứa. Mất: thêm loại tag mà quy ước chưa có; hai bản khác nhau ít.
-- **B.** `v0.2.0`. Được: hai bản khác nhau nhiều, thử lược đồ gắt hơn. Mất: chắc chắn đỏ ở phần tắt, phải trừ riêng.
-- **C.** Commit ngay trước. Được: không cần tag. Mất: hầu như không khác gì, bài thử luôn xanh.
-
-➡️ **Đề nghị: A**, kèm migration cài lỗi để bù chỗ hai bản khác nhau ít. **Cái mất:** lần nâng thật đầu tiên có khoảng cách lớn là `v0.3.0` lên `v0.4.0`, tới giai đoạn 4 mới thử.
-
-**G3C-5. Hạn mức tính bằng gì?**
-
-- **A.** Byte mỗi giây, sau giải nén. Được: đúng thứ làm đầy Kafka và đĩa; từ chối được trước khi đọc thân. Mất: người dùng quen nói EPS; web phải hiện quy đổi.
-- **B.** EPS. Được: quen. Mất: một dòng 60 KB tính như một dòng 200 byte; phải tách dòng mới đếm được.
-
-➡️ **Đề nghị: A**. **Cái mất:** nguồn gửi rất nhiều dòng rất ngắn vẫn tốn CPU mà chưa chạm hạn mức; trần của tiến trình là lưới đỡ.
+| Câu | Chốt | Đã loại | Cái mất |
+|---|---|---|---|
+| **G3C-1.** HTTP chia ở tầng nào | L7: HAProxy giải TLS, chia từng yêu cầu, mã hoá lại | L4: 100 lô của một kết nối vào một máy; HAProxy không thấy 503; "0 yêu cầu lỗi" phụ thuộc người gửi | Ai chiếm được máy cân bằng tải thì đọc được token và log. Nguồn cần chặt hơn dùng mTLS, vẫn L4 |
+| **G3C-2.** Kiểu `single` nâng cấp có gián đoạn không | Có; giữ `siemctl upgrade` như 3B.10 | Hai tiến trình sau HAProxy: thêm một thành phần và 1–2 GB RAM cho mọi người. `SO_REUSEPORT`: hai bản `all` cùng chạy, kết nối đang chờ có thể rớt | Mỗi lần nâng cấp ngừng nhận vài giây, UDP lúc đó mất. Câu ở mục 10 không dùng được cho tới khi có lệnh cài nhiều máy (5.2) |
+| **G3C-3.** Ai biết có bao nhiêu bản đang sống | Mỗi tiến trình ghi nhịp vào PostgreSQL mỗi 5 giây, hết hạn sau 15 | Nhóm Kafka giả: số đếm đứng yên khi chia lại. Khai trong cấu hình: chết một máy thì nguồn mất một phần ba hạn mức | PostgreSQL và một `ingest` chết cùng lúc thì nguồn bị nhận chậm hơn hạn mức |
+| **G3C-4.** "Bản cũ" của bài nâng rồi lùi | Tag `v0.3.0-rc.1` khi xong 3C.4, kèm một migration cài lỗi | `v0.2.0`: chưa có tag đó, và chắc chắn đỏ ở phần tắt. Commit ngay trước: luôn xanh | Hai bản khác nhau ít; bước nhảy lớn đầu tiên tới giai đoạn 4 mới thử |
+| **G3C-5.** Đơn vị của hạn mức | Byte mỗi giây, sau giải nén; web hiện thêm EPS ước chừng | EPS: dòng 60 KB tính như dòng 200 byte, và phải tách dòng mới đếm được | Nguồn gửi rất nhiều dòng rất ngắn vẫn tốn CPU mà chưa chạm hạn mức |
+| **G3C-10.** Đóng êm syslog mỗi giờ | Mọi kết nối, sau 48–72 phút ngẫu nhiên, có công tắc tắt theo nguồn | Chỉ đóng khi số `ingest` tăng: tải lệch vì lý do khác thì lệch mãi, và khác ADR-0029 | Thiết bị xử lý kém lúc bị đóng có thể mất vài dòng; mới thử rsyslog |
+| **G3C-13.** Viết 3C khi bài thoát của 2, 3A, 3B còn chờ | Viết ngay; chỉ gắn `v0.3.0` khi các bài thoát đó đạt | Dừng chờ: mã đứng yên trong lúc ddevtk chưa ngồi máy | Lỗi 3A, 3B tìm ra muộn phải sửa trên nhiều mã hơn |
 
 ### Vòng 2
 
@@ -527,13 +504,6 @@ Rủi ro khác:
 - **C.** Chưa làm: UDP vào thẳng `ingest-1`. Được: không tốn việc. Mất: `ingest-1` chết là mất hết UDP tới khi nó sống lại. Yếu hơn ADR-0029, cần ADR mới.
 
 ➡️ **Đề nghị: A nếu việc thử số 2 đạt, không thì B.** **Cái mất:** cả hai vẫn mất gói khoảng 3,6 giây khi đổi máy cân bằng tải. Tài liệu cài đặt sẽ khuyên đặt relay có đệm đĩa cạnh nguồn.
-
-**G3C-10. Đóng êm kết nối syslog mỗi giờ: áp cho ai?**
-
-- **A.** Mọi kết nối, có công tắc tắt theo nguồn. Được: đúng ADR-0029; tải tự đều lại dù lệch vì lý do gì. Mất: mỗi giờ một lần có thể mất vài dòng, tuỳ người gửi.
-- **B.** Chỉ đóng bớt khi số `ingest` tăng. Được: ít đóng hơn nhiều. Mất: tải lệch vì lý do khác thì lệch mãi; **khác ADR-0029, cần ADR mới**.
-
-➡️ **Đề nghị: A**, và đo số dòng mất với rsyslog trước khi bật mặc định. **Cái mất:** thiết bị xử lý kém lúc bị đóng thì phải tắt tay cho nguồn đó.
 
 **G3C-11. Hứa chạy lẫn được mấy phiên bản?** (sau G3C-4)
 
