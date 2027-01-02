@@ -1,0 +1,24 @@
+# Cấu hình chung của 13 tiến trình trong lab nhiều bản (deploy/lab/compose.multi.yaml, LLD 15 mục 3.2). Thứ riêng của từng
+# tiến trình (địa chỉ nghe, chứng chỉ, mật khẩu) đi bằng biến môi trường.
+#
+# KHÔNG đặt khoá instance: hai bản cùng tên thì một bản phải thoát, và có tên thì lúc tắt êm tiến trình không rời nhóm
+# Kafka, nên bản kia phải chờ 45 giây.
+install:
+  # Mã cố định, khác lab thường: đây là một bản cài khác, dùng chung ba kho.
+  id: 3c0d5f1e-8a27-4b66-9e41-7d1f2b9c6a30
+  profile: lab
+  design_eps: 1000
+  design_log_bytes: 310
+state_dir: /var/lib/siem-go # mỗi tiến trình một volume riêng ở đây
+kafka:
+  brokers: [kafka-1:9092, kafka-2:9092, kafka-3:9092]
+  topic_prefix: multi.
+clickhouse:
+  addr: [clickhouse:9000]
+  http_url: http://clickhouse:8123
+  database: siem_multi
+# Hai máy cân bằng tải, lb-1 và lb-2, đúng địa chỉ từng máy (LLD 15c). Chỉ chúng được nói hộ địa chỉ người gửi (T-30).
+ingest:
+  trusted_proxies: [172.31.86.11/32, 172.31.86.12/32]
+api:
+  trusted_proxies: [172.31.86.11/32, 172.31.86.12/32]

@@ -11,6 +11,8 @@ coverage.out
 
 # Khoá và chứng chỉ do make lab-certs sinh (TD-07); không bao giờ commit.
 /deploy/lab/certs/
+# CA, khoá và token của lab nhiều bản (scripts/lab-multi-certs.sh).
+/deploy/lab/certs-multi/
 
 # Bí mật của một bản cài kiểu một máy. setup.sh đã từ chối thư mục trong cây mã; dòng này chặn việc chép tay.
 secrets.env

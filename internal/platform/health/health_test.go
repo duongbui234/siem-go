@@ -132,6 +132,22 @@ func TestReadyz_StoreDown(t *testing.T) {
 	})
 }
 
+// Ngoài siem-go còn hai bên đọc thân này bằng cách tìm chuỗi, không phân tích JSON: HAProxy và kịch bản kiểm của keepalived
+// (LLD 15 mục 4.1). Chúng tìm đúng `"kafka":"down"`, không dấu cách, trong một câu trả lời 200. Đổi chuỗi hay mã là cả hai
+// lặng lẽ thôi nhận ra máy mất Kafka.
+func TestReadyz_KafkaDownBody(t *testing.T) {
+	t.Parallel()
+	c := health.NewChecker(nil)
+	lab(c)
+	p := c.Probe("ingest")
+	p.SetReady(true)
+	p.SetDependency(health.Kafka, false)
+	p.SetDependency(health.Postgres, true)
+	if code, body := readyz(t, c); code != http.StatusOK || !strings.Contains(body, `"kafka":"down"`) {
+		t.Errorf("/readyz = %d %s, muốn 200 và thân chứa \"kafka\":\"down\"", code, body)
+	}
+}
+
 // Đang tắt là 503 dù mọi target còn sẵn sàng và mọi hệ còn sống.
 func TestReadyz_ShuttingDown503(t *testing.T) {
 	t.Parallel()

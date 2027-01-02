@@ -6,6 +6,8 @@
 
 **Thay đổi 02/01/2027:** bản đầu.
 
+**Thay đổi 02/01/2027 (ticket 02, khi làm mã):** lab dựng image từ cây mã đang đứng và ghim nó bằng tên `siem-go:multi` (3.8); thư mục chứng chỉ đi bằng biến `MULTI_CERTS`; container giữ mạng chỉ có `NET_ADMIN` cho tới ticket 05 (3.3). Sửa ba điều bản đầu nói sai: `leastconn` không chia đều chín yêu cầu thành ba, ba, ba; HAProxy không thử máy khác khi tên trong chứng chỉ sai (3.5, 6); kho được phép có dòng lặp của cùng một `event_id` (9.3).
+
 LLD 15 có ba tệp, viết cùng lúc:
 
 | Tệp | Phần |
@@ -41,8 +43,9 @@ Chữ **"đã chạy"** trong tài liệu này nghĩa là đã chạy với imag
 ## 2. Chạy thử khi xong
 
 ```sh
-make lab-up && make image                 # lab thường phải đang chạy
-make lab-multi-up                         # 13 tiến trình, 2 HAProxy, 5 keepalived
+make lab-up                               # lab thường phải đang chạy
+make lab-multi-up                         # dựng image từ cây này; 13 tiến trình, 2 HAProxy, 5 keepalived
+make lab-multi-test                       # ticket 02: chia yêu cầu, thu token, Kafka nghẽn, giết một ingest
 # → 13 tiến trình Go và 2 HAProxy sẵn sàng
 # → địa chỉ ảo 172.31.86.100: lb-1; địa chỉ UDP 172.31.86.101: node-1
 
@@ -150,13 +153,20 @@ clickhouse:
   addr: [clickhouse:9000]
   http_url: http://clickhouse:8123
   database: siem_multi
-# Ticket 03, 04 thêm ingest.trusted_proxies và api.trusted_proxies: [172.31.86.11/32, 172.31.86.12/32] (15c).
+ingest:
+  trusted_proxies: [172.31.86.11/32, 172.31.86.12/32] # mã đọc nó ở ticket 03, 04 (15c)
+api:
+  trusted_proxies: [172.31.86.11/32, 172.31.86.12/32]
 # Khoảng chờ lúc tắt mặc định đã là 8 giây ở kiểu lab (shutdown_drain_delay, 15c).
 ```
 
 ### 3.3 Compose (ticket 02)
 
-`deploy/lab/compose.multi.yaml`. Dưới đây là phần khuôn và một service của mỗi dạng, **đã chạy**; các service còn lại chỉ khác ở bảng theo sau.
+`deploy/lab/compose.multi.yaml`. Dưới đây là phần khuôn và một service của mỗi dạng, **đã chạy**; các service còn lại chỉ khác ở bảng theo sau. Tệp thật khác khuôn này ở ba chỗ:
+
+- `./certs-multi/` viết là `${MULTI_CERTS}/`, do `scripts/lab-multi.sh` đặt. Nhờ vậy phép kiểm trong `make check` dùng chứng chỉ sinh tạm, và bài thử đưa được chứng chỉ sai cho một máy. Gọi `docker compose` thẳng thì thiếu biến và dừng ngay.
+- Tới ticket 05, container giữ mạng có `ROLE: none` và chỉ quyền `NET_ADMIN` (cho `cut-kafka`); ba quyền kia đi cùng keepalived.
+- `lb-2` và `haproxy-2` vào ở ticket 05.
 
 ```yaml
 # Lab nhiều bản (LLD 15): 13 tiến trình siem-go, hai HAProxy, năm keepalived, cạnh Kafka, ClickHouse, PostgreSQL của lab.
@@ -550,8 +560,9 @@ Ticket 02 chỉ cần `admin`, `ingest_http`, `ingest_any`, `web`, `api`. Ticket
 Vì sao từng chỗ:
 
 - **`sni str(…)` là bắt buộc.** Từ HAProxy 3.3, máy chủ `ssl` mặc định gửi SNI lấy từ header `Host`, và chứng chỉ được so với SNI đó chứ không với `verifyhost`. Viết `verifyhost ingest-1.multi.lab` như tài liệu cũ thì mọi yêu cầu nhận 503, trong khi mọi máy vẫn "UP" (đã gặp).
+- **Chứng chỉ của máy sai tên thì HAProxy trả 503 ngay**, không thử máy khác dù có `retries` (đã thử ở ticket 02): nó coi đó là lỗi của SNI, không phải của máy. Token không tới máy đó, nhưng máy đó vẫn "UP" vì phép kiểm hỏi cổng khác, nên khoảng một phần ba số yêu cầu nhận 503 cho tới khi sửa chứng chỉ. Người gửi gửi lại là qua.
 - **Ghi đè, không nối thêm, `X-Forwarded-For`**, và xoá `Forwarded`, `X-Real-IP`: giá trị người gửi tự đặt không bao giờ tới `ingest`.
-- **`leastconn`** thay vì chia vòng. `ingest` mất Kafka giữ mỗi yêu cầu 10 giây rồi mới trả 503; chia theo số yêu cầu đang dở thì nó tự nhận ít đi ngay từ giây đầu, trước cả khi đếm đủ 10 lỗi.
+- **`leastconn`** thay vì chia vòng. `ingest` mất Kafka giữ mỗi yêu cầu 10 giây rồi mới trả 503; chia theo số yêu cầu đang dở thì nó tự nhận ít đi ngay từ giây đầu, trước cả khi đếm đủ 10 lỗi. Nó không xoay vòng: các máy cùng số yêu cầu dở thì chọn gần như ngẫu nhiên. 30 lượt chín yêu cầu gửi lần lượt: máy ít nhất nhận 1 tới 3.
 - **Hai nhóm máy** dựng luật "không bao giờ loại quá nửa" của ADR-0029. `ingest_good` loại máy trả 10 lỗi liên tiếp (G3C-8) **và** máy mà thân `/readyz` nói Kafka `down`. Phần sau là thêm so với G3C-8: chỉ đếm lỗi thì máy hỏng quay lại sau 4 giây, vì `/readyz` của nó vẫn 200, rồi lại làm hỏng 10 yêu cầu nữa. Nhóm một còn dưới hai máy thì dùng `ingest_any`, chỉ nhìn mã của `/readyz`.
 - HAProxy coi 500, 502, 503, 504 là lỗi; 4xx thì không. Một người gửi cầm token sai, hay bị 429, không làm máy nào bị loại.
 - **Syslog đi theo trạng thái của `ingest_good`** bằng `track`, nên kết nối syslog **mới** cũng tránh máy mất Kafka. Kết nối đang có vẫn ở lại máy đó. Cố ý **không** dùng `on-marked-down shutdown-sessions`: máy đang tắt cũng thành "down" ở giây thứ 6, và cắt ngang lúc đó là phá đóng êm của 15c.
@@ -698,19 +709,22 @@ Hai lượt đo thật: địa chỉ chuyển 33,8 và 35,7 giây sau lúc cắt
 | `lab-multi-up` | `scripts/lab-multi.sh up` | Mục dưới |
 | `lab-multi-down` | `scripts/lab-multi.sh down` | `compose down --volumes`; xoá nhóm đọc và topic `multi.*`; gỡ quyền rồi xoá database `siem_multi` ở ClickHouse và PostgreSQL. Không đụng thứ gì tên khác |
 | `multi-config-check` | `scripts/multi-config-check.sh` | Nằm trong `make check` (mục 9) |
+| `lab-multi-test` | `go test -tags multi ./test/multi/` | Mọi bài `TestMulti_`, `TestE2E_` ở 9.3; `RUN=` chọn bài |
 | `drill-lb-kill`, `drill-udp-move`, `drill-rolling-ingest` | `go test -tags multi -run '^TestDrill_…$' ./test/multi/` | Mục 9. Cần lab nhiều bản đang chạy; chưa dựng thì in "KHÔNG CHẠY" và thoát lỗi, như `make e2e` |
 
 `lab-multi.sh up`, theo thứ tự; bước nào hỏng thì dừng ở đó:
 
-1. Lab thường phải đang chạy, và image phải có (`MULTI_IMAGE`, mặc định `siem-go:local` của `make image`). Còn dưới 6 GB RAM `available` thì từ chối.
+1. Lab thường phải đang chạy, và image phải có (`MULTI_IMAGE`, mặc định `siem-go:local`; `make lab-multi-up` tự dựng nó từ cây mã đang đứng, trừ khi đặt `MULTI_IMAGE`). Image được gắn thêm tên `siem-go:multi`, và mọi lệnh con sau đó dùng tên này: ai đó dựng lại `siem-go:local` giữa chừng thì lab không đổi bản một nửa. `replace` sang bản khác thì nói ra: `MULTI_IMAGE=… scripts/lab-multi.sh replace ingest-1`. Còn dưới 6 GB RAM `available` thì từ chối.
 2. Sinh CA và chứng chỉ còn thiếu.
 3. **Kiểm:** `haproxy -c` bằng đúng image sẽ chạy, rồi `docker compose config`. Sai thì chưa container nào được tạo.
 4. Dựng image keepalived; tạo database PostgreSQL nếu chưa có; `siemctl migrate up` chạy từ image đang thử, trong mạng của lab.
 5. Khai nguồn `bastion` (token ghi vào `certs-multi/bastion.token`, 0600) và `udp-1` (địa chỉ 172.31.86.1/32, kênh `udp`), nếu chưa có.
 6. `compose up -d`.
-7. Chờ tối đa 90 giây: 13 `/readyz` là 200, hai HAProxy trả lời `/ok`, `ingest_good` có đủ ba máy ở **cả hai** HAProxy, và cả hai địa chỉ ảo có đúng một máy giữ. Quá hạn thì in tên cái còn thiếu và thoát lỗi.
+7. Chờ tối đa 90 giây: 13 `/readyz` là 200, hai HAProxy trả lời `/ok`, `ingest_good` có đủ ba máy ở **cả hai** HAProxy, và cả hai địa chỉ ảo có đúng một máy giữ. Ở ticket 02: một HAProxy, `ingest_any` đủ ba máy, `api` đủ hai. Quá hạn thì in tên cái còn thiếu và thoát lỗi.
 
-Lệnh con khác, cho bài thử và người dùng: `start <service>` (node thì dựng lại cả cặp), `replace <service>`, `holder`, `cut-kafka <1|2|3>`, `restore-kafka <1|2|3>`, `ctl <lệnh siemctl>`.
+`down` tự kiểm ở cuối: còn container, mạng, volume, topic, nhóm đọc, database hay quyền nào của lab này thì thoát lỗi.
+
+Lệnh con khác, cho bài thử và người dùng: `check` (bước 3), `ready` (bước 7), `compose <lệnh>`, `start <service>` (node thì dựng lại cả cặp), `replace <service>`, `holder`, `cut-kafka <1|2|3>`, `restore-kafka <1|2|3>`, `ctl <lệnh siemctl>`.
 
 - **`replace`** là `docker compose up -d --no-deps --force-recreate <service>`: Compose gửi SIGTERM, chờ tối đa 35 giây, xoá, dựng bản mới. Vì có `--no-deps`, đổi `MULTI_IMAGE` cho một lần gọi chỉ đổi image của đúng service đó; F-17 (ticket 24) dùng lại nguyên cách này.
 - **`cut-kafka`** đặt một dòng ARP chết cho ba broker, trong không gian mạng của node: `arp -i lab0 -s <địa chỉ broker> 02:00:00:00:00:99`. Gói đi vào chỗ không người: kết nối đứng chứ không bị từ chối, như đứt cáp. Chỉ ảnh hưởng đúng node đó, PostgreSQL vẫn thông, không đụng container nào của lab, không dùng `iptables` (có thể kéo module nhân). `restore-kafka` xoá dòng đó.
@@ -734,8 +748,8 @@ Mô tả; ticket 02, 05, 06 đưa vào [mô hình đe doạ](../mo-hinh-de-doa.m
 
 | Đe doạ | Biện pháp | Còn lại |
 |---|---|---|
-| Chiếm được máy cân bằng tải thì đọc được token của nguồn, khoá API, phiên web và log, vì TLS kết thúc ở đó (G3C-1) | HAProxy chạy bằng tài khoản thường, `cap_drop: ALL`, `no-new-privileges`; chỉ nối mạng `multi`; không ghi header hay thân vào log; khoá của nó không dùng được cho `ingest` | Chấp nhận từ lúc grill. Nguồn cần chặt hơn dùng syslog TLS: HAProxy không giải mã được |
-| Kẻ ở trong mạng `multi` gọi cổng quản trị 9464 và trang số đo 8404: không có mật khẩu | Mạng cầu nối riêng, `internal`, không cổng nào mở ra ngoài máy. `/metrics` không mang nội dung log hay token | Mọi tài khoản trên chính máy này gọi được, qua cầu nối. Bản cài thật (5.2) phải đặt cổng này ở mạng riêng hay thêm xác thực |
+| **T-102.** Chiếm được máy cân bằng tải thì đọc được token của nguồn, khoá API, phiên web và log, vì TLS kết thúc ở đó (G3C-1) | HAProxy chạy bằng tài khoản thường, `cap_drop: ALL`, `no-new-privileges`; chỉ nối mạng `multi`; không ghi header hay thân vào log; khoá của nó không dùng được cho `ingest` | Chấp nhận từ lúc grill. Nguồn cần chặt hơn dùng syslog TLS: HAProxy không giải mã được |
+| **T-103.** Kẻ ở trong mạng `multi` gọi cổng quản trị 9464 và trang số đo 8404: không có mật khẩu | Mạng cầu nối riêng, `internal`, không cổng nào mở ra ngoài máy. `/metrics` không mang nội dung log hay token | Mọi tài khoản trên chính máy này gọi được, qua cầu nối. Bản cài thật (5.2) phải đặt cổng này ở mạng riêng hay thêm xác thực |
 | Kẻ trong cùng mạng gửi gói VRRP giả để giành địa chỉ ảo, rồi nhận log UDP hay chặn đường TCP | `vrrp_check_unicast_src`: chỉ nhận gói từ máy đã khai; mạng riêng. Giành được địa chỉ HTTP cũng không có khoá TLS, nên người gửi từ chối | Giả được địa chỉ nguồn trong cùng đoạn mạng thì vẫn qua. VRRP bản 3 không có xác thực, và mật khẩu của bản 2 đi dạng chữ thường |
 | Chiếm keepalived ở một node: nó có `NET_ADMIN`, `NET_RAW` trong **cùng** không gian mạng với `ingest`, nên nghe lén và đổi đường được | Image riêng, không cổng nào nghe, `ingest` không có hai quyền đó; kịch bản kiểm chỉ đọc một URL cố định | UDP và TCP trần lộ nội dung; HTTP và syslog TLS vẫn mã hoá |
 | Người gửi tự khai `X-Forwarded-For` | HAProxy ghi đè; `ingest` chỉ tin từ `trusted_proxies` (15c, T-30) | |
@@ -772,6 +786,7 @@ Giới hạn của số RAM: nguyên mẫu **chưa có** tệp GeoIP, kho luật
 |---|---|---|
 | Một `ingest` chết | Yêu cầu dở lúc đó nhận 502, gửi lại là xong; các yêu cầu khác không thấy gì | Cổng đóng nên HAProxy nối sang máy khác ngay; loại hẳn sau tối đa 6 giây |
 | `ingest` treo (không đóng cổng) | Yêu cầu tới nó nhận 504 sau 15 giây | Loại sau 3 lần kiểm hỏng |
+| Chứng chỉ của một `ingest` sai tên | Khoảng một phần ba yêu cầu nhận 503 của HAProxy, kèm `Retry-After`; gửi lại là qua | Máy đó không nhận token hay log nào, nhưng vẫn "UP" |
 | Một `ingest` mất Kafka | Một ít 503 kèm `Retry-After` | Loại sau 10 lỗi hay khi thân `/readyz` nói `down` |
 | Cả ba mất Kafka | 503 của chính `ingest`, kèm `Retry-After` | Không máy nào bị loại; UDP vẫn có đúng một chủ. Không có log HTTP thì địa chỉ UDP đi lần lượt qua ba máy, mỗi máy khoảng 35 giây |
 | Máy giữ địa chỉ UDP mất Kafka | | Chuyển sau khoảng 35 giây; mất khoảng 22.000–24.000 gói ở 1.000 gói/giây |
@@ -822,14 +837,15 @@ Thiết kế ở [15c mục 3.8](15c-dia-chi-nguoi-gui-va-cach-tat.md). Bài dri
 
 ### 9.3 Trên lab nhiều bản
 
-Mã ở `test/multi/`, tag `multi`, như `test/powercut/`. Gọi `scripts/lab-multi.sh` và `docker`; chỉ đụng container có tiền tố `siem-go-multi-`, kiểm tên trước mỗi lần giết. Mỗi bài tự trả lab về đủ 13 tiến trình, kể cả khi đỏ. Mọi bài đo bằng `loggen` có `-ledger`, rồi **đối soát**: tổng dòng trong sổ bằng số `event_id` khác nhau trong `siem_multi.events` của lượt đó, và số dòng thô bằng số khác nhau sau khi kho gộp.
+Mã ở `test/multi/`, tag `multi`, như `test/powercut/`. Gọi `scripts/lab-multi.sh` và `docker`; chỉ đụng container có tiền tố `siem-go-multi-`, kiểm tên trước mỗi lần giết. Mỗi bài tự trả lab về đủ 13 tiến trình, kể cả khi đỏ. Mọi bài đo bằng `loggen` có `-ledger`, rồi **đối soát**: tổng dòng trong sổ bằng số `event_id` khác nhau trong `siem_multi.events` của lượt đó, không thiếu, không lạ. Kho **được phép** có vài dòng thô cùng một `event_id`: lô đã vào Kafka mà người gửi chưa nhận 200 thì được gửi lại, và INV-11 đếm theo `event_id` khác nhau. Bài ghi số dòng lặp ra, không đỏ vì nó.
 
 | Ticket | Bài | Chạy gì | Đo | Đỏ khi |
 |---|---|---|---|---|
-| 02 | `TestMulti_NineRequestsOneConn` | Chín lô trên một kết nối, HTTP/1.1 rồi HTTP/2 | `siem_ingest_http_requests_total` của từng bản | Một bản không tăng, hay `httptrace` thấy hơn một kết nối |
+| 02 | `TestMulti_WrongIngestCert_T21` | `ingest-2` đưa chứng chỉ của `ingest-3` | Số yêu cầu từng bản nhận | `ingest-2` nhận một yêu cầu nào đó |
+| 02 | `TestMulti_NineRequestsOneConn` | Chín lô trên một kết nối, HTTP/1.1 rồi HTTP/2; máy nào chưa nhận gì thì chín lô nữa, tối đa 27 | `siem_ingest_http_requests_total` của từng bản | Một bản không tăng, hay `httptrace` thấy hơn một kết nối |
 | 02 | `TestE2E_RevokeAcrossThreeIngest_INV09` | Gửi liên tục, thu token bằng `siemctl` | Gọi **thẳng** từng `ingest`, rồi qua HAProxy | Sau 10 giây còn bản nào trả 200; trước khi thu có bản nào không 200 |
 | 02 | `TestE2E_KafkaStalled60s` | `cut-kafka` cả ba, 60 giây | `/readyz`, mã và giờ của mọi yêu cầu, `Retry-After`, `"kafka":"down"` | `/readyz` khác 200; yêu cầu lâu quá 15 giây; 503 thiếu `Retry-After`; nối lại 30 giây mà chưa 200 |
-| 02 | `TestMulti_KillIngest` | `docker kill` một `ingest` ở 1.000 EPS | Lô phải gửi lại, lô bỏ | Lô bỏ > 0; đối soát lệch |
+| 02 | `TestMulti_KillIngest` | `docker kill` một `ingest` ở 1.000 EPS, 200 yêu cầu/giây | Lô phải gửi lại, lô bỏ | Lô bỏ > 0; đối soát lệch |
 | 05 | `TestDrill_LBKill` (`drill-lb-kill`) | Ba lượt: chỉ giết HAProxy; giết cả máy đang giữ địa chỉ; bật lại | Quãng không trả lời, hỏi mỗi 50 ms; ai giữ địa chỉ | Đối soát lệch; quãng quá 10 giây; bật lại mà địa chỉ nhảy thêm lần nữa; hai máy cùng giữ |
 | 05 | `TestMulti_OneIngestNoKafka` | `cut-kafka 2` 60 giây | Tỉ lệ yêu cầu 503 | Tỉ lệ quá 5%; đối soát lệch. Chạy thêm với `ingest_good` không loại máy thì **phải** vượt 5% |
 | 05 | `TestMulti_AllIngestNoKafka` | `cut-kafka` cả ba | Ai trả 503: thân của `ingest` hay của HAProxy | Nhận 503 của HAProxy; có máy bị loại khỏi `ingest_any` |
@@ -869,7 +885,17 @@ Image siem-go thật, 1.000 EPS hay 1.000 gói/giây. Chi tiết ở [báo cáo 
 | Cấu hình HAProxy sai một từ | Bước kiểm thoát 1, nói đúng dòng |
 | `ip_vs` sau mọi lượt | Không được nạp |
 
-**Chưa chạy:** syslog qua HAProxy với `ingest` thật (nó chưa hiểu PROXY protocol); khoảng chờ 8 giây; `loggen -no-retry`; thu token qua HAProxy; giết `api`.
+Ticket 02, mã thật của repo, một HAProxy, 02/01/2027:
+
+| Bài | Kết quả |
+|---|---|
+| Chín yêu cầu trên một kết nối | Cả ba máy đều nhận, ví dụ 3, 3, 3 và 2, 5, 2 |
+| Thu token, hỏi thẳng từng `ingest` | 401 sau 4,1 tới 5,0 giây |
+| Cả ba mất Kafka 60 giây | 27 lần 503, đều của `ingest`, chậm nhất 10,01 giây; `/readyz` 200 suốt, nói `down` ở giây 31; nối lại 4,9 giây thì mọi lô được 200 |
+| `docker kill ingest-2`, 200 yêu cầu/giây | 8.000 lô, 39.997 dòng, 0 lô gửi lại, 0 lô bỏ, kho đủ |
+| `lab-multi-up` từ đầu; `lab-multi-down` | 21 tới 24 giây (image đã có trong bộ đệm); 19 giây |
+
+**Chưa chạy:** syslog qua HAProxy với `ingest` thật (nó chưa hiểu PROXY protocol); khoảng chờ 8 giây; `loggen -no-retry`; giết `api`.
 
 ## 10. Phương án đã loại
 

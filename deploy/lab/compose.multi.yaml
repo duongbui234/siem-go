@@ -1,0 +1,355 @@
+# Lab nhiều bản (LLD 15): 13 tiến trình siem-go sau một HAProxy, cạnh Kafka, ClickHouse, PostgreSQL của lab.
+#
+# Luôn gọi qua scripts/lab-multi.sh (make lab-multi-up, lab-multi-down): script đặt MULTI_IMAGE, MULTI_CERTS và nạp khoá
+# TLS vào biến môi trường. Gọi `docker compose` thẳng thì thiếu chúng và dừng ngay.
+#
+# - Tên dự án riêng: chung tên với lab thường thì --remove-orphans của bên này xoá container của bên kia.
+# - Không cổng nào mở ra máy (không có `ports`). Người gửi và bài thử gọi thẳng địa chỉ trong mạng multi, từ chính máy này.
+# - Không tiến trình nào đặt khoá `instance`: có tên thì lúc tắt êm nó không báo rời nhóm Kafka, và bản kia phải chờ 45
+#   giây mới nhận phần việc.
+# - Mật khẩu kho ở đây là giá trị công khai của lab (config/known-public-secrets.txt).
+#
+# Kiểm: scripts/multi-config-check.sh, nằm trong `make check`.
+name: siem-go-multi
+
+x-logging: &logging
+  driver: local
+  options: {max-size: 20m, max-file: "3"}
+
+# Một "máy" giả: giữ không gian mạng và địa chỉ thật. HAProxy hay ingest chạy nhờ không gian mạng này, nên giết hay thay
+# chúng không làm mất địa chỉ của máy, như trên máy thật. Địa chỉ ảo và keepalived vào đây ở ticket 05 và 06.
+x-node: &node
+  image: siem-go-lab-keepalived:local
+  pull_policy: never
+  restart: "no"
+  logging: *logging
+  cap_drop: [ALL]
+  cap_add: [NET_ADMIN] # lab-multi.sh cut-kafka đặt dòng ARP chết trong máy này
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 64m
+  cpus: 0.5
+  stop_grace_period: 5s
+
+x-haproxy: &haproxy
+  image: haproxy:3.4-alpine@sha256:3b41d541392187c5cacf411a92e79e91201c250c1b89a501459a13ea0c042f25
+  restart: "no"
+  logging: *logging
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 256m
+  cpus: 2
+  stop_grace_period: 15s
+  secrets: [{source: lb_pem, target: lb.pem, uid: "99", gid: "99", mode: 0400}] # 99 là tài khoản haproxy trong image
+  volumes:
+    - {type: bind, source: ./lb/haproxy.cfg, target: /usr/local/etc/haproxy/haproxy.cfg, read_only: true, bind: {create_host_path: false}}
+    - {type: bind, source: "${MULTI_CERTS:?gọi qua scripts/lab-multi.sh}/ca.crt", target: /etc/haproxy/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+x-go: &go
+  image: ${MULTI_IMAGE:?gọi qua scripts/lab-multi.sh}
+  pull_policy: never
+  restart: "no"
+  logging: *logging
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 2
+  stop_grace_period: 35s # dài hơn shutdown_timeout 30 giây
+
+x-pg: &pg
+  SIEM_POSTGRES_DSN: postgres://siem_app:lab-only-postgres@postgres:5432/siem_multi?sslmode=disable
+# Khoá này ký con trỏ trang của api, nên hai bản phải dùng chung một khoá.
+x-key: &key
+  SIEM_INSTALL_KEY: 1ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab0
+
+services:
+  lb-1:
+    <<: *node
+    hostname: lb-1
+    networks: {multi: {ipv4_address: 172.31.86.11, interface_name: multi0}}
+    environment: {ROLE: none}
+
+  haproxy-1:
+    <<: *haproxy
+    network_mode: service:lb-1
+    environment: {LB_ADDR: 172.31.86.11, LB_RETRIES: "${MULTI_LB_RETRIES:-2}"}
+
+  node-1:
+    <<: *node
+    hostname: ingest-1
+    networks: {multi: {ipv4_address: 172.31.86.21, interface_name: multi0}, lab: {interface_name: lab0}}
+    environment: {ROLE: none}
+
+  node-2:
+    <<: *node
+    hostname: ingest-2
+    networks: {multi: {ipv4_address: 172.31.86.22, interface_name: multi0}, lab: {interface_name: lab0}}
+    environment: {ROLE: none}
+
+  node-3:
+    <<: *node
+    hostname: ingest-3
+    networks: {multi: {ipv4_address: 172.31.86.23, interface_name: multi0}, lab: {interface_name: lab0}}
+    environment: {ROLE: none}
+
+  ingest-1:
+    <<: *go
+    command: ["-target=ingest", "-config", "/etc/siem-go/siem.yaml"]
+    network_mode: service:node-1
+    mem_limit: 384m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 256MiB
+      SIEM_ADMIN_ADDR: 172.31.86.21:9464
+      SIEM_INGEST_HTTP_ADDR: 172.31.86.21:8444
+      SIEM_INGEST_SYSLOG_TLS_ADDR: 172.31.86.21:6514
+      SIEM_INGEST_SYSLOG_TCP_ADDR: 172.31.86.21:5514
+      SIEM_INGEST_SYSLOG_UDP_ADDR: ":5514" # gói tới địa chỉ ảo, nên phải nghe mọi địa chỉ
+      SIEM_INGEST_TLS_CERT: /etc/siem-go/certs/tls.crt
+      SIEM_INGEST_TLS_KEY: /run/secrets/tls.key
+      SIEM_INGEST_CLIENT_CA: /etc/siem-go/certs/ca.crt
+    secrets: [{source: ingest_1_key, target: tls.key, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - ingest-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ingest-1.crt", target: /etc/siem-go/certs/tls.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ca.crt", target: /etc/siem-go/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+  ingest-2:
+    <<: *go
+    command: ["-target=ingest", "-config", "/etc/siem-go/siem.yaml"]
+    network_mode: service:node-2
+    mem_limit: 384m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 256MiB
+      SIEM_ADMIN_ADDR: 172.31.86.22:9464
+      SIEM_INGEST_HTTP_ADDR: 172.31.86.22:8444
+      SIEM_INGEST_SYSLOG_TLS_ADDR: 172.31.86.22:6514
+      SIEM_INGEST_SYSLOG_TCP_ADDR: 172.31.86.22:5514
+      SIEM_INGEST_SYSLOG_UDP_ADDR: ":5514" # gói tới địa chỉ ảo, nên phải nghe mọi địa chỉ
+      SIEM_INGEST_TLS_CERT: /etc/siem-go/certs/tls.crt
+      SIEM_INGEST_TLS_KEY: /run/secrets/tls.key
+      SIEM_INGEST_CLIENT_CA: /etc/siem-go/certs/ca.crt
+    secrets: [{source: ingest_2_key, target: tls.key, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - ingest-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ingest-2.crt", target: /etc/siem-go/certs/tls.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ca.crt", target: /etc/siem-go/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+  ingest-3:
+    <<: *go
+    command: ["-target=ingest", "-config", "/etc/siem-go/siem.yaml"]
+    network_mode: service:node-3
+    mem_limit: 384m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 256MiB
+      SIEM_ADMIN_ADDR: 172.31.86.23:9464
+      SIEM_INGEST_HTTP_ADDR: 172.31.86.23:8444
+      SIEM_INGEST_SYSLOG_TLS_ADDR: 172.31.86.23:6514
+      SIEM_INGEST_SYSLOG_TCP_ADDR: 172.31.86.23:5514
+      SIEM_INGEST_SYSLOG_UDP_ADDR: ":5514" # gói tới địa chỉ ảo, nên phải nghe mọi địa chỉ
+      SIEM_INGEST_TLS_CERT: /etc/siem-go/certs/tls.crt
+      SIEM_INGEST_TLS_KEY: /run/secrets/tls.key
+      SIEM_INGEST_CLIENT_CA: /etc/siem-go/certs/ca.crt
+    secrets: [{source: ingest_3_key, target: tls.key, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - ingest-3:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ingest-3.crt", target: /etc/siem-go/certs/tls.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ca.crt", target: /etc/siem-go/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+  normalizer-1:
+    <<: *go
+    command: ["-target=normalizer", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: normalizer-1
+    networks: {multi: {ipv4_address: 172.31.86.31, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 384m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 256MiB
+      SIEM_ADMIN_ADDR: 172.31.86.31:9464
+    volumes:
+      - normalizer-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  normalizer-2:
+    <<: *go
+    command: ["-target=normalizer", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: normalizer-2
+    networks: {multi: {ipv4_address: 172.31.86.32, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 384m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 256MiB
+      SIEM_ADMIN_ADDR: 172.31.86.32:9464
+    volumes:
+      - normalizer-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  event-sink-1:
+    <<: *go
+    command: ["-target=event-sink", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: event-sink-1
+    networks: {multi: {ipv4_address: 172.31.86.41, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 1g
+    environment:
+      GOMEMLIMIT: 768MiB
+      SIEM_ADMIN_ADDR: 172.31.86.41:9464
+      SIEM_SINK_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+    volumes:
+      - event-sink-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  event-sink-2:
+    <<: *go
+    command: ["-target=event-sink", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: event-sink-2
+    networks: {multi: {ipv4_address: 172.31.86.42, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 1g
+    environment:
+      GOMEMLIMIT: 768MiB
+      SIEM_ADMIN_ADDR: 172.31.86.42:9464
+      SIEM_SINK_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+    volumes:
+      - event-sink-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  matcher-1:
+    <<: *go
+    command: ["-target=matcher", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: matcher-1
+    networks: {multi: {ipv4_address: 172.31.86.51, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.51:9464
+    volumes:
+      - matcher-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  matcher-2:
+    <<: *go
+    command: ["-target=matcher", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: matcher-2
+    networks: {multi: {ipv4_address: 172.31.86.52, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: *pg
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.52:9464
+    volumes:
+      - matcher-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  jobs-1:
+    <<: *go
+    command: ["-target=jobs", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: jobs-1
+    networks: {multi: {ipv4_address: 172.31.86.71, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: [*pg, *key]
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.71:9464
+      SIEM_JOBS_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_JOBS_LOOKUP_SOURCE_PASSWORD: lab-only-clickhouse
+    volumes:
+      - jobs-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  jobs-2:
+    <<: *go
+    command: ["-target=jobs", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: jobs-2
+    networks: {multi: {ipv4_address: 172.31.86.72, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: [*pg, *key]
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.72:9464
+      SIEM_JOBS_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_JOBS_LOOKUP_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_JOBS_LOOKUP_SOURCE_PASSWORD: lab-only-clickhouse
+    volumes:
+      - jobs-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+
+  api-1:
+    <<: *go
+    command: ["-target=api", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: api-1
+    networks: {multi: {ipv4_address: 172.31.86.61, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: *key
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.61:9464
+      SIEM_API_LISTEN_ADDR: 172.31.86.61:8086
+      SIEM_API_TLS_CERT: /etc/siem-go/certs/tls.crt
+      SIEM_API_TLS_KEY: /run/secrets/tls.key
+      SIEM_API_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_API_POSTGRES_DSN: postgres://siem_api:lab-only-postgres@postgres:5432/siem_multi?sslmode=disable
+    secrets: [{source: api_1_key, target: tls.key, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - api-1:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/api-1.crt", target: /etc/siem-go/certs/tls.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ca.crt", target: /etc/siem-go/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+  api-2:
+    <<: *go
+    command: ["-target=api", "-config", "/etc/siem-go/siem.yaml"]
+    hostname: api-2
+    networks: {multi: {ipv4_address: 172.31.86.62, interface_name: multi0}, lab: {interface_name: lab0}}
+    mem_limit: 768m
+    environment:
+      <<: *key
+      GOMEMLIMIT: 512MiB
+      SIEM_ADMIN_ADDR: 172.31.86.62:9464
+      SIEM_API_LISTEN_ADDR: 172.31.86.62:8086
+      SIEM_API_TLS_CERT: /etc/siem-go/certs/tls.crt
+      SIEM_API_TLS_KEY: /run/secrets/tls.key
+      SIEM_API_CLICKHOUSE_PASSWORD: lab-only-clickhouse
+      SIEM_API_POSTGRES_DSN: postgres://siem_api:lab-only-postgres@postgres:5432/siem_multi?sslmode=disable
+    secrets: [{source: api_2_key, target: tls.key, uid: "65532", gid: "65532", mode: 0400}]
+    volumes:
+      - api-2:/var/lib/siem-go
+      - {type: bind, source: ./multi/siem.yaml, target: /etc/siem-go/siem.yaml, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/api-2.crt", target: /etc/siem-go/certs/tls.crt, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MULTI_CERTS}/ca.crt", target: /etc/siem-go/certs/ca.crt, read_only: true, bind: {create_host_path: false}}
+
+networks:
+  # internal: không có đường ra ngoài và không cổng nào mở ra máy. Máy chủ vẫn gọi được vào các địa chỉ này.
+  multi:
+    internal: true
+    ipam: {config: [{subnet: 172.31.86.0/24, ip_range: 172.31.86.128/25, gateway: 172.31.86.1}]} # địa chỉ tự cấp không đụng bảng ở LLD 15
+  # Mạng có sẵn của lab: chỉ nối vào, không tạo, không xoá.
+  lab: {name: siem-go-lab_default, external: true}
+
+volumes:
+  ingest-1:
+  ingest-2:
+  ingest-3:
+  normalizer-1:
+  normalizer-2:
+  event-sink-1:
+  event-sink-2:
+  matcher-1:
+  matcher-2:
+  jobs-1:
+  jobs-2:
+  api-1:
+  api-2:
+
+# Khoá TLS đi bằng biến môi trường của người gõ lệnh, không gắn tệp: siem-go từ chối khoá mà tài khoản khác đọc được,
+# còn tệp 0600 của bạn thì uid 65532 trong container lại không đọc nổi. Vì vậy luôn gọi qua scripts/lab-multi.sh.
+secrets:
+  lb_pem: {environment: MULTI_LB_PEM}
+  ingest_1_key: {environment: MULTI_INGEST_1_KEY}
+  ingest_2_key: {environment: MULTI_INGEST_2_KEY}
+  ingest_3_key: {environment: MULTI_INGEST_3_KEY}
+  api_1_key: {environment: MULTI_API_1_KEY}
+  api_2_key: {environment: MULTI_API_2_KEY}

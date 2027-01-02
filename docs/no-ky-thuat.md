@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 02/01/2027 (giai đoạn 3C, ticket 02):** thêm TD-144.
+
 **Thay đổi 02/01/2027 (giai đoạn 3C, ticket 07):** TD-37 trả xong.
 
 **Thay đổi 02/01/2027 (giai đoạn 3C, ticket 01):** thêm TD-143.
@@ -315,3 +317,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-141 | Trang dashboard không in câu của ô: người xem trang người khác chia sẻ muốn biết số tính từ câu nào phải bấm vào hình (chỉ cột, nước, ô nhóm), xuất tệp hay chép trang (T-101) | Khung ô dùng chung với trang đi kèm và trang hồ sơ, chưa có chỗ cho câu; ticket 59 không đòi | Khi người trực dùng số trên trang của nhau: thêm phần "câu của ô" mở ra được ở trang người dùng | Thấp | Mở |
 | TD-142 | Cửa HTTP chỉ nhận token; HTTP có mTLS mà [ADR-0023](adr/0023-ban-chup-nguon-va-token.md) và [ADR-0029](adr/0029-can-bang-tai-va-san-sang.md) nêu chưa từng được viết. Từ 3C.1, HAProxy giải TLS của cửa HTTP, nên ai chiếm được máy cân bằng tải thì đọc được token và log của mọi nguồn HTTP | Chưa nguồn nào cần; thêm cửa là thêm một đường danh tính. Nguồn cần chặt hơn dùng syslog TLS, đi thẳng tới `ingest` | Khi có nguồn HTTP không được phép để lộ cho máy cân bằng tải, hay trước khi cắt máy thật (giai đoạn 7). ddevtk đồng ý để ngoài 3C ngày 02/01/2027 | Vừa | Mở |
 | TD-143 | `ingest` không có ai gửi thì không biết Kafka đã chết, nên `/readyz` vẫn báo tốt. Máy vừa nhận địa chỉ UDP mà cũng mất Kafka phải khoảng 30 giây nữa mới bị phát hiện; cả ba cùng mất Kafka thì địa chỉ đi lần lượt qua từng máy ([số đo](nghien-cuu/2027-01-02-do-lab-nhieu-ban.md)) | Hỏi thử Kafka định kỳ là đổi hành vi của `ingest` cho mọi kiểu cài; UDP đã nhận là đường được phép mất gói, và luôn có đúng một máy giữ địa chỉ | Khi có nguồn UDP quan trọng, hay trước khi cắt máy thật (giai đoạn 7) | Thấp | Mở |
+| TD-144 | Phép kiểm của HAProxy hỏi cổng quản trị 9464 qua HTTP thường, không qua TLS. `ingest` hay `api` mang chứng chỉ sai tên vẫn được coi là tốt, và phần yêu cầu rơi vào nó nhận 503 (khoảng một phần ba với ba máy). Token không lọt sang máy đó | Lỗi cấu hình thấy được ngay ở lần dựng đầu, người gửi gửi lại thì vào máy khác, và `TestMulti_WrongIngestCert_T21` giữ phần không lọt token | Trước khi cắt máy thật (giai đoạn 7): thêm một phép kiểm bắt tay TLS ở cổng dữ liệu | Thấp | Mở |

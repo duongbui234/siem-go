@@ -158,7 +158,7 @@ proto-gen: ## Sinh lại mã Go từ api/proto vào gen/ (commit gen/ cùng .pro
 # Các bước của check độc lập với nhau (không bước nào ghi vào cây mã) nên chạy song song. -k: một
 # bước hỏng vẫn chạy hết các bước kia để thấy mọi lỗi trong một lượt, và lệnh vẫn thoát khác 0.
 # --output-sync=target: đầu ra của mỗi bước in liền một khối khi bước đó xong.
-CHECKS = fmt-check toolchain-check proto vet lint-go lint-md lint-actions vuln secrets docs-check single-config-check test
+CHECKS = fmt-check toolchain-check proto vet lint-go lint-md lint-actions vuln secrets docs-check single-config-check multi-config-check test
 CHECK_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 
 .PHONY: check
@@ -263,6 +263,28 @@ kafka-snappy-check: ## Image Kafka đang ghim có chết vì snappy không; ch�
 .PHONY: lab-down
 lab-down: ## Dừng lab và xoá volume dữ liệu của lab
 	$(LAB_COMPOSE) down --volumes --remove-orphans
+
+# Lab nhiều bản (LLD 15): 13 tiến trình siem-go sau một HAProxy, trong dự án Compose riêng, cạnh ba kho của lab. Chạy mã của
+# cây đang đứng vì nó dựng image trước; đặt MULTI_IMAGE=<tên> để chạy một image có sẵn.
+.PHONY: lab-multi-up
+lab-multi-up: $(if $(MULTI_IMAGE),,image) ## Dựng lab nhiều bản cạnh lab đang chạy (cần `make lab-up`, 6 GB RAM trống)
+	MULTI_IMAGE="$(or $(MULTI_IMAGE),$(IMAGE))" scripts/lab-multi.sh up
+
+.PHONY: lab-multi-down
+lab-multi-down: ## Xoá lab nhiều bản: container, mạng, topic, database của nó; lab thường còn nguyên
+	scripts/lab-multi.sh down
+
+.PHONY: multi-config-check
+multi-config-check: ## Kiểm Compose, HAProxy và chứng chỉ của lab nhiều bản; không dựng gì, cần Docker
+	scripts/multi-config-check.sh
+
+# Các bài giết tiến trình, cắt Kafka, thu token trên lab nhiều bản đang chạy (tag multi). Bài nào cũng trả lab về đủ 13
+# tiến trình. Lab chưa dựng thì in "KHÔNG CHẠY" và thoát lỗi, như `make e2e`. Chạy một bài: RUN=TestMulti_KillIngest.
+RUN ?= ^Test(Multi|E2E)_
+
+.PHONY: lab-multi-test
+lab-multi-test: ## Bài thử trên lab nhiều bản (cần `make lab-multi-up`); khoảng 5 phút
+	$(GO) test -race -count=1 -tags multi -timeout 20m -v -run '$(RUN)' ./test/multi/
 
 # Lab dùng mật khẩu công khai (config/known-public-secrets.txt) cho mọi tài khoản dịch vụ. Địa chỉ,
 # mã bản cài và tải thiết kế nằm ở deploy/lab/siem.yaml, tệp mà siem-go cũng đọc.
