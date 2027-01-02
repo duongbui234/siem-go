@@ -2,6 +2,8 @@
 
 **Trạng thái:** Hướng đi và phạm vi đã duyệt (ddevtk, 23/12/2026). Chi tiết từng giai đoạn ở [ke-hoach/](ke-hoach/README.md), chốt dần qua từng lần grill.
 
+**Thay đổi 02/01/2027 (2):** grill 3C xong hai vòng, [kết quả ở mục 9 của kế hoạch 3C](ke-hoach/giai-doan-3c.md#9-câu-cần-chốt-khi-grill). Viết mã 3C ngay trong khi bài thoát của 2, 3A, 3B còn chờ; `v0.3.0` chỉ gắn khi các bài đó đạt. Việc kế: ddevtk duyệt [ADR-0068 và 0069](adr/README.md), rồi spec và mọi ticket của 3C.
+
 **Thay đổi 02/01/2027:** bản cài hằng ngày đã được `siemctl` tiếp quản và chạy `v0.1.0-289-g33238fe`, tức là có mã của mọi đợt 3A và 3B ([ticket 48](../.scratch/giai-doan-3b/issues/48-nang-cap.md)). Bước `make single-upgrade` trong các ticket bật đợt vì thế **đã xong, không gõ nữa**; từ nay nâng cấp bằng `siemctl upgrade` ([tiep-quan.md](van-hanh/tiep-quan.md) mục 5). Các bước còn lại của những ticket đó vẫn chờ ddevtk.
 
 **Thay đổi 01/01/2027:** mã của 3B đã vào `main` đủ bốn đợt; ddevtk duyệt [ADR-0061 tới 0066](adr/README.md) ngày 31/12/2026. Chưa bật đợt nào trên bản cài hằng ngày, và tính năng của các đợt cuối chưa được dùng thử trên một bản cài đang chạy. Còn việc xoá ba script cài cũ ([ticket 48](../.scratch/giai-doan-3b/issues/48-nang-cap.md), chờ tiếp quản bản đang giữ log).

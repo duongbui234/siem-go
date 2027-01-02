@@ -47,8 +47,8 @@ Phần bộ nhớ một yêu cầu xin trước khi đọc thân. Hết chỗ th
 _Tránh_: quota, rate limit (đó là hạn mức)
 
 **Hạn mức**:
-Lượng log một nguồn được gửi trong một đơn vị thời gian.
-_Tránh_: giữ chỗ
+Số byte log, tính sau khi giải nén, một nguồn được gửi trong một giây.
+_Tránh_: giữ chỗ, EPS
 
 **Bản chụp**:
 Bản sao của cả một bảng cấu hình (nguồn và token, luật) mà mỗi tiến trình giữ trong bộ nhớ và làm mới đều. Có số phiên bản, luôn thay nguyên bản, không vá từng phần.
@@ -285,6 +285,22 @@ _Tránh_: mode, edition
 **Miền lỗi**:
 Nhóm thứ chết cùng nhau. Ở đây là một máy có điện, đĩa và mạng riêng.
 _Tránh_: zone, node (khi nói về việc hỏng cùng nhau)
+
+**Bản đang sống**:
+Một tiến trình của siem-go còn gửi **nhịp sống** đúng hạn. Nhịp sống là dòng mỗi tiến trình ghi đều để các bản khác đếm được nó; khác với **nhịp** (bộ lập lịch thức dậy) và **nhịp chuông** (gửi cho chuông canh).
+_Tránh_: instance, node, replica, heartbeat
+
+**Địa chỉ ảo**:
+Một địa chỉ mạng không gắn với máy nào: lúc nào cũng do đúng một máy giữ, và máy đó chết thì máy khác nhận. Người gửi log chỉ khai địa chỉ này.
+_Tránh_: VIP, floating IP
+
+**Tắt êm**, **đóng êm**:
+Tắt êm là một tiến trình báo mình sắp nghỉ, vẫn nhận thêm một lúc, làm xong việc dở rồi mới thoát. Đóng êm là một kết nối báo "tôi thôi gửi" mà vẫn đọc nốt phần bên kia đang gửi.
+_Tránh_: graceful shutdown, drain (trong văn bản tiếng Việt)
+
+**Chạy lẫn**:
+Bản cũ và bản mới của siem-go cùng chạy trên một bản cài trong lúc nâng cấp hay lùi.
+_Tránh_: rolling upgrade, song song
 
 **Nguồn im lặng**:
 Nguồn đã khai mà quá lâu không gửi log nào, tính trong lúc siem-go đang chạy. Là một sự cố, không phải cảnh báo.

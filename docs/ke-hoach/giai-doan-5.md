@@ -502,6 +502,7 @@ Bốn bài đầu là bốn dòng "thoát khi" của kế hoạch. Chín bài đ
 
 Thêm "Chạy được X EPS trên một máy có cấu hình Y, đo ngày D, bản C."
 
+- Khi 5.2 chạy lại được F-17 trên bản cài nhiều bản, thêm: "Nâng cấp phần ứng dụng khi đang chạy, không mất log gửi qua HTTP, ở bản cài chạy nhiều bản." ([ADR-0069](../adr/0069-hai-phien-ban-chay-lan.md)).
 - X chọn theo G5-4; D, C, Y lấy từ biên bản, và README trỏ thẳng tới biên bản đó. Con số lớn hơn chỉ công bố sau khi đo ([ADR-0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md)).
 - Câu của giai đoạn 2 giờ điền được số thật từ 5.4: "mất tối đa X phút, chạy lại trong Y giờ với Z GB."
 - Vẫn chưa được dùng chữ "HA", "sẵn sàng 99,9%", "chạy được trên ba máy".

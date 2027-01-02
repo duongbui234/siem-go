@@ -662,4 +662,4 @@ ddevtk cũng chọn viết tiếp trước khi test xong 3A (30/12/2026). Cái m
 - "Log đã nhận không mất khi một tiến trình bị giết."
 - "Khôi phục được từ bản lưu ngoài cụm; thử lại hằng tuần."
 
-Câu "Nâng cấp phần ứng dụng khi đang chạy, không mất log." là của cả giai đoạn 3, chỉ dùng **sau 3C**. Câu "SIEM đủ dùng hằng ngày cho một tổ chức" chỉ dùng ở 1.0. Chưa dùng chữ "HA". Con số về Sigma phải kèm mẫu số và bản phát hành, ví dụ "dịch được N trên 2.380 luật, SigmaHQ r2026-07-01", và không viết thành "phát hiện được N kiểu tấn công".
+Câu "Nâng cấp phần ứng dụng khi đang chạy, không mất log." chờ tới khối 5.2 ([ADR-0069](../adr/0069-hai-phien-ban-chay-lan.md)). Câu "SIEM đủ dùng hằng ngày cho một tổ chức" chỉ dùng ở 1.0. Chưa dùng chữ "HA". Con số về Sigma phải kèm mẫu số và bản phát hành, ví dụ "dịch được N trên 2.380 luật, SigmaHQ r2026-07-01", và không viết thành "phát hiện được N kiểu tấn công".
