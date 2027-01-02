@@ -94,7 +94,7 @@ func TestSourceAdmin_SameRulesAndAuditAsSiemctl(t *testing.T) {
 	ctx, by := t.Context(), api.Caller{Actor: "qt-1"}
 	parser := normalize.ParserNames()[0]
 
-	in := api.SourceSettings{ID: "web-1", Parser: parser, Timezone: "UTC", SilentAfter: 8 * time.Minute}
+	in := api.SourceSettings{ID: "web-1", Parser: parser, Timezone: "UTC", SilentAfter: 8 * time.Minute, MaxBytesPerSecond: source.DefaultMaxBytesPerSecond}
 	if err := store.Create(ctx, by, in); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestSourceAdmin_SameRulesAndAuditAsSiemctl(t *testing.T) {
 		t.Errorf("Create tên dành riêng = %v", err)
 	}
 	changed := in
-	changed.Timezone, changed.SilentAfter = "Asia/Tokyo", 0
+	changed.Timezone, changed.SilentAfter, changed.MaxBytesPerSecond = "Asia/Tokyo", 0, 3_000_000
 	if err := store.Update(ctx, by, in, changed); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -115,6 +115,12 @@ func TestSourceAdmin_SameRulesAndAuditAsSiemctl(t *testing.T) {
 		if err := store.Update(ctx, by, pair[0], pair[1]); err != nil {
 			t.Errorf("Update %s: %v", name, err)
 		}
+	}
+
+	over := changed
+	over.MaxBytesPerSecond = source.MaxBytesPerSecond + 1
+	if err := store.Update(ctx, by, changed, over); !errors.As(err, &bad) || bad.Field != "max_bytes_per_second" {
+		t.Errorf("Update hạn mức ngoài khoảng = %v", err)
 	}
 
 	token, short, err := store.CreateToken(ctx, by, "web-1", 0)
@@ -147,10 +153,10 @@ func TestSourceAdmin_SameRulesAndAuditAsSiemctl(t *testing.T) {
 		revokedAt, _ = lines[len(lines)-1].Detail["revoked_at"].(string)
 	}
 	want := []auditLine{
-		{"qt-1", "source.create", "web-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": "8m0s", "mask_secrets": true}},
-		{"qt-1", "source.update", "web-1", map[string]any{"timezone": "Asia/Tokyo", "silent_after": nil}},
+		{"qt-1", "source.create", "web-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": "8m0s", "mask_secrets": true, "max_bytes_per_second": 2e6, "syslog_recycle": true}},
+		{"qt-1", "source.update", "web-1", map[string]any{"timezone": "Asia/Tokyo", "silent_after": nil, "max_bytes_per_second": 3e6}},
 		{"qt-1", "token.create", short, map[string]any{"source": "web-1"}},
-		{"qt-1", "source.create", "db-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": nil, "mask_secrets": true}},
+		{"qt-1", "source.create", "db-1", map[string]any{"parser": parser, "timezone": "UTC", "storage_class": 0.0, "silent_after": nil, "mask_secrets": true, "max_bytes_per_second": 2e6, "syslog_recycle": true}},
 		{"qt-1", "token.revoke", short, map[string]any{"source": "web-1", "revoked_at": revokedAt}},
 	}
 	if diff := cmp.Diff(want, lines); diff != "" {

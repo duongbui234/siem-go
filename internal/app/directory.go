@@ -99,6 +99,25 @@ func sourceChannel(c identity.Channel) source.Channel {
 	}
 }
 
+// ByteLimit trả hạn mức byte mỗi giây của nguồn sourceID theo bản chụp đang giữ, cho ingest.Policy; 0 khi chưa có bản chụp
+// hay nguồn vừa bị xoá, và cửa nhận hiểu 0 là hạn mức có sẵn. Bản chụp cũ vẫn dùng được: PostgreSQL chết thì hạn mức giữ số
+// cũ (INV-15). Gọi ở mỗi yêu cầu; không chặn, không cấp phát.
+func (d *sourceDirectory) ByteLimit(sourceID string) int64 {
+	if table, _, ok := d.sources.Get(); ok {
+		if src, found := table.Sources[sourceID]; found {
+			return src.ByteLimit()
+		}
+	}
+	return 0
+}
+
+// Recycle báo có được đóng êm kết nối syslog của nguồn sourceID khi tới tuổi không, cho ingest.Policy. Không biết nguồn thì
+// là có, như giá trị mặc định của cột syslog_recycle.
+func (d *sourceDirectory) Recycle(sourceID string) bool {
+	table, _, ok := d.sources.Get()
+	return !ok || !table.Sources[sourceID].NoRecycle
+}
+
 // Loaded thực hiện identity.Directory: đã đọc được bản chụp nào chưa, từ PostgreSQL hay từ tệp trên đĩa.
 func (d *sourceDirectory) Loaded() bool {
 	_, _, ok := d.sources.Get()

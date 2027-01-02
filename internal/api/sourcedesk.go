@@ -66,6 +66,8 @@ type SourceSettings struct {
 	StorageClass int
 	SilentAfter  time.Duration // 0 là không canh im lặng
 	NoMask       bool          // tắt che mật khẩu và token; giá trị zero là che (T-39)
+	// MaxBytesPerSecond là hạn mức byte mỗi giây sau giải nén (ADR-0068). 0 lúc tạo là hạn mức có sẵn.
+	MaxBytesPerSecond int64
 }
 
 // SourceIdentity là một token hay chứng chỉ của nguồn, gọi bằng mã ngắn. Kho không giữ token nên không có gì để lộ.
@@ -110,6 +112,8 @@ type SourceRecord struct {
 	// nó cần người xem.
 	Format    string
 	FormatBad bool
+	// QuotaHits là số lần chạm hạn mức trong 24 giờ; QuotaDropped là số gói syslog UDP đã mất vì nó.
+	QuotaHits, QuotaDropped int64
 }
 
 // SourceOptions là những giá trị một form tạo nguồn được chọn.
@@ -117,6 +121,8 @@ type SourceOptions struct {
 	Parsers            []string
 	Classes            map[int]int // lớp thời hạn → số ngày giữ
 	DefaultSilentAfter time.Duration
+	// DefaultMaxBytesPerSecond là hạn mức của nguồn không khai số nào.
+	DefaultMaxBytesPerSecond int64
 }
 
 // SourceStore là kho nguồn mà bàn làm việc quản. Mọi việc ghi để lại dòng kiểm toán mang tên by trong cùng giao dịch,
@@ -146,6 +152,7 @@ type SourceErrorCount struct {
 	Events, Broken uint64
 	NoClass        uint64 // đọc được mà chưa có lớp (ADR-0050); không phải lỗi
 	Kind           string // loại hỏng hay gặp nhất; rỗng khi không có cái nào hỏng
+	LineBytes      uint32 // cỡ gốc trung bình của một dòng; 0 khi không biết
 }
 
 // SourceErrorsFunc đếm sự kiện hỏng của mọi nguồn trong quãng within; nguồn không có sự kiện nào thì vắng mặt.
@@ -166,6 +173,11 @@ type SourceInfo struct {
 	Unnamed      int64            `json:"unnamed_batches_7d"`
 	Dropped      int64            `json:"dropped_lines_7d"`     // bước drop của parser
 	Sampled      int64            `json:"sampled_out_lines_7d"` // bước sample của parser loại
+	// MaxBytesPerSecond là hạn mức; ApproxEPS là nó đổi ra sự kiện mỗi giây, ước chừng theo cỡ dòng trung bình.
+	MaxBytesPerSecond int64 `json:"max_bytes_per_second"`
+	ApproxEPS         int64 `json:"approx_eps"`
+	QuotaHits         int64 `json:"quota_hits_24h"`
+	QuotaDropped      int64 `json:"quota_dropped_24h"` // gói syslog UDP đã mất vì quá hạn mức
 	// Errors vắng khi không hỏi được kho sự kiện.
 	Errors *SourceErrorInfo `json:"errors_24h,omitempty"`
 	// Addresses và WeakIdentity chỉ có khi nguồn khai địa chỉ syslog không mã hoá: khi đó sự kiện của nó có thể mang
@@ -192,12 +204,28 @@ type SourceErrorInfo struct {
 type SourceDesk struct {
 	store   SourceStore
 	errors  SourceErrorsFunc // nil: không đếm sự kiện hỏng
+	line    int              // cỡ một dòng log khi chưa đo được của nguồn, byte
 	denials Denials
 }
 
-// NewSourceDesk trả bàn làm việc trên store. errs nil thì không hiện số sự kiện hỏng.
-func NewSourceDesk(store SourceStore, errs SourceErrorsFunc, denials Denials) *SourceDesk {
-	return &SourceDesk{store: store, errors: errs, denials: denials}
+// NewSourceDesk trả bàn làm việc trên store. errs nil thì không hiện số sự kiện hỏng. lineBytes là cỡ dòng log mà bản cài
+// khai (install.design_log_bytes), dùng để ước số sự kiện mỗi giây của nguồn chưa gửi gì.
+func NewSourceDesk(store SourceStore, errs SourceErrorsFunc, lineBytes int, denials Denials) *SourceDesk {
+	return &SourceDesk{store: store, errors: errs, line: lineBytes, denials: denials}
+}
+
+// approxEPS đổi hạn mức limit byte mỗi giây ra số sự kiện mỗi giây khi một dòng dài trung bình line byte, làm tròn hai chữ
+// số có nghĩa: 3000000 và 290 là 10000, không phải 10344, vì cỡ dòng chỉ là số trung bình và viết đủ chữ số là hứa quá. line
+// không dương thì trả 0, tức không biết.
+func approxEPS(limit int64, line int) int64 {
+	if line <= 0 {
+		return 0
+	}
+	n, unit := limit/int64(line), int64(1)
+	for n >= 100*unit {
+		unit *= 10
+	}
+	return (n + unit/2) / unit * unit
 }
 
 // Options trả những giá trị form tạo nguồn được chọn.
@@ -237,7 +265,13 @@ func (d *SourceDesk) List(ctx context.Context, by Caller) ([]SourceInfo, error) 
 			Identities: append([]SourceIdentity{}, r.Identities...), LastSeen: r.LastSeen, Batches: r.Batches, Unnamed: r.Unnamed,
 			Dropped: r.Dropped, Sampled: r.Sampled, Format: r.Format, FormatBad: r.FormatBad,
 			Silent: r.SilentAfter, Addresses: r.Addresses, WeakIdentity: len(r.Addresses) > 0, MaskSecrets: !r.NoMask,
+			MaxBytesPerSecond: r.MaxBytesPerSecond, QuotaHits: r.QuotaHits, QuotaDropped: r.QuotaDropped,
 		}
+		line := d.line
+		if measured := broken[r.ID].LineBytes; measured > 0 { // broken nil, hay nguồn chưa gửi gì, đều cho 0
+			line = int(measured)
+		}
+		out[i].ApproxEPS = approxEPS(r.MaxBytesPerSecond, line)
 		if r.SilentAfter > 0 {
 			out[i].SilentAfter = r.SilentAfter.String()
 		}

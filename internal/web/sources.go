@@ -66,8 +66,10 @@ type sourceForm struct {
 	// Was* là giá trị form đã hiện cho người dùng lúc mở trang sửa. Nút lưu chỉ ghi những trường khác chúng, nên một form
 	// mở từ lâu không đè thay đổi người khác vừa làm ở trường người này không đụng tới.
 	WasParser, WasTimezone, WasClass, WasSilent string
-	NoMask                                      bool
-	WasNoMask                                   string
+	// Limit là hạn mức, byte mỗi giây; WasLimit là giá trị form đã hiện.
+	Limit, WasLimit string
+	NoMask          bool
+	WasNoMask       string
 }
 
 // selectOption là một mục của ô chọn.
@@ -120,6 +122,7 @@ type tokenData struct {
 type sourceValues struct {
 	id, parser, timezone, class, silent string
 	noMask                              string // ô "không che": rỗng là che
+	limit                               string // hạn mức, byte mỗi giây
 }
 
 // sourceAttempt là một lần gửi form nguồn không thành: chữ để điền lại và lời báo.
@@ -152,7 +155,7 @@ func valuesOf(info api.SourceInfo) sourceValues {
 	}
 	return sourceValues{
 		id: info.ID, parser: info.Parser, timezone: info.Timezone, class: strconv.Itoa(info.StorageClass),
-		silent: durationInput(info.Silent), noMask: noMask,
+		silent: durationInput(info.Silent), noMask: noMask, limit: strconv.FormatInt(info.MaxBytesPerSecond, 10),
 	}
 }
 
@@ -172,6 +175,11 @@ func (v sourceValues) settings() (api.SourceSettings, error) {
 		}
 		out.SilentAfter = d
 	}
+	limit, err := strconv.ParseInt(strings.TrimSpace(v.limit), 10, 64)
+	if err != nil || limit <= 0 {
+		return out, errors.New("hạn mức là một số nguyên byte mỗi giây, ví dụ 3000000 là 3 MB mỗi giây")
+	}
+	out.MaxBytesPerSecond = limit
 	return out, nil
 }
 
@@ -290,13 +298,61 @@ func maskFact(on bool) sourceFact {
 	}
 }
 
+// limitFact là dòng "Hạn mức" của trang một nguồn. Câu về HTTP ở đây vì số byte một mình không nói nó đếm ở đâu: có ba bản
+// ingest thì mỗi bản cho một phần ba.
+func limitFact(info api.SourceInfo) sourceFact {
+	value := bytesText(info.MaxBytesPerSecond) + " mỗi giây"
+	if info.ApproxEPS > 0 {
+		value += ", khoảng " + grouped(info.ApproxEPS) + " sự kiện mỗi giây"
+	}
+	return sourceFact{
+		Label: "Hạn mức", Value: value,
+		Note: "Đếm byte sau khi giải nén. Gửi HTTP: đây là tổng của mọi bản ingest; vượt thì bên gửi nhận 429 và phải gửi lại.",
+	}
+}
+
+// hitsFact là dòng "Chạm hạn mức". Chỉ số gói UDP đã mất là cần người xem ngay: mọi lần chạm khác thì bên gửi được bảo gửi lại.
+func hitsFact(info api.SourceInfo) sourceFact {
+	f := sourceFact{Label: "Chạm hạn mức, 24 giờ", Value: "không lần nào"}
+	if info.QuotaHits > 0 {
+		f.Value = grouped(info.QuotaHits) + " lần"
+	}
+	if info.QuotaDropped > 0 {
+		f.Value, f.Bad = f.Value+"; "+grouped(info.QuotaDropped)+" gói UDP đã mất", true
+	}
+	return f
+}
+
+// bytesText viết một số byte theo đơn vị thập phân, tối đa hai chữ số lẻ: 2000000 là "2 MB", 2500000 là "2,5 MB". Hạn mức
+// được khai bằng số thập phân nên ở đây không dùng MiB.
+func bytesText(n int64) string {
+	unit, name := 1e3, "KB"
+	switch {
+	case n >= 1e9:
+		unit, name = 1e9, "GB"
+	case n >= 1e6:
+		unit, name = 1e6, "MB"
+	}
+	v := strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(float64(n)/unit, 'f', 2, 64), "0"), ".")
+	return strings.Replace(v, ".", ",", 1) + " " + name
+}
+
+// grouped viết một số không âm theo lối Việt, chấm giữa mỗi ba chữ số: 10000 là "10.000".
+func grouped(n int64) string {
+	out := strconv.FormatInt(n, 10)
+	for i := len(out) - 3; i > 0; i -= 3 {
+		out = out[:i] + "." + out[i:]
+	}
+	return out
+}
+
 // sourceForms dựng form tạo (info nil) hay sửa của một nguồn từ chữ values và các lựa chọn của bản cài. Giá trị đang
 // chọn mà bản cài không còn khai vẫn có trong ô, để bấm lưu không đổi nó lúc nào không hay.
 func sourceForms(opts api.SourceOptions, values, was sourceValues, create bool) *sourceForm {
 	form := &sourceForm{
 		Action: "/sources", Create: create, ID: values.id, Timezone: values.timezone, SilentAfter: values.silent,
 		WasParser: was.parser, WasTimezone: was.timezone, WasClass: was.class, WasSilent: was.silent,
-		NoMask: values.noMask != "", WasNoMask: was.noMask,
+		NoMask: values.noMask != "", WasNoMask: was.noMask, Limit: values.limit, WasLimit: was.limit,
 	}
 	if !create {
 		form.Action = "/sources/" + url.PathEscape(was.id)
@@ -329,9 +385,9 @@ func sourceForms(opts api.SourceOptions, values, was sourceValues, create bool) 
 
 // echoed đổi mọi ô chữ của form thành slot của typed và trả các typed đó, cho một form vừa gửi mà không thành.
 func (f *sourceForm) echoed() []typed {
-	id, zone, silent := newTyped(f.ID), newTyped(f.Timezone), newTyped(f.SilentAfter)
-	f.ID, f.Timezone, f.SilentAfter = id.slot, zone.slot, silent.slot
-	return []typed{id, zone, silent}
+	id, zone, silent, limit := newTyped(f.ID), newTyped(f.Timezone), newTyped(f.SilentAfter), newTyped(f.Limit)
+	f.ID, f.Timezone, f.SilentAfter, f.Limit = id.slot, zone.slot, silent.slot, limit.slot
+	return []typed{id, zone, silent, limit}
 }
 
 // sourceFailed trả trang cho một việc trên nguồn không làm được mà không có chữ nào phải giữ.
@@ -391,6 +447,7 @@ func (s *Site) showSources(w http.ResponseWriter, r *http.Request, who auth.Prin
 		}
 		values := sourceValues{
 			timezone: "UTC", class: strconv.Itoa(defaultStorageClass), silent: durationInput(opts.DefaultSilentAfter),
+			limit: strconv.FormatInt(opts.DefaultMaxBytesPerSecond, 10),
 		}
 		if at != nil {
 			values, data.Notice = at.values, at.notice
@@ -409,6 +466,7 @@ func postedValues(r *http.Request, prefix string) sourceValues {
 		id: r.PostForm.Get(prefix + "id"), parser: r.PostForm.Get(prefix + "parser"),
 		timezone: r.PostForm.Get(prefix + "timezone"), class: r.PostForm.Get(prefix + "class"),
 		silent: r.PostForm.Get(prefix + "silent_after"), noMask: r.PostForm.Get(prefix + "no_mask"),
+		limit: r.PostForm.Get(prefix + "max_bytes_per_second"),
 	}
 }
 
@@ -491,6 +549,8 @@ func (s *Site) showSource(w http.ResponseWriter, r *http.Request, who auth.Princ
 		{Label: "Trạng thái", Value: statusText, Bad: silentBad},
 		{Label: "Log cuối vào kho", Value: last, Note: "Cập nhật mỗi phút."},
 		{Label: "Canh im lặng", Value: watch},
+		limitFact(info),
+		hitsFact(info),
 		{Label: "Sự kiện đọc không ra, 24 giờ", Value: errorsText, Bad: errorsBad},
 		{Label: "Sự kiện chưa có lớp OCSF, 24 giờ", Value: noClassText(info), Note: "Đọc được nhưng chưa được xếp vào lớp nào, nên không phải lỗi."},
 		{Label: "Gửi không có mã lô, 7 ngày", Value: unnamedText(info), Note: unnamedNote(info)},

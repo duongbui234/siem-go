@@ -241,7 +241,7 @@ func TestRoutes_EveryRouteDenied(t *testing.T) {
 	h, err := api.NewHandler(api.HandlerConfig{
 		Alerts: f, Triage: f, Searches: searches, Rules: rules, Exceptions: exceptions, Denials: &fakeDenials{}, Log: slog.New(slog.DiscardHandler),
 		Dashboards: dashboards, Coverage: coverage,
-		Sources: api.NewSourceDesk(sources, nil, &fakeDenials{}),
+		Sources: api.NewSourceDesk(sources, nil, 300, &fakeDenials{}),
 		Health:  api.NewHealthDesk(&fakeHealthStore{}, install.Single),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})

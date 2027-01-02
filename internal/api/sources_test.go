@@ -16,6 +16,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/api"
 	"github.com/duongbui234/siem-go/internal/auth"
+	"github.com/duongbui234/siem-go/internal/contract"
 )
 
 // Đường REST của nguồn: api.Handler → api.SourceDesk thật → kho giả. Trang dùng chung bàn làm việc này và có bài riêng
@@ -95,7 +96,7 @@ func (f *fakeSourceStore) WeakSources(context.Context) ([]string, error) {
 func sourcesHandler(t *testing.T, f *fakeSourceStore, who auth.Principal, denials *fakeDenials) http.Handler {
 	t.Helper()
 	h, err := api.NewHandler(api.HandlerConfig{
-		Alerts: &fakeStore{}, Triage: &fakeStore{}, Sources: api.NewSourceDesk(f, nil, denials), Denials: denials,
+		Alerts: &fakeStore{}, Triage: &fakeStore{}, Sources: api.NewSourceDesk(f, nil, 300, denials), Denials: denials,
 		Log:     slog.New(slog.DiscardHandler),
 		Session: func(*http.Request) (auth.Principal, error) { return who, nil },
 	})
@@ -156,7 +157,7 @@ func TestSources_List_Counts(t *testing.T) {
 		return map[string]api.SourceErrorCount{"bastion": {Events: 10, Broken: 1, NoClass: 4, Kind: "syntax"}}, nil
 	}
 	h, err := api.NewHandler(api.HandlerConfig{
-		Alerts: &fakeStore{}, Triage: &fakeStore{}, Sources: api.NewSourceDesk(f, counts, &fakeDenials{}), Denials: &fakeDenials{},
+		Alerts: &fakeStore{}, Triage: &fakeStore{}, Sources: api.NewSourceDesk(f, counts, 300, &fakeDenials{}), Denials: &fakeDenials{},
 		Log:     slog.New(slog.DiscardHandler),
 		Session: func(*http.Request) (auth.Principal, error) { return builtin("truc-1", auth.RoleAnalyst), nil },
 	})
@@ -179,6 +180,39 @@ func TestSources_List_Counts(t *testing.T) {
 	}
 }
 
+// TestSources_List_Quota: danh sách mang hạn mức, số lần chạm, và hạn mức đổi ra sự kiện mỗi giây, tính bằng cỡ dòng thật của
+// nguồn; nguồn chưa gửi gì, hay kho không trả lời, thì tính bằng cỡ dòng mà bản cài khai (300 byte ở đây).
+func TestSources_List_Quota(t *testing.T) {
+	t.Parallel()
+	f := &fakeSourceStore{records: []api.SourceRecord{
+		{ID: "bastion", MaxBytesPerSecond: 3_000_000, QuotaHits: 17, QuotaDropped: 240},
+		{ID: "web-1", MaxBytesPerSecond: 2_000_000},
+	}}
+	counts := map[string]api.SourceErrorCount{"bastion": {Events: 10, LineBytes: 145}}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"đo được cỡ dòng": {want: "bastion 3000000 21000 17 240, web-1 2000000 6700 0 0"},
+		"kho chết":        {err: errors.New("down"), want: "bastion 3000000 10000 17 240, web-1 2000000 6700 0 0"},
+	} {
+		desk := api.NewSourceDesk(f, func(context.Context, time.Duration) (map[string]api.SourceErrorCount, error) {
+			return counts, tc.err
+		}, 300, &fakeDenials{})
+		list, err := desk.List(t.Context(), api.Caller{Scope: contract.AllSources()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range list {
+			got = append(got, fmt.Sprintf("%s %d %d %d %d", s.ID, s.MaxBytesPerSecond, s.ApproxEPS, s.QuotaHits, s.QuotaDropped))
+		}
+		if joined := strings.Join(got, ", "); joined != tc.want {
+			t.Errorf("%s:\n  có   %s\n  muốn %s", name, joined, tc.want)
+		}
+	}
+}
+
 // TestSources_Create: silent_after vắng là ngưỡng mặc định, "" là không canh; thân sai là 400 và không tới kho; chỉ người
 // có sources.write mới tạo được.
 func TestSources_Create(t *testing.T) {
@@ -186,19 +220,23 @@ func TestSources_Create(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"vắng ngưỡng": {
 			`{"id":"web-1","parser":"sshd"}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:false}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:false MaxBytesPerSecond:0}",
 		},
 		"không canh": {
 			`{"id":"web-1","parser":"sshd","timezone":"Asia/Ho_Chi_Minh","storage_class":1,"silent_after":""}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:0s NoMask:false}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:0s NoMask:false MaxBytesPerSecond:0}",
 		},
 		"tắt che bí mật": {
 			`{"id":"web-1","parser":"sshd","mask_secrets":false}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:true}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:true MaxBytesPerSecond:0}",
+		},
+		"hạn mức riêng": {
+			`{"id":"web-1","parser":"sshd","max_bytes_per_second":3000000}`,
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:8m0s NoMask:false MaxBytesPerSecond:3000000}",
 		},
 		"ngưỡng riêng": {
 			`{"id":"web-1","parser":"sshd","silent_after":"38h"}`,
-			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:38h0m0s NoMask:false}",
+			"create by qt-1: {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:38h0m0s NoMask:false MaxBytesPerSecond:0}",
 		},
 	} {
 		f := &fakeSourceStore{}
@@ -213,7 +251,10 @@ func TestSources_Create(t *testing.T) {
 
 	f := &fakeSourceStore{}
 	h := sourcesHandler(t, f, builtin("qt-1", auth.RoleAdmin), &fakeDenials{})
-	for _, bad := range []string{``, `{"id":"web-1","x":1}`, `{"id":"web-1","silent_after":"mãi"}`, `{"id":"web-1","silent_after":"-1m"}`} {
+	for _, bad := range []string{
+		``, `{"id":"web-1","x":1}`, `{"id":"web-1","silent_after":"mãi"}`, `{"id":"web-1","silent_after":"-1m"}`,
+		`{"id":"web-1","max_bytes_per_second":0}`, `{"id":"web-1","max_bytes_per_second":"3MB"}`,
+	} {
 		wantProblem(t, ruleRequest(t, h, http.MethodPost, "/v1/sources", bad), http.StatusBadRequest, "invalid-parameter")
 	}
 	if len(f.calls) != 0 {
@@ -286,7 +327,7 @@ func TestSources_WeakIdentity_T35(t *testing.T) {
 	}
 
 	denials := &fakeDenials{}
-	desk := api.NewSourceDesk(f, nil, denials)
+	desk := api.NewSourceDesk(f, nil, 300, denials)
 	all := api.Caller{Principal: builtin("qt-1", auth.RoleAdmin)}
 	some := api.Caller{Principal: limited("truc-2", auth.RoleAdmin)}
 	ctx := t.Context()

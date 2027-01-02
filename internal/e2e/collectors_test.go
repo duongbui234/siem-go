@@ -480,6 +480,14 @@ func noRefusals(t *testing.T, p *child, when string) {
 	}
 }
 
+// createCollectorSource tạo nguồn id cho một bộ gửi log, với hạn mức 50 MB mỗi giây. Lúc Kafka sống lại bộ gửi dồn khoảng 20 MB
+// một lúc; bài thử việc không mất dòng nào qua lần Kafka chết, không thử hạn mức, nên không để 429 chen vào.
+func (in *install) createCollectorSource(t *testing.T, id string) {
+	t.Helper()
+	in.siemctl(t, "source", "create", id, "-parser", "sshd")
+	in.siemctl(t, "source", "limit", id, "50000000")
+}
+
 // issueToken cấp token mới cho source và trả token cùng mã ngắn để thu hồi.
 func (in *install) issueToken(t *testing.T, source string) (token, short string) {
 	t.Helper()
@@ -526,7 +534,7 @@ func TestE2E_Collectors_INV01(t *testing.T) {
 	}
 
 	for _, c := range runs {
-		in.siemctl(t, "source", "create", c.source, "-parser", "sshd")
+		in.createCollectorSource(t, c.source)
 		token, short := in.issueToken(t, c.source)
 		c.short = short
 		c.prepare(t, in, port)
@@ -708,7 +716,7 @@ func TestE2E_Collectors_RsyslogKill_INV01(t *testing.T) {
 	if !found {
 		t.Fatalf("địa chỉ cửa HTTP %q", all.http)
 	}
-	in.siemctl(t, "source", "create", c.source, "-parser", "sshd")
+	in.createCollectorSource(t, c.source)
 	token, _ := in.issueToken(t, c.source)
 	c.prepare(t, in, port)
 	c.setToken(t, token)

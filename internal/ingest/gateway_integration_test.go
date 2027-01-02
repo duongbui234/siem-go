@@ -203,6 +203,8 @@ type options struct {
 	trusted []string
 	// reader là nhóm phải đọc xong ingest.raw; rỗng: "normalizer", chưa chốt gì ở topic của bài.
 	reader string
+	// policy là hạn mức của nguồn; giá trị zero là 2 MB mỗi giây cho mọi nguồn, một bản ingest.
+	policy ingest.Policy
 }
 
 // testInstall là mã bản cài của gateway trong các bài này.
@@ -257,7 +259,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	if err != nil {
 		t.Fatalf("NewFill: %v", err)
 	}
-	gw, err := ingest.New(t.Context(), cfg, testInstall, kafka, o.topic, fill, dir, log, reg)
+	gw, err := ingest.New(t.Context(), cfg, testInstall, kafka, o.topic, fill, dir, o.policy, log, reg)
 	if err != nil {
 		t.Fatalf("ingest.New: %v", err)
 	}
@@ -914,7 +916,9 @@ func kafkaDownStopsReading(t *testing.T, open func(*testing.T, *gateway, *testki
 	kafka := testkit.NewDialer(t)
 	pki := testkit.NewPKI(t)
 	web := pki.Client(t, "web-01", time.Now().Add(24*time.Hour))
-	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, kafka: kafka, syslogTCP: true}, source{"web-01", web})
+	// 40 MB qua một kết nối: hạn mức phải cao hơn, để "ngừng đọc" chỉ có thể vì Kafka.
+	unlimited := ingest.Policy{ByteLimit: func(string) int64 { return 1_000_000_000 }}
+	gw := startGateway(t, pki, options{topic: topic, queueBytes: queueBytes, kafka: kafka, syslogTCP: true, policy: unlimited}, source{"web-01", web})
 	gw.dir.setAddr("127.0.0.1", answer{source: "web-01", verdict: identity.Known})
 	kafka.Cut()
 

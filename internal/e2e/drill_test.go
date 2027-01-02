@@ -94,6 +94,7 @@ func TestDrill_EveryAlarmSendsAMessage_INV06(t *testing.T) {
 			"chung-chi":           (*drill).certificates,
 			"tep-geoip":           (*drill).geoIP,
 			"mat-goi-udp":         (*drill).udpLost,
+			"qua-han-muc":         (*drill).overQuota,
 			"parser-hong":         (*drill).parserBroken,
 			"log-vao-topic-loi":   (*drill).rawDeadLetter,
 			"kiem-toan-gay":       (*drill).auditBroken,
@@ -1210,6 +1211,29 @@ func (d *drill) udpLost() {
 		}
 	}()
 	d.waitSent(20*time.Minute, "udp-loss:")
+}
+
+// overQuota: nguồn web-01 chỉ được 100 KB mỗi giây, mức nhỏ nhất khai được, mà gửi liền các lô 2 MB. Thùng của nó chứa sẵn
+// 4 MiB, nên cửa nhận vài lô rồi trả 429; lần bị trả đó đi vào PostgreSQL và thành tin.
+func (d *drill) overQuota() {
+	d.t.Helper()
+	d.siemctl(d.t, "source", "limit", "web-01", "100000")
+	logs, _ := d.run("ingest", nil)
+	d.run("jobs", nil)
+	d.noneYet("quota:")
+	addr := d.door(logs)
+	// Dòng dài 1.000 byte: một lô chỉ được 10.000 dòng, nên lô 2 MB không thể gồm dòng ngắn.
+	body := bytes.Repeat([]byte("<86>1 2026-01-01T00:00:00Z bastion app 811 - - "+strings.Repeat("x", 952)+"\n"), 2000)
+	for sent := 1; ; sent++ {
+		status, _, _ := d.postIngest(d.t, addr, fmt.Sprintf("han-muc-%d", sent), body)
+		if status == http.StatusTooManyRequests {
+			break
+		}
+		if status != http.StatusOK || sent == 10 {
+			d.t.Fatalf("lô thứ %d: HTTP %d; muốn nhận vài lô rồi 429", sent, status)
+		}
+	}
+	d.waitSent(10*time.Minute, "quota:web-01")
 }
 
 // diskLow: ClickHouse của nhóm này có ổ nhỏ hơn 15 GB, nên lượt đo đầu tiên đã thấy.

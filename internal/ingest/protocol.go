@@ -74,6 +74,9 @@ const (
 	kindAccepted
 	// kindSourceBusy: nguồn này giữ quá phần của nó.
 	kindSourceBusy
+	// kindOverQuota: nguồn gửi quá hạn mức byte mỗi giây của nó (ADR-0068). Khác kindSourceBusy: ở đây lỗi thuộc về
+	// nguồn, nên mọi giao thức trả 429, còn kindSourceBusy là Kafka chưa xác nhận kịp.
+	kindOverQuota
 	// kindNoToken, kindBadAuth, kindRejectedToken: thiếu header Authorization, header sai dạng, token lạ hay đã bị thu
 	// hồi (bản chụp còn mới).
 	kindNoToken
@@ -149,7 +152,8 @@ type outcome struct {
 	record    *int // bản ghi làm hỏng cả lô
 }
 
-// refused đặt câu trả lời từ chối lên out, giữ phần đã biết về lô, và chọn Retry-After cho loại cần nó.
+// refused đặt câu trả lời từ chối lên out, giữ phần đã biết về lô, và chọn Retry-After cho loại cần nó. Loại
+// kindOverQuota do người gọi đặt: chỉ thùng hạn mức biết còn phải chờ bao lâu.
 func (out outcome) refused(ref *refusal) outcome {
 	out.kind, out.detail, out.cause, out.record = ref.kind, ref.detail, ref.cause, ref.record
 	switch ref.kind {
@@ -161,7 +165,7 @@ func (out outcome) refused(ref *refusal) outcome {
 		var b [1]byte
 		_, _ = rand.Read(b[:]) // crypto/rand.Read không bao giờ trả lỗi (Go 1.24)
 		out.retry = int(b[0])%5 + 1
-	case kindAccepted, kindNoToken, kindBadAuth, kindRejectedToken, kindNotFound, kindMethodNotAllowed,
+	case kindAccepted, kindOverQuota, kindNoToken, kindBadAuth, kindRejectedToken, kindNotFound, kindMethodNotAllowed,
 		kindUnsupportedEncoding, kindBadBatchID, kindBodyTooLarge, kindTooManyRecords, kindEmptyBody, kindBadArray,
 		kindCorruptGzip, kindTimeout, kindUnreadable, kindUnsupportedType, kindTooManyValues, kindBadFormat, kindNoAck,
 		kindHealthy, kindUnhealthy:

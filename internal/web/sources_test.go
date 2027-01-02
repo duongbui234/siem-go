@@ -46,6 +46,7 @@ type fakeSources struct {
 func (f *fakeSources) Options(context.Context) (api.SourceOptions, error) {
 	return api.SourceOptions{
 		Parsers: []string{"sshd", "rfc5424"}, Classes: map[int]int{0: 30, 1: 365}, DefaultSilentAfter: 8 * time.Minute,
+		DefaultMaxBytesPerSecond: 2_000_000,
 	}, nil
 }
 
@@ -101,6 +102,9 @@ func (f *fakeSources) Update(_ context.Context, _ api.Caller, was, in api.Source
 	}
 	if in.SilentAfter != was.SilentAfter {
 		r.SilentAfter, changed = in.SilentAfter, append(changed, "silent="+in.SilentAfter.String())
+	}
+	if in.MaxBytesPerSecond != was.MaxBytesPerSecond {
+		r.MaxBytesPerSecond, changed = in.MaxBytesPerSecond, append(changed, fmt.Sprintf("limit=%d", in.MaxBytesPerSecond))
 	}
 	f.writes = append(f.writes, "update "+in.ID+" "+strings.Join(changed, " "))
 	return nil
@@ -202,7 +206,7 @@ func (f *fakeSources) WeakSources(context.Context) ([]string, error) {
 }
 
 // noSources là bàn làm việc nguồn cho những bài không nói về nguồn.
-func noSources() *api.SourceDesk { return api.NewSourceDesk(&fakeSources{}, nil, noDenials{}) }
+func noSources() *api.SourceDesk { return api.NewSourceDesk(&fakeSources{}, nil, 300, noDenials{}) }
 
 // sourceFixture là cổng có trang nguồn trên kho giả.
 type sourceFixture struct {
@@ -222,7 +226,7 @@ func newSources(t *testing.T, who auth.Principal, store *fakeSources, errs api.S
 		Dashboards: &fakeDashboards{}, Coverage: noCoverage(),
 		Auth: sessions, Alerts: &fakeAlerts{}, Triage: &fakeTriage{}, History: &fakeHistory{}, Searches: &fakeSearches{},
 		Rules: api.NewRuleDesk(&fakeRules{}, nil, f.denials), Exceptions: noExceptions(),
-		Sources: api.NewSourceDesk(store, errs, f.denials), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
+		Sources: api.NewSourceDesk(store, errs, 300, f.denials), Parsers: noParsers(), Health: noHealth(), People: noPeople(), Channels: noChannels(), Feeds: noFeeds(), Chain: noChain{},
 		InstallID: install, Metrics: prometheus.NewRegistry(), Log: log,
 	})
 	if err != nil {
@@ -240,7 +244,7 @@ func newSources(t *testing.T, who auth.Principal, store *fakeSources, errs api.S
 // sourceRecord dựng một nguồn đang có một token còn dùng, gửi lần cuối cách đây ago (âm là chưa gửi).
 func sourceRecord(id string, silent, ago time.Duration) api.SourceRecord {
 	r := api.SourceRecord{
-		ID: id, Parser: "sshd", Timezone: "UTC", SilentAfter: silent,
+		ID: id, Parser: "sshd", Timezone: "UTC", SilentAfter: silent, MaxBytesPerSecond: 2_000_000,
 		CreatedAt: time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC),
 		Identities: []api.SourceIdentity{
 			{Kind: "token", ID: "abcdef012345", CreatedAt: time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)},
@@ -277,12 +281,12 @@ func TestWeb_Source_TokenShownOnce(t *testing.T) {
 	t.Parallel()
 	f := newSources(t, admin(), &fakeSources{}, nil)
 	code, location, _, body := post(t, f.h, "/sources", url.Values{
-		"id": {"web-1"}, "parser": {"sshd"}, "timezone": {"Asia/Ho_Chi_Minh"}, "class": {"1"}, "silent_after": {"38h"},
+		"id": {"web-1"}, "parser": {"sshd"}, "timezone": {"Asia/Ho_Chi_Minh"}, "class": {"1"}, "silent_after": {"38h"}, "max_bytes_per_second": {"3000000"},
 	})
 	if code != http.StatusSeeOther || location != "/sources/web-1?created=1" {
 		t.Fatalf("tạo nguồn = %d %q %s", code, location, body)
 	}
-	want := []string{"create {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:38h0m0s NoMask:false}"}
+	want := []string{"create {ID:web-1 Parser:sshd Timezone:Asia/Ho_Chi_Minh StorageClass:1 SilentAfter:38h0m0s NoMask:false MaxBytesPerSecond:3000000}"}
 	if diff := cmp.Diff(want, f.store.writes); diff != "" {
 		t.Errorf("kho nhận (-muốn +có):\n%s", diff)
 	}
@@ -474,12 +478,12 @@ func TestWeb_Source_NoMask_T39(t *testing.T) {
 	t.Parallel()
 	f := newSources(t, admin(), &fakeSources{}, nil)
 	code, _, _, body := post(t, f.h, "/sources", url.Values{
-		"id": {"web-1"}, "parser": {"sshd"}, "timezone": {"UTC"}, "class": {"0"}, "no_mask": {"on"},
+		"id": {"web-1"}, "parser": {"sshd"}, "timezone": {"UTC"}, "class": {"0"}, "max_bytes_per_second": {"2000000"}, "no_mask": {"on"},
 	})
 	if code != http.StatusSeeOther {
 		t.Fatalf("tạo nguồn = %d %s", code, body)
 	}
-	want := []string{"create {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:0s NoMask:true}"}
+	want := []string{"create {ID:web-1 Parser:sshd Timezone:UTC StorageClass:0 SilentAfter:0s NoMask:true MaxBytesPerSecond:2000000}"}
 	if diff := cmp.Diff(want, f.store.writes); diff != "" {
 		t.Errorf("kho nhận (-muốn +có):\n%s", diff)
 	}
@@ -506,6 +510,50 @@ func TestWeb_Source_Skipped(t *testing.T) {
 	}
 	if _, _, body := page(t, f.h, "/sources/web-2"); !strings.Contains(body, "12 dòng bỏ, 340 dòng loại khi lấy mẫu") {
 		t.Errorf("trang không nói số dòng bỏ:\n%s", body)
+	}
+}
+
+// TestWeb_Source_Quota: trang nguồn nói hạn mức bằng đơn vị người đọc hiểu, ước ra sự kiện mỗi giây, nói số đó đếm ở đâu, và số
+// lần chạm; gói UDP đã mất thì tô đậm. Form tạo điền sẵn hạn mức của bản cài, form sửa điền số đang lưu.
+func TestWeb_Source_Quota(t *testing.T) {
+	t.Parallel()
+	quiet, noisy := sourceRecord("yen", 0, -1), sourceRecord("on", 0, -1)
+	noisy.MaxBytesPerSecond, noisy.QuotaHits, noisy.QuotaDropped = 2_500_000, 12_017, 240
+	f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{quiet, noisy}}, nil)
+	for id, want := range map[string]struct {
+		limit, hits, strong, input string
+	}{
+		"yen": {"2 MB mỗi giây, khoảng 6.700 sự kiện mỗi giây", "không lần nào", "", "2000000"},
+		"on":  {"2,5 MB mỗi giây, khoảng 8.300 sự kiện mỗi giây", "12.017 lần; 240 gói UDP đã mất", "12.017 lần; 240 gói UDP đã mất", "2500000"},
+	} {
+		_, tree, body := page(t, f.h, "/sources/"+id)
+		values := elements(tree, "dd")
+		for i, label := range elements(tree, "dt") {
+			switch strings.TrimSpace(text(label)) {
+			case "Hạn mức":
+				if got := text(values[i]); !strings.HasPrefix(got, want.limit) || !strings.Contains(got, "tổng của mọi bản ingest") {
+					t.Errorf("%s: hạn mức = %q, muốn %q và câu nói nó đếm ở đâu", id, got, want.limit)
+				}
+			case "Chạm hạn mức, 24 giờ":
+				bold := ""
+				for _, strong := range elements(values[i], "strong") {
+					bold += text(strong)
+				}
+				if got := text(values[i]); got != want.hits || bold != want.strong {
+					t.Errorf("%s: chạm hạn mức = %q, tô đậm %q; muốn %q, %q", id, got, bold, want.hits, want.strong)
+				}
+			}
+		}
+		if !strings.Contains(body, "<dt>Hạn mức</dt>") || !strings.Contains(body, "<dt>Chạm hạn mức, 24 giờ</dt>") {
+			t.Errorf("%s: trang thiếu dòng hạn mức:\n%s", id, body)
+		}
+		if got := attr(byName(t, tree, "input", "name", "max_bytes_per_second"), "value"); got != want.input {
+			t.Errorf("%s: ô hạn mức = %q, muốn %q", id, got, want.input)
+		}
+	}
+	_, tree, _ := page(t, f.h, "/sources")
+	if got := attr(byName(t, tree, "input", "name", "max_bytes_per_second"), "value"); got != "2000000" {
+		t.Errorf("ô hạn mức của form tạo = %q, muốn 2000000", got)
 	}
 }
 
@@ -541,8 +589,8 @@ func TestWeb_Source_Update(t *testing.T) {
 	t.Parallel()
 	f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{sourceRecord("web-1", 8*time.Minute, -1)}}, nil)
 	_, doc, _ := page(t, f.h, "/sources/web-1")
-	form := url.Values{"parser": {"sshd"}, "timezone": {"UTC"}, "class": {"0"}, "silent_after": {"8m"}}
-	for _, name := range []string{"was_parser", "was_timezone", "was_class", "was_silent_after"} {
+	form := url.Values{"parser": {"sshd"}, "timezone": {"UTC"}, "class": {"0"}, "silent_after": {"8m"}, "max_bytes_per_second": {"2000000"}}
+	for _, name := range []string{"was_parser", "was_timezone", "was_class", "was_silent_after", "was_max_bytes_per_second"} {
 		v := hiddenValue(t, doc, "/sources/web-1", name)
 		if len(v) != 1 {
 			t.Fatalf("ô ẩn %s = %v", name, v)
@@ -565,12 +613,13 @@ func TestWeb_Source_Update(t *testing.T) {
 	}
 
 	form.Set("silent_after", "")
+	form.Set("max_bytes_per_second", " 3000000 ")
 	form.Set("id", "khac") // ô id giả không trỏ việc sang nguồn khác
 	code, location, _, body := post(t, f.h, "/sources/web-1", form)
 	if code != http.StatusSeeOther || location != "/sources/web-1?saved=1" {
 		t.Fatalf("lưu = %d %q %s", code, location, body)
 	}
-	if diff := cmp.Diff([]string{"update web-1 silent=0s"}, f.store.writes); diff != "" {
+	if diff := cmp.Diff([]string{"update web-1 silent=0s limit=3000000"}, f.store.writes); diff != "" {
 		t.Errorf("kho nhận (-muốn +có):\n%s", diff)
 	}
 	if got := f.store.records[0].Parser; got != "rfc5424" {
@@ -583,26 +632,32 @@ func TestWeb_Source_Update(t *testing.T) {
 func TestWeb_Source_Create_Errors(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		id, class, silent string
-		code              int
-		say               string
+		id, class, silent, limit string // limit rỗng là 2000000
+		code                     int
+		say                      string
 	}{
 		"tên quá ngắn":          {id: "a", class: "0", code: http.StatusBadRequest, say: "want 2 to 32 characters"},
 		"trùng tên":             {id: "web-1", class: "0", code: http.StatusConflict, say: "already exists"},
 		"lớp không số":          {id: "web-2", class: "x", code: http.StatusBadRequest, say: "chọn một lớp thời hạn"},
 		"ngưỡng âm":             {id: "web-2", class: "0", silent: "-1m", code: http.StatusBadRequest, say: "ngưỡng im lặng viết như"},
+		"hạn mức không số":      {id: "web-2", class: "0", limit: "3 MB", code: http.StatusBadRequest, say: "hạn mức là một số nguyên"},
+		"hạn mức âm":            {id: "web-2", class: "0", limit: "-5", code: http.StatusBadRequest, say: "hạn mức là một số nguyên"},
 		"chữ có ký tự giấu mặt": {id: "web-2", class: "0", silent: "\u26a0\ufe0f 8m", code: http.StatusBadRequest, say: "ngưỡng im"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			if tc.limit == "" {
+				tc.limit = "2000000"
+			}
 			f := newSources(t, admin(), &fakeSources{records: []api.SourceRecord{sourceRecord("web-1", 0, -1)}}, nil)
 			code, _, doc, body := post(t, f.h, "/sources", url.Values{
 				"id": {tc.id}, "parser": {"sshd"}, "timezone": {"UTC"}, "class": {tc.class}, "silent_after": {tc.silent},
+				"max_bytes_per_second": {tc.limit},
 			})
 			if code != tc.code || !strings.Contains(body, tc.say) {
 				t.Fatalf("= %d, muốn %d và %q:\n%s", code, tc.code, tc.say, body)
 			}
-			for name, typed := range map[string]string{"id": tc.id, "silent_after": tc.silent} {
+			for name, typed := range map[string]string{"id": tc.id, "silent_after": tc.silent, "max_bytes_per_second": tc.limit} {
 				if got := attr(byName(t, doc, "input", "name", name), "value"); got != typed {
 					t.Errorf("ô %s = %q, muốn %q", name, got, typed)
 				}
@@ -667,7 +722,7 @@ func TestWeb_EvilStrings_T04_Sources(t *testing.T) {
 			wantInert(t, doc, plain, body)
 		}
 		// Chữ gõ vào ô, rồi bị từ chối: trả lại đúng trong ô, không thành thẻ hay thuộc tính.
-		form := url.Values{"id": {value}, "parser": {"sshd"}, "timezone": {value}, "class": {"x"}, "silent_after": {value}}
+		form := url.Values{"id": {value}, "parser": {"sshd"}, "timezone": {value}, "class": {"x"}, "silent_after": {value}, "max_bytes_per_second": {value}}
 		_, _, doc, _ := post(t, clean.h, "/sources", form)
 		for _, n := range elements(doc, "input") {
 			for _, a := range n.Attr {

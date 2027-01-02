@@ -59,6 +59,7 @@ Proxy phải cho thân yêu cầu ít nhất **4 MiB** (nginx: `client_max_body_
 | Tình huống | rsyslog | Vector | Fluent Bit | OTel Collector |
 |---|---|---|---|---|
 | siem-go hay Kafka dừng, trả 503 | giữ, gửi lại | giữ, gửi lại | giữ, gửi lại | giữ, gửi lại |
+| 429 (nguồn gửi quá hạn mức) | giữ, gửi lại | giữ, gửi lại | giữ, gửi lại | giữ, gửi lại |
 | 401, 403 (token sai) | giữ, gửi lại | giữ, gửi lại | **bỏ lô**, giữ bản ở `rejected/` | **bỏ lô** |
 | 413 (lô quá lớn) | lô vào `errorfile` | **bỏ lô** | **bỏ lô**, giữ bản ở `rejected/` | **bỏ lô** |
 | Khởi động lại lúc đang bị 503 | **vài dòng sang `errorfile`**, không tự gửi lại | giữ | giữ | giữ |
@@ -66,7 +67,9 @@ Proxy phải cho thân yêu cầu ít nhất **4 MiB** (nginx: `client_max_body_
 | Mất điện, treo cả máy | **mất được** phần hệ điều hành chưa ghi xuống đĩa | mất tới nửa giây dòng cuối | chưa thử | chưa thử |
 | Bộ đệm đĩa đầy | ngừng đọc tệp (2 GB) | ngừng đọc tệp (1 GiB) | **bỏ phần cũ nhất** (2 GB, theo tài liệu của Fluent Bit) | ngừng đọc tệp; không có trần theo byte |
 
-Ba hàng đầu đo ngày 29/12/2026 (401, 403, 413 bằng máy chủ giả, [LLD 10](../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.0; `errorfile` khi gặp 413 của rsyslog chưa thử). Hai hàng khởi động lại và `kill -9`: ba cột phải cũng từ mục 3.0, cột rsyslog đo lại với mẫu như trong repo (SIGTERM sáu lượt, mỗi lượt 20.000 dòng, còn 2 tới 3 dòng không tới; `kill -9` mất 0). Hàng mất điện và hàng bộ đệm đầy chưa thử. Collector ngừng đọc tệp lâu mà log bị xoay vòng và xoá thì phần chưa đọc mất.
+Hàng 429 đọc từ mã nguồn của bốn bên gửi ngày 02/01/2027, **chưa thử bằng bên gửi thật**; hạn mức mặc định là 2 MB mỗi giây cho mỗi nguồn, nâng bằng `siemctl source limit`. Ba hàng 503, 401, 413 đo ngày 29/12/2026 (401, 403, 413 bằng máy chủ giả, [LLD 10](../../docs/thiet-ke/10-dang-nhap-va-cua-nhan.md) mục 3.0; `errorfile` khi gặp 413 của rsyslog chưa thử). Hai hàng khởi động lại và `kill -9`: ba cột phải cũng từ mục 3.0, cột rsyslog đo lại với mẫu như trong repo (SIGTERM sáu lượt, mỗi lượt 20.000 dòng, còn 2 tới 3 dòng không tới; `kill -9` mất 0). Hàng mất điện và hàng bộ đệm đầy chưa thử. Collector ngừng đọc tệp lâu mà log bị xoay vòng và xoá thì phần chưa đọc mất.
+
+**Gửi HEC bằng Fluent Bit (đầu ra `splunk`) thì cần bản 3.2 trở lên:** 3.0 và 3.1 coi mọi mã 4xx là hỏng hẳn, nên gặp 429 là bỏ lô. Mẫu ở đây gửi OTLP (đầu ra `opentelemetry`) nên không dính.
 
 ### rsyslog: vì sao mẫu đặt `maxSubmitAtOnce="1"` và tắt `fsync`
 

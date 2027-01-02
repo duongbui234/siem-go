@@ -360,6 +360,7 @@ type hecShape struct {
 var hecReplies = map[refusalKind]hecShape{
 	kindUnavailable:         {http.StatusServiceUnavailable, 9, "Server is busy"},
 	kindSourceBusy:          {http.StatusServiceUnavailable, 9, "Server is busy"},
+	kindOverQuota:           {http.StatusTooManyRequests, 9, "Source is over its quota"},
 	kindTimeout:             {http.StatusServiceUnavailable, 9, "Server is busy"},
 	kindAccepted:            {http.StatusOK, 0, "Success"},
 	kindNoToken:             {http.StatusUnauthorized, 2, "Token is required"},

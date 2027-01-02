@@ -252,7 +252,10 @@ func TestQueue_StopsBothWriters_INV01(t *testing.T) {
 	t.Parallel()
 	db := testkit.MigratedPostgres(t)
 	identity := testkit.InstallPostgres(t, db)
-	seedSource(t, db, web01)
+	// Bài gửi hết tốc lực để làm đầy hàng đợi, nên nguồn của nó khai hạn mức cao nhất: không thì cửa trả 429 trước.
+	loud := web01
+	loud.MaxBytesPerSecond = source.MaxBytesPerSecond
+	seedSource(t, db, loud)
 	token := seedToken(t, db, "web-01")
 	names := kafkax.NewNames(testkit.Name(t, "full") + "-")
 	limits := map[string]int64{}

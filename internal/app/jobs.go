@@ -247,7 +247,8 @@ func newJobs(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	background = append(background, duplicates, export, publish, seen, firstSeen.Job(), feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)))
+	background = append(background, duplicates, export, publish, seen, firstSeen.Job(), feedDownloadJob(downloader), monitor.UDPJob(udpTotals(classes)),
+		monitor.QuotaJob(quotaRecent(classes)))
 	if archiving {
 		arc, err := s.newArchiver(d, events, pool)
 		if err != nil {
@@ -439,6 +440,21 @@ func udpTotals(store *source.Store) func(context.Context, time.Time, time.Time) 
 		out := make([]monitor.UDPSeen, len(totals))
 		for i, t := range totals {
 			out[i] = monitor.UDPSeen(t)
+		}
+		return out, nil
+	}
+}
+
+// quotaRecent đọc siem.quota_hits cho việc canh nguồn gửi quá hạn mức, cùng lý do đặt ở đây như udpTotals.
+func quotaRecent(store *source.Store) func(context.Context, time.Duration) ([]monitor.QuotaSeen, error) {
+	return func(ctx context.Context, within time.Duration) ([]monitor.QuotaSeen, error) {
+		recent, err := store.RecentQuotaHits(ctx, within)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]monitor.QuotaSeen, len(recent))
+		for i, r := range recent {
+			out[i] = monitor.QuotaSeen(r)
 		}
 		return out, nil
 	}

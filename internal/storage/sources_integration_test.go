@@ -25,6 +25,8 @@ func TestLastReceived(t *testing.T) {
 	// Ba sự kiện đọc được có lớp, nhận trước hai dòng cuối để không đổi "gửi lần cuối". Mọi dòng do put chèn thì
 	// class_uid bằng 0, tức "chưa có lớp" khi parse_error rỗng.
 	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, ingest_time, class_uid) SELECT 'bastion', now64(3), now64(3) - INTERVAL 5 MINUTE, now() + 864000, now64(3) - INTERVAL 4 MINUTE, 3002 FROM numbers(3)")
+	// Một dòng biết cỡ gốc 400 byte, một dòng 200; mọi dòng khác ghi 0, tức không biết, và không được kéo trung bình xuống.
+	testkit.ClickHouseExec(t, "INSERT INTO "+db+".events (source_id, time, received_at, expires_at, ingest_time, class_uid, original_size) SELECT 'bastion', now64(3), now64(3) - INTERVAL 5 MINUTE, now() + 864000, now64(3) - INTERVAL 4 MINUTE, 3002, 200 * (number + 1) FROM numbers(2)")
 	put("bastion", "5 MINUTE", "4 MINUTE", "", "2")
 	put("bastion", "1 MINUTE", "30 SECOND", "syntax", "1")
 	put("tre", "3 HOUR", "1 MINUTE", "too_big", "1")
@@ -50,7 +52,7 @@ func TestLastReceived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]storage.SourceErrors{"bastion": {Events: 6, Broken: 1, NoClass: 2, Kind: "syntax"}, "tre": {Events: 3, Broken: 3, Kind: "syntax"}}
+	want := map[string]storage.SourceErrors{"bastion": {Events: 8, Broken: 1, NoClass: 2, Kind: "syntax", LineBytes: 300}, "tre": {Events: 3, Broken: 3, Kind: "syntax"}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("SourceErrors (-muốn +được):\n%s", diff)
 	}

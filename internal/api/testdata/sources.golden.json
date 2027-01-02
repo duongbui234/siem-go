@@ -19,7 +19,11 @@
       "batches_7d": 5,
       "unnamed_batches_7d": 2,
       "dropped_lines_7d": 0,
-      "sampled_out_lines_7d": 0
+      "sampled_out_lines_7d": 0,
+      "max_bytes_per_second": 3000000,
+      "approx_eps": 10000,
+      "quota_hits_24h": 17,
+      "quota_dropped_24h": 240
     },
     {
       "id": "web-1",
@@ -32,7 +36,11 @@
       "batches_7d": 0,
       "unnamed_batches_7d": 0,
       "dropped_lines_7d": 0,
-      "sampled_out_lines_7d": 0
+      "sampled_out_lines_7d": 0,
+      "max_bytes_per_second": 2000000,
+      "approx_eps": 6700,
+      "quota_hits_24h": 0,
+      "quota_dropped_24h": 0
     }
   ]
 }

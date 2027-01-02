@@ -337,8 +337,8 @@ run: build lab-certs ## Chạy siem-go -target=all với lab (cần `make lab-up
 # Bốn bài đi qua cửa người dùng gọi (tag e2e), trên lab đang chạy. Lab chưa dựng thì bài tự in
 # "KHÔNG CHẠY" và thoát lỗi. E2E_DOWNTIME=10m dừng mỗi hệ 10 phút như lượt đêm (mặc định 1 phút).
 .PHONY: e2e
-e2e: ## Bốn bài qua HTTP và REST, bảng tra trên bản cài thật, dừng từng kho, /metrics khi Kafka chết, và quét đầu ra tìm bí mật (cần `make lab-up`)
-	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate|MetricsWhileKafkaDown|Lookup)|TestOutputs_|TestScanner_)' ./internal/e2e/
+e2e: ## Bốn bài qua HTTP và REST, bảng tra trên bản cài thật, dừng từng kho, bật lại ingest khi PostgreSQL chết, /metrics khi Kafka chết, và quét đầu ra tìm bí mật (cần `make lab-up`)
+	$(GO) test -race -count=1 -tags integration,e2e -timeout 45m -run '^(TestE2E_(BruteForce|ClickHouseDown|PostgresDown|KafkaStartsLate|MetricsWhileKafkaDown|Lookup|RestartIngest)|TestOutputs_|TestScanner_)' ./internal/e2e/
 
 # Bốn collector thật gửi qua đúng tệp mẫu ở deploy/collectors, Kafka của bản cài bị cắt 5 phút (bài thoát 8, ticket
 # 59). Khoảng 8 phút, nên tách khỏi `make e2e` và có job CI riêng. E2E_COLLECTORS_DOWNTIME=30s cho vòng sửa mẫu.

@@ -83,6 +83,7 @@ type problemShape struct {
 var lineProblems = map[refusalKind]problemShape{
 	kindUnavailable:      {http.StatusServiceUnavailable, contract.ProblemUnavailable, "Cannot accept logs right now"},
 	kindSourceBusy:       {http.StatusTooManyRequests, contract.ProblemSourceBusy, "Source is sending too fast"},
+	kindOverQuota:        {http.StatusTooManyRequests, contract.ProblemOverQuota, "Too Many Requests"},
 	kindNoToken:          {http.StatusUnauthorized, contract.ProblemUnauthenticated, "A valid Authorization: Bearer token is required"},
 	kindBadAuth:          {http.StatusUnauthorized, contract.ProblemUnauthenticated, "A valid Authorization: Bearer token is required"},
 	kindRejectedToken:    {http.StatusUnauthorized, contract.ProblemUnauthenticated, "A valid Authorization: Bearer token is required"},

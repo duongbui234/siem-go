@@ -85,6 +85,7 @@ const (
 var otlpReplies = map[refusalKind]otlpShape{
 	kindUnavailable:         {http.StatusServiceUnavailable, grpcUnavailable, "cannot accept logs right now"},
 	kindSourceBusy:          {http.StatusServiceUnavailable, grpcUnavailable, "source is sending too fast"},
+	kindOverQuota:           {http.StatusTooManyRequests, grpcResourceExhausted, "source is over its quota"},
 	kindNoToken:             {http.StatusUnauthorized, grpcUnauthenticated, "a valid Authorization: Bearer token is required"},
 	kindBadAuth:             {http.StatusUnauthorized, grpcUnauthenticated, "a valid Authorization: Bearer token is required"},
 	kindRejectedToken:       {http.StatusUnauthorized, grpcUnauthenticated, "a valid Authorization: Bearer token is required"},

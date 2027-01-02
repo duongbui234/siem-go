@@ -33,4 +33,5 @@ const (
 	ProblemTooManyRecords      = "urn:siem:problem:too-many-records"
 	ProblemUnsupportedEncoding = "urn:siem:problem:unsupported-encoding"
 	ProblemSourceBusy          = "urn:siem:problem:source-busy"
+	ProblemOverQuota           = "urn:siem:problem:over-quota" // 429: nguồn gửi quá hạn mức byte mỗi giây của nó (ADR-0068)
 )

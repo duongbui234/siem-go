@@ -189,3 +189,29 @@ func TestSourceDirectory_Loaded_INV15(t *testing.T) {
 		})
 	}
 }
+
+// TestSourceDirectory_ByteLimit_INV15: cửa nhận lấy hạn mức từ bản chụp đang giữ, kể cả khi nó rất cũ vì PostgreSQL chết; chưa
+// có bản chụp hay nguồn vừa bị xoá thì trả 0, số mà cửa nhận hiểu là hạn mức có sẵn. Công tắc đóng êm đi cùng đường đó.
+func TestSourceDirectory_ByteLimit_INV15(t *testing.T) {
+	t.Parallel()
+	table := &source.Table{Sources: map[string]source.Source{
+		"on": {ID: "on", MaxBytesPerSecond: 5_000_000, NoRecycle: true}, "cu": {ID: "cu"},
+	}}
+	for _, tt := range []struct {
+		name, id string
+		held     heldTable
+		limit    int64
+		recycle  bool
+	}{
+		{name: "đã khai", id: "on", held: heldTable{table, 0}, limit: 5_000_000},
+		{name: "đã khai, bản chụp rất cũ", id: "on", held: heldTable{table, 24 * time.Hour}, limit: 5_000_000},
+		{name: "bản chụp của bản cũ", id: "cu", held: heldTable{table, 0}, limit: source.DefaultMaxBytesPerSecond, recycle: true},
+		{name: "nguồn đã xoá", id: "khac", held: heldTable{table, 0}, recycle: true},
+		{name: "chưa có bản chụp", id: "on", recycle: true},
+	} {
+		d := &sourceDirectory{sources: tt.held}
+		if limit, recycle := d.ByteLimit(tt.id), d.Recycle(tt.id); limit != tt.limit || recycle != tt.recycle {
+			t.Errorf("%s: hạn mức %d, đóng êm %v; muốn %d, %v", tt.name, limit, recycle, tt.limit, tt.recycle)
+		}
+	}
+}

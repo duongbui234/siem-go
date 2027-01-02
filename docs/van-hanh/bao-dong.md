@@ -25,6 +25,7 @@ Bảng khớp với mã nhờ `TestAlarms_EveryOneCanFire`: thêm một báo đ�
 | `raw-dlq` | Gấp, tự đóng sau 24 giờ | Có dòng log vào `ingest.raw.dlq` thay vì vào kho: parser panic, hay bản ghi không đọc được. Dòng đó không tìm được và không luật nào thấy | Log của `normalizer` nói lý do. Do một parser người dùng thì sửa bằng `siemctl parser update`. Dòng gốc còn nguyên trong topic tới hết hạn giữ của nó | Mới chỉ bài diễn tập làm được: ghi một bản ghi rác vào `ingest.raw` |
 | `parser:` | Gấp | Một parser đã thêm không biên dịch được với bản siem-go đang chạy. `normalizer` giữ bản biên dịch được gần nhất, không có thì dòng của nó vào kho dạng Base Event | Câu báo nói dòng nào sai. `siemctl parser show <tên>`, sửa, rồi `siemctl parser update` | Mới chỉ bài diễn tập làm được: ghi một tệp hỏng vào PostgreSQL |
 | `udp-loss:` | Gấp | Một bản ingest mất từ 0,1% số gói syslog UDP đã tới socket trong 5 phút, ở tải từ 1.000 gói mỗi giây. Gói mất không gửi lại được | Câu báo tách hai số. "Nhân bỏ": bộ đệm nhận đầy, xem cảnh báo `udp receive buffer` lúc khởi động và nới `net.core.rmem_max`, hay máy quá bận. "Không vào được hàng đợi": Kafka chậm hay đầy, xem như `queue-filling:`. Gói mất trên mạng trước khi tới máy không đếm được. Cần không mất thì chuyển thiết bị sang syslog TCP hay TLS | Mở `ingest.syslog_udp_addr`, khai địa chỉ máy gửi, hạ `ingest.queue_bytes` còn 4096, rồi gửi khoảng 2.000 gói mỗi giây trong bảy phút (kịch bản `mat-goi-udp`) |
+| `quota:` | Nhẹ; gấp khi có gói syslog UDP đã bị bỏ | Một nguồn gửi quá hạn mức byte mỗi giây của nó trong 10 phút vừa qua. Gửi HTTP thì nhận 429 kèm `Retry-After`. Các nguồn khác không bị ảnh hưởng. Hết chạm 10 phút thì tự đóng; hai đợt cách nhau ngắn hơn là một sự cố | Lượng log đó bình thường thì nâng hạn mức: `siemctl source limit <nguồn> <byte mỗi giây>`, hay ô "Hạn mức" ở trang nguồn; có hiệu lực trong 10 giây. Không bình thường thì xem máy đó đang ghi gì, hay token có bị lộ không. Bộ gửi có hàng đợi đầy thì tự nó bỏ log: xem log của bộ gửi | `siemctl source limit <nguồn> 100000`, rồi gửi liền vài lô 2 MB (kịch bản `qua-han-muc`) |
 
 ## Kho có đủ không
 
@@ -155,6 +156,8 @@ Rồi. Ngày 27/12/2026, bài thoát 7 của [giai đoạn 2](../ke-hoach/giai-d
 `field-seen-full` thêm ngày 30/12/2026 (ticket 46 của 3B) và **chưa có thư thật**: chỉ kịch bản `bang-truong-day` chạy với máy nhận giả, tin đi sau 5 phút 35 giây kể từ lúc bài bắt đầu chờ (chờ lượt thứ hai của việc `field-seen`).
 
 `first-seen-full` và `first-seen-stalled` thêm ngày 31/12/2026 (ticket 54 của 3B) và **chưa có thư thật**: hai kịch bản `bang-lan-dau-day`, `lan-dau-thay-dung` chỉ chạy với máy nhận giả, tin đi sau 25 giây và 15 phút kể từ lúc bài bắt đầu chờ.
+
+`quota:` thêm ngày 02/01/2027 (ticket 08 của 3C) và **chưa có thư thật**: chỉ kịch bản `qua-han-muc` chạy với máy nhận giả, tin đi sau 35 giây kể từ lúc bài bắt đầu chờ. Mới thử mức nhẹ, bằng lô HTTP; mức gấp vì mất gói UDP chờ ticket 09.
 
 Điều các lượt đó **chưa** chứng minh:
 

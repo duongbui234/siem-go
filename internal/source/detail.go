@@ -33,6 +33,7 @@ func CreateDetail(src Source) map[string]any {
 	return map[string]any{
 		"parser": src.Parser, "timezone": src.Timezone, "storage_class": src.StorageClass,
 		"silent_after": silentText(src.SilentAfter), "mask_secrets": !src.NoMask,
+		"max_bytes_per_second": src.ByteLimit(), "syslog_recycle": !src.NoRecycle,
 	}
 }
 
@@ -53,6 +54,12 @@ func ChangeDetail(c Change) map[string]any {
 	}
 	if c.Mask != nil {
 		detail["mask_secrets"] = *c.Mask
+	}
+	if c.MaxBytesPerSecond != nil {
+		detail["max_bytes_per_second"] = *c.MaxBytesPerSecond
+	}
+	if c.Recycle != nil {
+		detail["syslog_recycle"] = *c.Recycle
 	}
 	return detail
 }

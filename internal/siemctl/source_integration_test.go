@@ -51,14 +51,14 @@ func listSources(t *testing.T, env []string) []string {
 		t.Fatalf("source list: %v\n%s", err, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	if got := strings.Fields(lines[0]); !cmp.Equal(got, []string{"SOURCE", "PARSER", "TIMEZONE", "CLASS", "CREATED", "MASK"}) {
+	if got := strings.Fields(lines[0]); !cmp.Equal(got, []string{"SOURCE", "PARSER", "TIMEZONE", "CLASS", "CREATED", "MASK", "LIMIT"}) {
 		t.Fatalf("dòng tiêu đề = %q", lines[0])
 	}
 	var rows []string
 	for _, l := range lines[1:] {
 		f := strings.Fields(l)
-		if len(f) != 6 {
-			t.Fatalf("dòng %q không đủ sáu cột", l)
+		if len(f) != 7 {
+			t.Fatalf("dòng %q không đủ bảy cột", l)
 		}
 		rows = append(rows, strings.Join(f[:4], " "))
 	}
@@ -261,7 +261,7 @@ func TestSourceMask_Flag_T39(t *testing.T) {
 			t.Fatalf("source list: %v\n%s", err, stderr)
 		}
 		f := strings.Fields(strings.Split(out, "\n")[1])
-		return f[len(f)-1]
+		return f[5]
 	}
 	for _, tt := range []struct {
 		args []string
@@ -276,6 +276,65 @@ func TestSourceMask_Flag_T39(t *testing.T) {
 		if got := column(tt.args...); got != tt.want {
 			t.Errorf("sau source %v: cột MASK = %q, muốn %q", tt.args, got, tt.want)
 		}
+	}
+}
+
+// TestSourceLimit: nguồn mới có 2 MB mỗi giây; `source limit` đổi được nó, nói khi nào có hiệu lực, và để lại đúng một dòng
+// kiểm toán dù gõ hai lần; số không dùng được là mã thoát 2 và không đổi gì.
+func TestSourceLimit(t *testing.T) {
+	t.Parallel()
+	pg := testkit.MigratedPostgres(t)
+	env := sourceEnv(pg)
+	if _, stderr, err := ctl(t, env, "source", "create", "fw-1", "-parser", "sshd"); err != nil {
+		t.Fatalf("source create: %v\n%s", err, stderr)
+	}
+	// limit đọc cột LIMIT của nguồn duy nhất.
+	limit := func() string {
+		t.Helper()
+		out, stderr, err := ctl(t, env, "source", "list")
+		if err != nil {
+			t.Fatalf("source list: %v\n%s", err, stderr)
+		}
+		return strings.Fields(strings.Split(out, "\n")[1])[6]
+	}
+	if got := limit(); got != "2000000" {
+		t.Errorf("hạn mức của nguồn mới = %s, muốn 2000000", got)
+	}
+	for _, want := range []string{"source fw-1: limit 3000000 bytes per second, in effect within 10 seconds\n", "source fw-1 unchanged\n"} {
+		stdout, stderr, err := ctl(t, env, "source", "limit", "fw-1", "3000000")
+		if err != nil || stdout != "" || stderr != want {
+			t.Errorf("source limit: %v, stdout %q, stderr %q; muốn %q", err, stdout, stderr, want)
+		}
+	}
+	if got := limit(); got != "3000000" {
+		t.Errorf("hạn mức sau khi đổi = %s, muốn 3000000", got)
+	}
+
+	for _, tt := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"fw-1", "99999"}, 2, "want 100000 to 1000000000"},
+		{[]string{"fw-1", "1000000001"}, 2, "want 100000 to 1000000000"},
+		{[]string{"fw-1", "-1"}, 2, "want 100000 to 1000000000"},
+		{[]string{"fw-1", "3MB"}, 2, "whole number of bytes per second"},
+		{[]string{"fw-1", "3000000.5"}, 2, "whole number of bytes per second"},
+		{[]string{"fw-1"}, 2, "needs a source name"},
+		{[]string{"fw-1", "3000000", "4000000"}, 2, "needs a source name"},
+		{[]string{"khong-co", "3000000"}, 1, "unknown source"},
+	} {
+		_, _, err := ctl(t, env, append([]string{"source", "limit"}, tt.args...)...)
+		if siemctl.ExitCode(err) != tt.code || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("source limit %v = %v, muốn mã %d chứa %q", tt.args, err, tt.code, tt.want)
+		}
+	}
+	var lines int
+	var detail string
+	err := connectPostgres(t, pg).QueryRow(t.Context(),
+		"SELECT count(*), coalesce(max(detail::text), '') FROM siem.audit_log WHERE action = 'source.update' AND object = 'fw-1' AND result = 'ok'").Scan(&lines, &detail)
+	if err != nil || lines != 1 || strings.ReplaceAll(detail, " ", "") != `{"max_bytes_per_second":3000000}` {
+		t.Errorf("kiểm toán = %d dòng, %s (%v); muốn một dòng mang hạn mức mới", lines, detail, err)
 	}
 }
 

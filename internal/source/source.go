@@ -43,7 +43,7 @@ var (
 	// ErrCommitUnknown là pgdb.ErrCommitUnknown: không biết COMMIT đã xong chưa.
 	ErrCommitUnknown = pgdb.ErrCommitUnknown
 
-	// Năm lỗi dưới là giá trị người gọi đưa vào bị từ chối, và khi đó chưa có gì được ghi.
+	// Các lỗi dưới là giá trị người gọi đưa vào bị từ chối, và khi đó chưa có gì được ghi.
 
 	// ErrBadName: tên nguồn sai dạng hoặc là tên dành riêng.
 	ErrBadName = errors.New("bad source name")
@@ -55,6 +55,8 @@ var (
 	ErrUnknownClass = errors.New("storage class not declared")
 	// ErrBadSilence: ngưỡng im lặng ngắn hơn MinSilentAfter.
 	ErrBadSilence = errors.New("silence threshold too short")
+	// ErrBadLimit: hạn mức byte mỗi giây ngoài khoảng MinBytesPerSecond tới MaxBytesPerSecond.
+	ErrBadLimit = errors.New("byte limit out of range")
 	// ErrBadID: mã danh tính sai dạng.
 	ErrBadID = errors.New("bad identity id")
 )
@@ -72,6 +74,28 @@ type Source struct {
 	// SilentAfter là ngưỡng im lặng: quá ngần ấy không có log nào thì là một sự cố. nil là không canh, và là giá trị zero, nên người tạo nguồn phải nói ra
 	// DefaultSilentAfter. Không vào bản chụp trên đĩa: chỉ jobs cần nó, và jobs đọc thẳng PostgreSQL.
 	SilentAfter *time.Duration `json:"-"`
+	// MaxBytesPerSecond là hạn mức byte mỗi giây sau giải nén (ADR-0068). 0 là chưa biết: bản chụp ghi bởi bản cũ chưa có
+	// cột này, hay người tạo nguồn không nói gì. Đọc qua ByteLimit, không đọc thẳng.
+	MaxBytesPerSecond int64 `json:"max_bytes_per_second,omitempty"`
+	// NoRecycle: không đóng êm kết nối syslog của nguồn khi tới tuổi (LLD 15c). Viết ngược để giá trị zero là có đóng, như
+	// NoMask.
+	NoRecycle bool `json:"no_recycle,omitempty"`
+}
+
+// Ba số của hạn mức một nguồn, byte mỗi giây; cùng số với ràng buộc và giá trị mặc định của migration 00062.
+const (
+	DefaultMaxBytesPerSecond = 2_000_000
+	MinBytesPerSecond        = 100_000
+	MaxBytesPerSecond        = 1_000_000_000
+)
+
+// ByteLimit trả hạn mức của nguồn, byte mỗi giây. Thiếu số, hay số không dương, thành DefaultMaxBytesPerSecond: không cấm
+// nguồn, cũng không để nó gửi vô hạn.
+func (s Source) ByteLimit() int64 {
+	if s.MaxBytesPerSecond <= 0 {
+		return DefaultMaxBytesPerSecond
+	}
+	return s.MaxBytesPerSecond
 }
 
 // Hai số của ngưỡng im lặng. Mặc định tám phút: cộng nhịp hỏi và lúc gửi tin thì vẫn dưới mười phút (NFR-27).
@@ -88,7 +112,9 @@ type Change struct {
 	StorageClass *int
 	Mask         *bool // che bí mật trước khi lưu
 	// SilentAfter có ba trạng thái: nil là giữ nguyên, trỏ tới nil là thôi canh, trỏ tới một số là ngưỡng mới.
-	SilentAfter **time.Duration
+	SilentAfter       **time.Duration
+	MaxBytesPerSecond *int64 // hạn mức, byte mỗi giây
+	Recycle           *bool  // đóng êm kết nối syslog khi tới tuổi
 }
 
 // DB là phần của *pgx.Conn và *pgxpool.Pool mà Store dùng: siemctl đưa một kết nối, tiến trình đưa
@@ -116,7 +142,7 @@ func NewStore(db DB, parsers []string) *Store {
 const Smoke = "smoke"
 
 // CreateSource tạo một nguồn; CreatedAt do PostgreSQL điền, giá trị người gọi đưa bị bỏ qua. Lỗi:
-// ErrExists, ErrTooMany, và bốn lỗi giá trị bị từ chối. Tên Smoke bị từ chối ở đây chứ không ở ràng buộc của bảng, vì EnsureSmoke tạo nó.
+// ErrExists, ErrTooMany, và các lỗi giá trị bị từ chối. MaxBytesPerSecond bằng 0 là hạn mức có sẵn. Tên Smoke bị từ chối ở đây chứ không ở ràng buộc của bảng, vì EnsureSmoke tạo nó.
 func (s *Store) CreateSource(ctx context.Context, src Source) error {
 	if src.ID == Smoke {
 		return fmt.Errorf("create source %q: %w", src.ID, errReserved)
@@ -136,7 +162,11 @@ func (s *Store) EnsureSmoke(ctx context.Context, parser string) error {
 
 // createSource là thân chung của CreateSource và EnsureSmoke.
 func (s *Store) createSource(ctx context.Context, src Source) error {
-	if err := s.check(&src.Timezone, &src.StorageClass); err != nil {
+	limit := src.MaxBytesPerSecond
+	if limit == 0 {
+		limit = DefaultMaxBytesPerSecond
+	}
+	if err := s.check(&src.Timezone, &src.StorageClass, &limit); err != nil {
 		return fmt.Errorf("create source %q: %w", src.ID, err)
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
@@ -152,9 +182,10 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 			return err
 		}
 		_, err := tx.Exec(ctx,
-			`INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after, mask_secrets)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			src.ID, src.Parser, src.Timezone, src.StorageClass, src.SilentAfter, !src.NoMask)
+			`INSERT INTO siem.sources (source_id, parser, timezone, storage_class, silent_after, mask_secrets,
+				max_bytes_per_second, syslog_recycle)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			src.ID, src.Parser, src.Timezone, src.StorageClass, src.SilentAfter, !src.NoMask, limit, !src.NoRecycle)
 		return err
 	})
 	if err != nil {
@@ -164,10 +195,10 @@ func (s *Store) createSource(ctx context.Context, src Source) error {
 }
 
 // UpdateSource sửa các trường khác nil của c trên nguồn id. Lỗi: ErrUnchanged (mọi trường đã đúng như vậy),
-// ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass, ErrBadSilence; khi có lỗi thì không trường nào
-// đổi.
+// ErrUnknownSource, ErrUnknownParser, ErrBadTimezone, ErrUnknownClass, ErrBadSilence, ErrBadLimit; khi có lỗi thì
+// không trường nào đổi.
 func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
-	if err := s.check(c.Timezone, c.StorageClass); err != nil {
+	if err := s.check(c.Timezone, c.StorageClass, c.MaxBytesPerSecond); err != nil {
 		return fmt.Errorf("update source %q: %w", id, err)
 	}
 	err := s.write(ctx, func(tx pgx.Tx) error {
@@ -184,12 +215,15 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 				timezone = coalesce($3, timezone),
 				storage_class = coalesce($4, storage_class),
 				silent_after = CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END,
-				mask_secrets = coalesce($7, mask_secrets)
+				mask_secrets = coalesce($7, mask_secrets),
+				max_bytes_per_second = coalesce($8, max_bytes_per_second),
+				syslog_recycle = coalesce($9, syslog_recycle)
 			WHERE source_id = $1
-			  AND (parser, timezone, storage_class, silent_after, mask_secrets) IS DISTINCT FROM (coalesce($2, parser),
+			  AND (parser, timezone, storage_class, silent_after, mask_secrets, max_bytes_per_second, syslog_recycle) IS DISTINCT FROM (coalesce($2, parser),
 				coalesce($3, timezone), coalesce($4, storage_class),
-				CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END, coalesce($7, mask_secrets))`,
-			id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent, c.Mask)
+				CASE WHEN $5::boolean THEN $6::interval ELSE silent_after END, coalesce($7, mask_secrets),
+				coalesce($8, max_bytes_per_second), coalesce($9, syslog_recycle))`,
+			id, c.Parser, c.Timezone, c.StorageClass, c.SilentAfter != nil, silent, c.Mask, c.MaxBytesPerSecond, c.Recycle)
 		if err != nil {
 			return err
 		}
@@ -215,7 +249,8 @@ func (s *Store) UpdateSource(ctx context.Context, id string, c Change) error {
 // Sources trả mọi nguồn, xếp theo tên.
 func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 	rows, err := s.db.Query(ctx,
-		`SELECT source_id, parser, timezone, storage_class, created_at, silent_after, NOT mask_secrets
+		`SELECT source_id, parser, timezone, storage_class, created_at, silent_after, NOT mask_secrets,
+			max_bytes_per_second, NOT syslog_recycle
 		FROM siem.sources ORDER BY source_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
@@ -223,7 +258,8 @@ func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 	// CollectRows đóng rows và trả cả lỗi xảy ra giữa chừng khi đọc.
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Source, error) {
 		var src Source
-		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.SilentAfter, &src.NoMask)
+		err := row.Scan(&src.ID, &src.Parser, &src.Timezone, &src.StorageClass, &src.CreatedAt, &src.SilentAfter, &src.NoMask,
+			&src.MaxBytesPerSecond, &src.NoRecycle)
 		return src, err
 	})
 	if err != nil {
@@ -280,8 +316,8 @@ func (s *Store) checkParser(ctx context.Context, tx pgx.Tx, parser *string) erro
 }
 
 // check từ chối giá trị mà bảng không tự chặn được, trước khi mở giao dịch: múi giờ lạ, lớp ngoài 0 tới 7 (để giá trị
-// quá lớn không thành lỗi mã hoá khó hiểu). Trường nil là không sửa.
-func (s *Store) check(timezone *string, class *int) error {
+// quá lớn không thành lỗi mã hoá khó hiểu), hạn mức ngoài khoảng (để câu lỗi nói được khoảng đúng). Trường nil là không sửa.
+func (s *Store) check(timezone *string, class *int, limit *int64) error {
 	if timezone != nil {
 		// time.LoadLocation nhận "" là UTC, còn "Local" và "localtime" là múi giờ của máy đang chạy:
 		// máy gõ lệnh và máy đọc log hiểu khác nhau, nên cả ba bị từ chối.
@@ -291,6 +327,9 @@ func (s *Store) check(timezone *string, class *int) error {
 	}
 	if class != nil && (*class < 0 || *class > 7) {
 		return fmt.Errorf("%w: %d", ErrUnknownClass, *class)
+	}
+	if limit != nil && (*limit < MinBytesPerSecond || *limit > MaxBytesPerSecond) {
+		return errLimitRange
 	}
 	return nil
 }
@@ -324,6 +363,9 @@ func (s *Store) transact(ctx context.Context, fn func(pgx.Tx) error) error {
 var errReserved = fmt.Errorf("%w: want 2 to 32 characters of a-z, 0-9 and -, starting with a letter; "+
 	"audit, findings and smoke are reserved", ErrBadName)
 
+// errLimitRange là ErrBadLimit kèm khoảng được nhận.
+var errLimitRange = fmt.Errorf("%w: want %d to %d bytes per second", ErrBadLimit, MinBytesPerSecond, MaxBytesPerSecond)
+
 // constraintError đổi lỗi ràng buộc của PostgreSQL thành lỗi canh gác của gói, để người gọi không cần
 // biết SQL. Nhận diện theo tên ràng buộc chứ không chỉ theo mã lỗi: mã 23505 là "trùng khoá" của bất kỳ
 // bảng nào. Lỗi khác trả nguyên.
@@ -339,6 +381,8 @@ func constraintError(err error) error {
 		return errReserved
 	case "sources_silent_after_check":
 		return fmt.Errorf("%w: want at least %s, or none to stop watching the source", ErrBadSilence, MinSilentAfter)
+	case "sources_max_bytes_per_second_check":
+		return errLimitRange
 	case "sources_storage_class_fkey":
 		return ErrUnknownClass
 	case "source_identities_pkey":

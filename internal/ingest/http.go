@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/envelope"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/ingest/quota"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
@@ -30,6 +32,9 @@ const (
 	// retryWhenFull là số giây của Retry-After khi hàng đợi gần đầy: nó vơi theo tốc độ của event-sink, nên
 	// gửi lại sau một hai giây chỉ nhận thêm một 503.
 	retryWhenFull = 30
+	// maxQuotaRetry là Retry-After dài nhất khi nguồn quá hạn mức: nợ lâu hơn thế thì hạn mức có thể đã được nâng trong
+	// lúc chờ, nên bảo người gửi hỏi lại sau một phút.
+	maxQuotaRetry = time.Minute
 	// ackTimeout là hạn chờ Kafka xác nhận cả lô, tính từ lúc giao. Quá hạn là 503: lô có thể đã
 	// hoặc chưa được ghi, và nguồn gửi lại cùng mã lô.
 	ackTimeout = 10 * time.Second
@@ -58,7 +63,10 @@ type httpDoor struct {
 	dir       identity.Directory
 	pub       *publish.Publisher
 	queue     queue
-	m         metrics
+	// quota giữ hạn mức byte của từng nguồn, hits đếm lần chạm cho sự cố và trang nguồn (ADR-0068).
+	quota *quota.Table
+	hits  *quotaHits
+	m     metrics
 	// stop bị huỷ khi cổng bắt đầu tắt: thân đang đọc dở bị bỏ ngay. Context nằm trong struct vì
 	// nó là vòng đời của cả cổng, không phải của một yêu cầu.
 	stop context.Context //nolint:containedctx // xem trên
@@ -111,6 +119,15 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request, p protocol) ou
 		return out.refused(refuse(kindBodyTooLarge))
 	}
 
+	// Hỏi hạn mức SAU khi biết nguồn và TRƯỚC khi giữ chỗ hay đọc thân: nguồn gửi gấp 20 lần thì phần vượt chỉ tốn máy
+	// này một header (T-03). Chưa biết lô nở ra bao nhiêu byte nên ở đây chỉ hỏi; lấy ở charge.
+	if wait := d.quota.Check(source, quota.HTTP); wait > 0 {
+		d.hits.add(source, hitHTTP, 1, 0)
+		out = out.refused(&refusal{kind: kindOverQuota, detail: "This source sends faster than its limit. The batch was not read; send it again later."})
+		out.retry = int(math.Ceil(min(wait, maxQuotaRetry).Seconds()))
+		return out
+	}
+
 	// Giữ chỗ TRƯỚC khi đọc. Không khai độ dài thì giữ cho trường hợp xấu nhất.
 	reserved := r.ContentLength
 	if reserved < 0 {
@@ -132,15 +149,41 @@ func (d *httpDoor) handle(w http.ResponseWriter, r *http.Request, p protocol) ou
 	}
 	body, ref := d.readBody(w, r)
 	if ref != nil {
+		d.charge(source, 0, ref)
 		return out.refused(ref)
 	}
 	// Thân nén không byte nào không phải một luồng gzip hỏng: nó là lô rỗng, để giao thức trả lời như lô rỗng.
 	if compressed && len(body) > 0 {
+		packed := len(body)
 		if body, ref = d.decompress(hold, reserved, body); ref != nil {
+			d.charge(source, packed, ref)
 			return out.refused(ref)
 		}
 	}
-	return d.publish(r, p, out, sum, hold, body)
+	d.charge(source, len(body), nil)
+	out = d.publish(r, p, out, sum, hold, body)
+	// 503 là siem-go không nhận được: trả lại, để lúc Kafka sống lại người gửi đúng luật không nhận 429 cho những lô đã
+	// bị từ chối. Client bỏ đi giữa chừng thì KHÔNG trả lại dù trên dây cũng là 503: lô đã giao cho Kafka, và nguồn nào
+	// đóng kết nối sớm ở mỗi lô sẽ gửi được vô hạn.
+	if (out.kind == kindUnavailable || out.kind == kindSourceBusy) && !out.gone {
+		d.quota.Take(source, quota.HTTP, -len(body))
+	}
+	return out
+}
+
+// charge lấy khỏi hạn mức của nguồn phần việc mà một thân đã bắt máy làm (LLD 15b mục 3.5). ref nil là thân đọc được:
+// size byte sau giải nén. Thân quá to thì tính cả trần, vì máy đã đọc hay giải nén chừng ấy rồi mới biết: gửi bom nén
+// không được rẻ hơn gửi log thật. Thân gzip hỏng tính size byte trên dây. Lỗi khác (hết chỗ, thân tới dở) không tính:
+// chưa có lô nào.
+func (d *httpDoor) charge(source string, size int, ref *refusal) {
+	switch {
+	case ref == nil || ref.kind == kindCorruptGzip:
+	case ref.kind == kindBodyTooLarge:
+		size = maxBodyBytes
+	default:
+		return
+	}
+	d.quota.Take(source, quota.HTTP, size)
 }
 
 // health trả lời một lần hỏi sức khoẻ của bộ cân bằng tải (LLD 10 mục 3.9): khoẻ khi cửa đang nhận được, tức có bảng
@@ -359,8 +402,9 @@ func writeAnswer(w http.ResponseWriter, out outcome, a answer) {
 // chưa có bảng, không được làm đầy đĩa; metric đủ để thấy.
 func (d *httpDoor) logReply(r *http.Request, p protocol, out outcome, status int, elapsed time.Duration) {
 	level := slog.LevelInfo
-	// Hỏi sức khoẻ lặp mỗi vài giây, nên cũng ở DEBUG.
-	if out.authFailed() || out.kind == kindHealthy || (out.source == "" && status == http.StatusServiceUnavailable) {
+	// Hỏi sức khoẻ lặp mỗi vài giây, và nguồn quá hạn mức bị từ chối hàng nghìn lần mỗi phút, nên cũng ở DEBUG: lần chạm
+	// đã có metric, số đếm trên trang nguồn và một sự cố.
+	if out.authFailed() || out.kind == kindHealthy || out.kind == kindOverQuota || (out.source == "" && status == http.StatusServiceUnavailable) {
 		level = slog.LevelDebug
 	}
 	attrs := []slog.Attr{

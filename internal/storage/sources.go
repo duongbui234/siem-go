@@ -13,8 +13,10 @@ const (
 	lastReceived = `SELECT source_id, max(received_at) FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')} GROUP BY source_id`
 
 	// Hai con số tách nhau (ADR-0050): dòng hỏng có parse_error, dòng chưa có lớp là Base Event không có parse_error. Một
-	// sự kiện không bao giờ nằm ở cả hai.
-	sourceErrors = `SELECT source_id, count(), countIf(parse_error != ''), countIf(class_uid = 0 AND parse_error = ''), arrayElement(topKIf(1)(parse_error, parse_error != ''), 1)
+	// sự kiện không bao giờ nằm ở cả hai. Cỡ trung bình bỏ qua dòng không biết cỡ gốc; không dòng nào biết thì avgIf ra
+	// NaN, và ifNotFinite đổi nó thành 0.
+	sourceErrors = `SELECT source_id, count(), countIf(parse_error != ''), countIf(class_uid = 0 AND parse_error = ''), arrayElement(topKIf(1)(parse_error, parse_error != ''), 1),
+	toUInt32(ifNotFinite(avgIf(original_size, original_size > 0), 0))
 FROM events WHERE ingest_time >= {since:DateTime64(3, 'UTC')} GROUP BY source_id`
 )
 
@@ -41,6 +43,7 @@ type SourceErrors struct {
 	Events, Broken uint64 // Broken: parser không đọc được, hay không tới được parser, nên chỉ có dòng gốc
 	NoClass        uint64 // đọc được mà chưa có lớp OCSF (ADR-0050); không phải lỗi
 	Kind           string // loại hỏng hay gặp nhất; rỗng khi không có cái nào hỏng
+	LineBytes      uint32 // cỡ gốc trung bình của một dòng; 0 khi không biết
 }
 
 // SourceErrors đếm, cho từng nguồn, log hỏng và log chưa có lớp trong quãng within vừa vào kho. Dòng trùng được đếm cả hai
@@ -57,7 +60,7 @@ func (e *Events) SourceErrors(ctx context.Context, within time.Duration) (map[st
 		id string
 		s  SourceErrors
 	)
-	if err := e.each(ctx, sourceErrors, params, []any{&id, &s.Events, &s.Broken, &s.NoClass, &s.Kind}, func() { out[id] = s }); err != nil {
+	if err := e.each(ctx, sourceErrors, params, []any{&id, &s.Events, &s.Broken, &s.NoClass, &s.Kind, &s.LineBytes}, func() { out[id] = s }); err != nil {
 		return nil, fmt.Errorf("count broken events of each source: %w", err)
 	}
 	return out, nil

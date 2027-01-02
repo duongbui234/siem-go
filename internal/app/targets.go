@@ -62,7 +62,8 @@ func newIngest(ctx context.Context, d Deps) (Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ingest: %w", err)
 	}
-	gateway, err := ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, fill, dir, d.Logger, d.Metrics)
+	policy := ingest.Policy{Live: d.writers(live.Ingest), ByteLimit: dir.ByteLimit, Recycle: dir.Recycle}
+	gateway, err := ingest.New(ctx, d.Config.Ingest, d.Config.Install.UUID(), d.Kafka("ingest"), d.Topics.IngestRaw, fill, dir, policy, d.Logger, d.Metrics)
 	if err != nil {
 		return nil, err
 	}
@@ -202,8 +203,9 @@ func newAPI(ctx context.Context, d Deps) (Service, error) {
 	}
 	instance := lease.Owner(d.Config.Instance)
 	return api.New(ctx, api.Config{
-		Events:  events,
-		Install: install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		Events:   events,
+		Install:  install.Identity{ID: d.Config.Install.UUID(), Profile: d.Config.Install.Profile},
+		LogBytes: d.Config.Install.DesignLogBytes,
 		// Không rơi về postgres.dsn: đó là tài khoản siem_app, ghi được dữ liệu của mọi target (ADR-0046).
 		PostgresDSN:    c.PostgresDSN,
 		PostgresDial:   d.PostgresDial,

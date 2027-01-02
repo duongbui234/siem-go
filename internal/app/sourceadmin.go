@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -59,7 +60,10 @@ func (a sourceAdmin) Options(ctx context.Context) (api.SourceOptions, error) {
 			parsers = append(parsers, p.Name)
 		}
 	}
-	return api.SourceOptions{Parsers: parsers, Classes: classes, DefaultSilentAfter: source.DefaultSilentAfter}, nil
+	return api.SourceOptions{
+		Parsers: parsers, Classes: classes, DefaultSilentAfter: source.DefaultSilentAfter,
+		DefaultMaxBytesPerSecond: source.DefaultMaxBytesPerSecond,
+	}, nil
 }
 
 // Sources cài api.SourceStore. Vài câu đọc rời nhau, không chung giao dịch: trang chỉ hiển thị, lệch nhau một nhịp thì
@@ -105,6 +109,10 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	hits, err := store.QuotaHitsDay(ctx)
+	if err != nil {
+		return nil, err
+	}
 	declaredRanges, err := store.Addresses(ctx)
 	if err != nil {
 		return nil, err
@@ -120,6 +128,7 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 			SourceSettings: settingsOf(s), CreatedAt: s.CreatedAt, Identities: identities[s.ID], LastSeen: seen[i].Last,
 			Batches: batches[s.ID].Batches, Unnamed: batches[s.ID].Unnamed, Addresses: addresses[s.ID],
 			Dropped: skips[s.ID].Dropped, Sampled: skips[s.ID].Sampled, Format: formats[s.ID].Label, FormatBad: formats[s.ID].Bad,
+			QuotaHits: hits[s.ID].Hits, QuotaDropped: hits[s.ID].Dropped,
 		}
 	}
 	return out, nil
@@ -127,7 +136,9 @@ func (a sourceAdmin) Sources(ctx context.Context) ([]api.SourceRecord, error) {
 
 // settingsOf đổi một nguồn của kho thành phần người dùng đặt được.
 func settingsOf(s source.Source) api.SourceSettings {
-	out := api.SourceSettings{ID: s.ID, Parser: s.Parser, Timezone: s.Timezone, StorageClass: s.StorageClass, NoMask: s.NoMask}
+	out := api.SourceSettings{
+		ID: s.ID, Parser: s.Parser, Timezone: s.Timezone, StorageClass: s.StorageClass, NoMask: s.NoMask, MaxBytesPerSecond: s.ByteLimit(),
+	}
 	if s.SilentAfter != nil {
 		out.SilentAfter = *s.SilentAfter
 	}
@@ -160,7 +171,7 @@ func (a sourceAdmin) record(ctx context.Context, by api.Caller, action, object s
 func (a sourceAdmin) Create(ctx context.Context, by api.Caller, in api.SourceSettings) error {
 	src := source.Source{
 		ID: in.ID, Parser: in.Parser, Timezone: in.Timezone, StorageClass: in.StorageClass, SilentAfter: silence(in.SilentAfter),
-		NoMask: in.NoMask,
+		NoMask: in.NoMask, MaxBytesPerSecond: in.MaxBytesPerSecond,
 	}
 	return a.record(ctx, by, source.ActionCreate, in.ID, func(store *source.Store, e *audit.Entry) error {
 		e.Detail = source.CreateDetail(src)
@@ -188,6 +199,9 @@ func (a sourceAdmin) Update(ctx context.Context, by api.Caller, was, in api.Sour
 	}
 	if in.SilentAfter != was.SilentAfter {
 		c.SilentAfter = new(silence(in.SilentAfter))
+	}
+	if in.MaxBytesPerSecond != was.MaxBytesPerSecond {
+		c.MaxBytesPerSecond = &in.MaxBytesPerSecond
 	}
 	if c == (source.Change{}) {
 		return nil
@@ -333,6 +347,10 @@ func sourceFault(err error) error {
 		{source.ErrBadTimezone, &api.SourceError{Field: "timezone", Msg: "want an IANA name such as Asia/Ho_Chi_Minh"}},
 		{source.ErrUnknownClass, &api.SourceError{Field: "storage_class", Msg: "this storage class is not declared"}},
 		{source.ErrBadSilence, &api.SourceError{Field: "silent_after", Msg: "want at least 2m, or none to stop watching"}},
+		{source.ErrBadLimit, &api.SourceError{
+			Field: "max_bytes_per_second",
+			Msg:   fmt.Sprintf("want %d to %d bytes per second", source.MinBytesPerSecond, source.MaxBytesPerSecond),
+		}},
 		{source.ErrBadChannel, &api.SourceError{Field: "channel", Msg: "want syslog_tcp or syslog_udp"}},
 		{source.ErrAmbiguous, &api.SourceError{Field: "token", Msg: "several tokens start with this id; use siemctl token revoke"}},
 	} {

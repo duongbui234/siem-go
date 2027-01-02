@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -23,7 +24,7 @@ import (
 
 // sourceCommand là một lệnh `siemctl source` đã phân tích xong, chưa chạm kho.
 type sourceCommand struct {
-	verb   string        // "create", "update", "list" hay "confirm"
+	verb   string        // "create", "update", "limit", "list" hay "confirm"
 	id     string        // tên nguồn; rỗng với list và confirm
 	change source.Change // các cờ người dùng đã gõ; cờ không gõ là nil
 }
@@ -48,6 +49,17 @@ func parseSourceCommand(args []string) (sourceCommand, error) {
 			return sourceCommand{}, fmt.Errorf("source %s needs a source name before its flags; %s", cmd.verb, usage)
 		}
 		cmd.id, rest = rest[0], rest[1:]
+	case "limit":
+		if len(rest) != 2 {
+			return sourceCommand{}, fmt.Errorf("source limit needs a source name and a number of bytes per second; %s", usage)
+		}
+		// Chỉ số nguyên trần: "3M" là 3.000.000 hay 3.145.728 tuỳ người đọc, và sai lệch đó không ai thấy.
+		limit, err := strconv.ParseInt(rest[1], 10, 64)
+		if err != nil {
+			return sourceCommand{}, fmt.Errorf("limit %q: want a whole number of bytes per second, for example 3000000; %s", rest[1], usage)
+		}
+		cmd.id, cmd.change.MaxBytesPerSecond = rest[0], &limit
+		return cmd, nil
 	default:
 		return sourceCommand{}, errors.New(usage)
 	}
@@ -164,13 +176,17 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 			return asUsage(err)
 		}
 		_, _ = fmt.Fprintf(errOut, "source %s created\n", cmd.id)
-	case "update":
-		done := "updated"
+	case "update", "limit":
+		done := " updated"
+		if cmd.verb == "limit" {
+			// 10 giây: nhịp đọc số phiên bản của bảng nguồn ở mỗi ingest, cộng lần đọc lại bảng.
+			done = fmt.Sprintf(": limit %d bytes per second, in effect within 10 seconds", *cmd.change.MaxBytesPerSecond)
+		}
 		err := audited(ctx, conn, env, source.ActionUpdate, cmd.id, func(tx pgx.Tx, e *audit.Entry) error {
 			e.Detail = source.ChangeDetail(cmd.change)
 			err := sourceStore(tx).UpdateSource(ctx, cmd.id, cmd.change)
 			if errors.Is(err, source.ErrUnchanged) {
-				done = "unchanged"
+				done = " unchanged"
 				return audit.ErrNoChange // chạy lại cùng một lệnh không để lại dòng thứ hai
 			}
 			return err
@@ -178,7 +194,7 @@ func runSource(ctx context.Context, args, env []string, out, errOut io.Writer) e
 		if err != nil {
 			return asUsage(err)
 		}
-		_, _ = fmt.Fprintf(errOut, "source %s %s\n", cmd.id, done)
+		_, _ = fmt.Fprintf(errOut, "source %s%s\n", cmd.id, done)
 	case "confirm":
 		return confirmSources(ctx, conn, env, errOut)
 	default: // "list": parseSourceCommand không nhận từ nào khác
@@ -218,7 +234,7 @@ func confirmSources(ctx context.Context, db pgdb.Beginner, env []string, errOut 
 // asUsage đổi lỗi "giá trị bị từ chối" của kho thành UsageError (mã thoát 2). Lỗi khác, kể cả nguồn
 // đã có hay không có, giữ mã 1.
 func asUsage(err error) error {
-	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadSilence, source.ErrBadID, source.ErrBadRetention} {
+	for _, rejected := range []error{source.ErrBadName, source.ErrUnknownParser, source.ErrBadTimezone, source.ErrUnknownClass, source.ErrBadSilence, source.ErrBadID, source.ErrBadRetention, source.ErrBadLimit} {
 		if errors.Is(err, rejected) {
 			return &UsageError{Err: err}
 		}
@@ -226,18 +242,18 @@ func asUsage(err error) error {
 	return err
 }
 
-// printSources in bảng nguồn, cột thẳng hàng. Ngưỡng im lặng nằm ở `source health`, cạnh con số để so nó. Lỗi trả về là lỗi ghi ra out.
+// printSources in bảng nguồn, cột thẳng hàng. Cột mới thêm ở cuối, để script cắt theo cột không vỡ. Ngưỡng im lặng nằm ở `source health`, cạnh con số để so nó. Lỗi trả về là lỗi ghi ra out.
 func printSources(out io.Writer, sources []source.Source) error {
 	// tabwriter giữ lại cả bảng rồi mới căn cột theo ô rộng nhất, nên lỗi ghi chỉ lộ ra ở Flush.
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "SOURCE\tPARSER\tTIMEZONE\tCLASS\tCREATED\tMASK")
+	_, _ = fmt.Fprintln(w, "SOURCE\tPARSER\tTIMEZONE\tCLASS\tCREATED\tMASK\tLIMIT")
 	for _, s := range sources {
 		mask := "on"
 		if s.NoMask {
 			mask = "off"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", s.ID, s.Parser, s.Timezone, s.StorageClass,
-			s.CreatedAt.UTC().Format(time.RFC3339), mask)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%d\n", s.ID, s.Parser, s.Timezone, s.StorageClass,
+			s.CreatedAt.UTC().Format(time.RFC3339), mask, s.ByteLimit())
 	}
 	return w.Flush()
 }

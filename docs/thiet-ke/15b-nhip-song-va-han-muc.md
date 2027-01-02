@@ -6,7 +6,7 @@
 
 **Ticket:** 07 (số bản sống), 08 (hạn mức HTTP), 09 (hạn mức syslog), 11 (trần byte).
 
-**Thay đổi 02/01/2027:** bản đầu. Sau ticket 07: nhịp đầu kiểm mã bản cài, và dòng ở tương lai không được đếm (mục 3.1).
+**Thay đổi 02/01/2027:** bản đầu. Sau ticket 07: nhịp đầu kiểm mã bản cài, và dòng ở tương lai không được đếm (mục 3.1). Sau ticket 08: những chỗ nào không trả lại token, và thân nào bị trừ (mục 3.5); `Check` cộng một nano giây (mục 3.4); nơi bài thử nằm và kết quả chạy thật (mục 3.11, 8, 9).
 
 Hai tài liệu đi cùng: LLD 15 (compose, HAProxy, keepalived, drill) và LLD 15c (`trusted_proxies`, PROXY protocol, sổ kết nối, trần kết nối theo nguồn, cách tắt, đóng êm). Mọi migration và mọi trường REST, `siemctl`, web của đợt 1 nằm ở tài liệu này, kể cả công tắc đóng êm mà 15c dùng.
 
@@ -263,7 +263,8 @@ mỗi lần Check hay Take, khi đang giữ khoá:
 - Thùng mới thì đầy.
 - Phần thời gian đã trôi tính theo tốc độ cũ, nên đổi hạn mức hay đổi N không đổi quá khứ. Hạn mức giảm thì phần thừa trên `cap` mới bị cắt.
 - `tokens > 0` là nhận cả lô, dù lô to hơn số token còn lại. Trừ sau. Nợ của HTTP không quá phần đang giữ của nguồn (8 MiB) cộng một lô; nợ của syslog không quá một bản ghi mỗi kết nối.
-- Trả lại thì không vượt `cap`.
+- Trả lại thì không vượt `cap`: phần thừa bị cắt ở lần hỏi kế, không cắt riêng trong `Take`.
+- `Check` trả thêm một nano giây, vì nợ đúng 0 byte vẫn chưa được nhận, và trả nhiều nhất một giờ.
 - `float64` cho token. Thùng nằm trong một `map` với một `sync.Mutex`. Thùng không bị xoá: nhiều nhất hai thùng mỗi nguồn, 10.000 nguồn là 20.000 thùng, dưới 3 MB.
 
 Ví dụ, hạn mức 3 MB/giây, N = 3, lô 200 KB, người gửi cố 6 MB/giây:
@@ -304,9 +305,9 @@ Thứ tự trong `httpDoor.handle`, chỗ mới in đậm:
 1. Sức khoẻ, token, `identify`, kiểm của giao thức, `Content-Encoding`, mã lô, `Content-Length` quá 4 MiB. Giữ nguyên.
 2. **`quota.Check(source, HTTP)`. Khác 0 thì trả `kindOverQuota`, chưa đọc byte nào của thân.**
 3. `pub.Admit`, `queue.Open`. Giữ nguyên.
-4. Đọc thân, giải nén. **`quota.Take` với số byte sau giải nén.** Thân bị từ chối vì quá to sau giải nén thì trừ 4 MiB: máy đã làm chừng ấy việc.
+4. Đọc thân, giải nén. **`quota.Take` với số byte sau giải nén.** Thân bị từ chối vì quá to, nén hay không, thì trừ 4 MiB: máy đã làm chừng ấy việc. Thân gzip hỏng thì trừ số byte trên dây. Thân tới dở, hay không giữ được chỗ, thì không trừ.
 5. Tách dòng, giao Kafka, chờ.
-6. **Trả lời là 503 thì `Take` với số âm: trả lại.** Lỗi 4xx thì không trả. Hạn mức là byte được nhận; Kafka nghẽn mà vẫn trừ thì lúc nó sống lại người gửi đúng luật nhận 429.
+6. **Trả lời là 503 thì `Take` với số âm: trả lại.** `kindSourceBusy` (429 ở `/ingest`, 503 ở HEC và OTLP) cũng được trả lại, vì lô không được nhận. Lỗi 4xx khác thì không. **Người gửi bỏ đi khi Kafka chưa trả lời thì không trả lại**: lô đã giao cho Kafka, và trả lại thì nguồn nào cũng đóng kết nối sớm sẽ gửi được vô hạn. Hạn mức là byte được nhận; Kafka nghẽn mà vẫn trừ thì lúc nó sống lại người gửi đúng luật nhận 429.
 
 Kiểu từ chối mới là `kindOverQuota`, **khác** `kindSourceBusy` đang có. `kindSourceBusy` là nguồn có quá nhiều byte đang chờ Kafka, và HEC, OTLP vẫn trả nó là 503; `TestHEC_OursIs503_Nano4`, `TestOTLP_OursIs503_Nano4` giữ nguyên.
 
@@ -432,6 +433,8 @@ toUInt32(ifNotFinite(avgIf(original_size, original_size > 0), 0))
 
 Nguồn chưa có sự kiện nào trong 24 giờ thì dùng `install.design_log_bytes`. Kho không trả lời cũng vậy.
 
+`POST` có `max_bytes_per_second` bằng 0 là 400, khác với bỏ trống: người viết số 0 thường nghĩ là "không giới hạn".
+
 **Trang nguồn** thêm một dòng và một ô trong form:
 
 ```text
@@ -440,6 +443,8 @@ Hạn mức   3 MB mỗi giây, khoảng 10.000 sự kiện mỗi giây
           nguồn này gửi được tới 9 MB, và 12 MB nếu gửi cả HTTP.
 Chạm hạn mức, 24 giờ   17 lần; 240 gói UDP đã mất
 ```
+
+Ở ticket 08 trang chỉ có dòng đầu, câu về HTTP và số lần chạm. Câu về syslog viết cùng ticket 09, vì trước đó syslog chưa có hạn mức.
 
 Câu thứ hai hiện đúng số `ingest` đang sống (`live.ReadIngests`, vai `siem_api`). Chỉ có một bản thì câu rút còn "nguồn gửi cả syslog lẫn HTTP được tới 6 MB". Ô trong form nhập số byte, có `was_max_bytes_per_second` như các ô khác.
 
@@ -563,7 +568,12 @@ Phần còn lại tới 256 MB dành cho kết nối HTTP, bản chụp nguồn,
 | Thuật toán N với ba vòng nhịp thật nối PostgreSQL qua một cầu nối cắt được: cắt 60 giây, thông lại, giết một vòng | N giữ 3 suốt lúc cắt và sau khi thông; 15 giây sau khi giết thì còn 2 |
 | Thùng token trong `testing/synctest` | 1,000 → 1,500 MB/giây khi N 3 → 2; syslog bốn kết nối 3,000 MB/giây; lô 4 MiB với phần 0,1 MB/giây: 0,101 |
 | Giá của `Check` cộng `Take` | 153 ns, 215 ns khi bốn nhân tranh nhau, 0 lần cấp phát |
-| Cột cỡ dòng trung bình | Chạy bằng `clickhouse local` 26.8 trên bảng giả; chưa chạy trên kho thật |
+| Cột cỡ dòng trung bình | Chạy trên ClickHouse của lab, một dòng 200 byte, một dòng 400 và sáu dòng không biết cỡ ra 300 |
+| Ba tiến trình `ingest` thật trên lab, một nguồn hạn mức 300.000 byte/giây gửi gấp 23,4 lần (`TestIngest_NoisySourceThreeIngest_T03`) | Nhận 299.870 byte/giây, mỗi bản 99.957. Giết một bản: hai bản kia đếm 2 sau 18 giây rồi nhận 299.871, mỗi bản 149.936. Năm nguồn khác gửi cùng lúc: toàn 200, chậm nhất 35 mili giây |
+| `siemctl source limit` với ba `ingest` thật | Có hiệu lực sau 3,7, 4,3 và 4,9 giây |
+| PostgreSQL bị cắt 1 phút, một `ingest` bị giết rồi bật lại trong lúc đó | `/readyz` 200; mỗi bản vẫn nhận 33.000 tới 33.500 byte/giây của hạn mức 100.000; sau khi thông, bảng có 8.571 lần chạm, người gửi thấy 8.569 |
+| Bản 10 phút của bài đó | **Chưa chạy**; lượt đêm |
+| Benchmark cửa HTTP trước và sau khi có hạn mức | Không thấy chậm đi: chênh từ -13% tới +1,3%, nằm trong nhiễu của máy; số lần cấp phát không đổi |
 | Bộ nhớ mỗi kết nối theo cỡ bộ đệm | Bảng trên |
 | Kho dòng dài, tổng bộ nhớ dưới 256 MB, `drill-one-ingest` | **Chưa** |
 | 429 với bên gửi thật | **Chưa**; chỉ đọc mã nguồn của họ |
@@ -754,7 +764,7 @@ Sau đó 08 (HTTP, quản trị), 09 (`conn.go`, `udp.go`) và phần `framing` 
 
 ### Bài thử cũ gửi nhanh hơn hạn mức
 
-Cách tìm: đọc mã mọi bài gửi lô lớn hay lặp vào một nguồn, so với đợt đầu 20 MB (N = 1) rồi 2 MB/giây. **Chưa chạy**, vì chưa có mã để chạy.
+Cách tìm: đọc mã mọi bài gửi lô lớn hay lặp vào một nguồn, so với đợt đầu 20 MB (N = 1) rồi 2 MB/giây. Mọi hàng dưới đã sửa ở ticket 08, trừ `BenchmarkUDP`: ticket 09 khai khi nối hạn mức vào cửa UDP. Hai bài `TestQueue_StopsBothWriters_INV01` và `TestGateway_KafkaDownStopsReading` đã chạy lại và đạt; hai bài collector cũng vậy, với Kafka cắt 30 giây thay vì 5 phút, mất 0 dòng.
 
 | Bài | Gửi | Sửa |
 |---|---|---|
@@ -780,8 +790,9 @@ Cách tìm: đọc mã mọi bài gửi lô lớn hay lặp vào một nguồn, 
 | Bật khi PostgreSQL chết: `/readyz` 200 | Một ca trong bài e2e của ticket 08 | 08 |
 | N 3 xuống 2, mỗi máy 1 lên 1,5 MB/giây | `TestQuota_RedistributesWhenInstanceDies` | 08 |
 | Đổi hạn mức giữa chừng; lô to hơn thùng; trả lại; 0 cấp phát | `TestQuota_Bucket` | 08 |
-| Nguồn ồn gấp 20 lần, ba `ingest`, nguồn khác không 429, 503 | `TestIngest_NoisySourceThreeIngest_T03` | 08 |
-| PostgreSQL cắt, bật lại một `ingest`, vẫn nhận và vẫn chặn đúng mức | `TestE2E_RestartIngestPostgresDown_INV15`: 1 phút ở CI, 10 phút lượt đêm | 08 |
+| Nguồn ồn gấp 20 lần, ba `ingest`, nguồn khác không 429, 503 | `TestIngest_NoisySourceThreeIngest_T03` (integration) | 08 |
+| PostgreSQL cắt, bật lại một `ingest`, vẫn nhận và vẫn chặn đúng mức | `TestE2E_RestartIngestPostgresDown_INV15` (tag `e2e`, `make e2e`): 1 phút ở CI, 10 phút lượt đêm. Cắt bằng cách thay hàm quay số trong tiến trình con, không dừng container | 08 |
+| Số lần chạm: ghi, cộng dồn, đọc, xoá sau 24 giờ, đúng quyền từng vai | `TestStore_QuotaHits_INV10`, `TestStore_ByteLimit_T03`, `TestQuotaHits_FlushAndRead_INV15` (integration) | 08 |
 | Ba giao thức trả 429, đúng thân, `Retry-After`, thân chưa bị đọc | `TestIngest_OverQuota429`, `TestHEC_OverQuota429`, `TestOTLP_OverQuota429`, dùng thân `untouched` | 08 |
 | 503 của Kafka trả lại token | `TestIngest_UnavailableRefundsQuota` | 08 |
 | Tệp bản chụp thiếu trường | `TestSnapshot_OldFileGetsDefaultLimit_INV15` | 08 |

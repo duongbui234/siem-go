@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/envelope"
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/ingest/quota"
 )
 
 // errRejected là lỗi vĩnh viễn mà Kafka giả trả cho một bản ghi.
@@ -188,6 +190,8 @@ type door struct {
 	// ctx sống tới khi shutdown được gọi: lệnh tắt cổng.
 	ctx      context.Context
 	shutdown context.CancelFunc
+	// limit là hạn mức của mọi nguồn, byte mỗi giây; bài đổi được lúc đang chạy.
+	limit *atomic.Int64
 }
 
 // syncBuffer là bộ đệm log ghi được từ nhiều goroutine.
@@ -258,6 +262,8 @@ func newDoor(t *testing.T, limits publish.Limits) *door {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	q := &fakeQueue{}
+	limit := &atomic.Int64{}
+	limit.Store(DefaultByteLimit)
 	return &door{
 		httpDoor: &httpDoor{
 			log:       slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -266,11 +272,13 @@ func newDoor(t *testing.T, limits publish.Limits) *door {
 			dir:       dir,
 			pub:       pub,
 			queue:     q,
+			quota:     quota.New(func(string) int64 { return limit.Load() }, nil),
+			hits:      newQuotaHits(),
 			m:         m,
 			stop:      ctx,
 			fail:      func(error) {},
 		},
-		kafka: k, queue: q, dir: dir, reg: reg, logs: logs, ctx: ctx, shutdown: cancel,
+		kafka: k, queue: q, dir: dir, reg: reg, logs: logs, ctx: ctx, shutdown: cancel, limit: limit,
 	}
 }
 

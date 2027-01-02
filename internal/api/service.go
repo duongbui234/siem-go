@@ -69,6 +69,9 @@ const (
 type Config struct {
 	// Install là mã và kiểu cài trong cấu hình; verify so nó với bảng siem.install. Bắt buộc.
 	Install install.Identity
+	// LogBytes là cỡ một dòng log mà bản cài khai (install.design_log_bytes). Trang nguồn dùng nó để ước số sự kiện mỗi giây
+	// của nguồn chưa gửi gì; 0 thì không ước.
+	LogBytes int
 	// PostgresDSN là DSN của role siem_api, role riêng của target này (ADR-0046). Bắt buộc.
 	PostgresDSN logging.Secret
 	// PostgresDial thay cách nối tới PostgreSQL; nil là mặc định. Chỉ test đặt.
@@ -348,7 +351,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 	}
 	var sources *SourceDesk
 	if cfg.Sources != nil {
-		sources = NewSourceDesk(cfg.Sources(pool), events.SourceErrors, s.denials)
+		sources = NewSourceDesk(cfg.Sources(pool), events.SourceErrors, cfg.LogBytes, s.denials)
 	}
 	var parsers *ParserDesk
 	if cfg.Parsers != nil {

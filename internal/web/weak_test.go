@@ -202,6 +202,6 @@ func TestWeb_Source_Address_T35(t *testing.T) {
 // weakAlertHandler dựng cổng có trang cảnh báo của a, người đăng nhập who, với kho nguồn store.
 func weakAlertHandler(t *testing.T, a alert.Alert, who auth.Principal, store *fakeSources) http.Handler {
 	t.Helper()
-	h, _ := webHandlerSources(t, &fakeAlerts{rows: []alert.Alert{a}}, &fakeTriage{}, &fakeHistory{}, who, api.NewSourceDesk(store, nil, noDenials{}))
+	h, _ := webHandlerSources(t, &fakeAlerts{rows: []alert.Alert{a}}, &fakeTriage{}, &fakeHistory{}, who, api.NewSourceDesk(store, nil, 300, noDenials{}))
 	return h
 }

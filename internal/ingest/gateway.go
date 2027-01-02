@@ -29,6 +29,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/ingest/quota"
 	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
@@ -100,7 +101,11 @@ type Gateway struct {
 	// ready là kafka.Ready: chưa đóng thì chưa kết nối nào được đọc.
 	ready <-chan struct{}
 	pub   *publish.Publisher
-	m     metrics
+	// policy là cách đối xử với từng nguồn; quota giữ thùng hạn mức của chúng, hits đếm lần chạm (ADR-0068).
+	policy Policy
+	quota  *quota.Table
+	hits   *quotaHits
+	m      metrics
 	// địa chỉ đang nghe của các cửa, đặt trong Run
 	bound, boundTCP, boundUDP, boundHTTP atomic.Pointer[net.Addr]
 }
@@ -110,9 +115,10 @@ type Gateway struct {
 var ErrNoFill = errors.New("ingest queue measurement missing")
 
 // New tạo gateway từ cấu hình: đọc chứng chỉ và CA ingest nếu khai, tạo producer. dir trả lời danh
-// tính nào thuộc nguồn nào; fill đo hàng đợi của topic, bắt buộc, và Run chạy nó. Chưa mở cổng: cổng
-// dịch vụ mở trong Run, sau cổng quản trị (quy-tac-code mục 6).
-func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, fill *kafkax.Fill, dir identity.Directory, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
+// tính nào thuộc nguồn nào; policy trả lời đối xử với nguồn đó ra sao (giá trị zero là hạn mức có sẵn);
+// fill đo hàng đợi của topic, bắt buộc, và Run chạy nó. Chưa mở cổng: cổng dịch vụ mở trong Run, sau cổng
+// quản trị (quy-tac-code mục 6).
+func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Config, topic string, fill *kafkax.Fill, dir identity.Directory, policy Policy, log *slog.Logger, reg prometheus.Registerer) (*Gateway, error) {
 	if fill == nil {
 		return nil, ErrNoFill
 	}
@@ -163,8 +169,8 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		return nil, err
 	}
 	fill.CountHeld(pub.Held)
-	m := newMetrics()
-	if err := m.register(reg); err != nil {
+	m, hits := newMetrics(), newQuotaHits()
+	if err := errors.Join(m.register(reg), reg.Register(hits.limited)); err != nil {
 		producer.Close()
 		return nil, err
 	}
@@ -186,6 +192,9 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		fill:      fill,
 		ready:     kafka.Ready,
 		pub:       pub,
+		policy:    policy,
+		quota:     quota.New(policy.limit, policy.Live),
+		hits:      hits,
 		m:         m,
 
 		syslogLimit: maxSyslogConnections,
@@ -331,7 +340,8 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	defer stopMark()
 
 	door := &httpDoor{
-		log: g.log, install: g.install, gatewayID: g.gatewayID, dir: g.dir, pub: g.pub, queue: g.fill, m: g.m,
+		log: g.log, install: g.install, gatewayID: g.gatewayID, dir: g.dir, pub: g.pub, queue: g.fill,
+		quota: g.quota, hits: g.hits, m: g.m,
 		stop: ctx, fail: fail,
 	}
 	var wg sync.WaitGroup

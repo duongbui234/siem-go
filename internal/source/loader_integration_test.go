@@ -146,8 +146,8 @@ func TestLoader_ReadsWholeTable(t *testing.T) {
 	want := &source.Table{
 		StorageClasses: map[int]int{0: 90, 2: 30},
 		Sources: map[string]source.Source{
-			"bastion": {ID: "bastion", Parser: "sshd", Timezone: "UTC"},
-			"web-09":  {ID: "web-09", Parser: "sshd", Timezone: "Asia/Ho_Chi_Minh", StorageClass: 2},
+			"bastion": {ID: "bastion", Parser: "sshd", Timezone: "UTC", MaxBytesPerSecond: source.DefaultMaxBytesPerSecond},
+			"web-09":  {ID: "web-09", Parser: "sshd", Timezone: "Asia/Ho_Chi_Minh", StorageClass: 2, MaxBytesPerSecond: source.DefaultMaxBytesPerSecond},
 		},
 		Identities: map[source.Hash]source.Identity{
 			{1}: {Kind: source.KindToken, Sum: source.Hash{1}, SourceID: "bastion"},

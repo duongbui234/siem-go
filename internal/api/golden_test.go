@@ -48,9 +48,9 @@ func TestGolden_Lists(t *testing.T) {
 	sources := &fakeSourceStore{records: []api.SourceRecord{
 		{
 			ID: "bastion", Parser: "sshd", Timezone: "UTC", SilentAfter: 8 * time.Minute, CreatedAt: at, LastSeen: &later,
-			Batches: 5, Unnamed: 2, Identities: []api.SourceIdentity{{Kind: "token", ID: "abcdef012345", CreatedAt: at}},
+			Batches: 5, Unnamed: 2, MaxBytesPerSecond: 3_000_000, QuotaHits: 17, QuotaDropped: 240, Identities: []api.SourceIdentity{{Kind: "token", ID: "abcdef012345", CreatedAt: at}},
 		},
-		{ID: "web-1", Parser: "sshd", Timezone: "Asia/Ho_Chi_Minh", StorageClass: 1, CreatedAt: at},
+		{ID: "web-1", Parser: "sshd", Timezone: "Asia/Ho_Chi_Minh", StorageClass: 1, CreatedAt: at, MaxBytesPerSecond: 2_000_000},
 	}}
 	for name, tc := range map[string]struct {
 		h      http.Handler

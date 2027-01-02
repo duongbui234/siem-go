@@ -16,6 +16,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/ingest/quota"
 )
 
 // ackingKafka đứng thay producer trong benchmark: xác nhận ngay và không giữ gì, để số đo là phần
@@ -54,6 +55,9 @@ func BenchmarkIngest(b *testing.B) {
 	}
 }
 
+// unlimited là hạn mức cho bài đo gửi hết tốc lực: số có sẵn 2 MB mỗi giây sẽ biến phép đo thành một loạt 429.
+const unlimited = 1 << 60
+
 // benchDoor dựng cửa HTTP cho benchmark: Kafka xác nhận ngay, log JSON đổ đi.
 func benchDoor(b *testing.B) *httpDoor {
 	b.Helper()
@@ -66,6 +70,7 @@ func benchDoor(b *testing.B) *httpDoor {
 	return &httpDoor{
 		log: slog.New(slog.NewJSONHandler(droppedLog{}, nil)), install: testInstall, gatewayID: "gw-1",
 		dir: dir, pub: pub, queue: &fakeQueue{}, m: newMetrics(),
+		quota: quota.New(Policy{ByteLimit: func(string) int64 { return unlimited }}.limit, nil), hits: newQuotaHits(),
 		stop: context.Background(), fail: func(error) {},
 	}
 }
