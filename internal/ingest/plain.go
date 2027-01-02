@@ -20,7 +20,7 @@ import (
 // INV-03 không đổi. Không mã hoá: ngoại lệ có khai của T-21. Phần đọc là readStream, chung với cửa TLS: cùng bộ tách
 // khung, cùng sức ép ngược, cùng cách tắt.
 
-// servePlain xử lý một kết nối của cửa syslog TCP thường: tra địa chỉ gửi; địa chỉ đã khai thì đọc bằng readStream,
+// servePlain xử lý một kết nối của cửa syslog TCP thường: đọc header PROXY, tra địa chỉ gửi; địa chỉ đã khai thì đọc bằng readStream,
 // tra lại ở mỗi bản ghi; chưa khai thì đóng ngay, không đọc byte nào, đếm và nhớ. Đóng mà không đọc để bên gửi giữ kết
 // nối lâu thấy lần ghi sau hỏng, thay vì gửi mãi vào chỗ bị vứt. Phần nó đã ghi trước khi thấy lỗi thì mất, vì syslog
 // không có Ack; trang nguồn là nơi nói ra. Chặn tới khi kết nối đóng hoặc ctx bị huỷ.
@@ -28,6 +28,10 @@ func (g *Gateway) servePlain(ctx context.Context, raw net.Conn, fail context.Can
 	defer func() { _ = raw.Close() }()
 	g.m.plainConnections.Inc()
 	defer g.m.plainConnections.Dec()
+	// Qua máy cân bằng tải đã khai thì địa chỉ gửi, tức danh tính ở cửa này, là địa chỉ trong header của nó.
+	if readProxyHeader(ctx, raw) != nil {
+		return // đã đóng và đã đếm ở wrapSyslog
+	}
 	peer := raw.RemoteAddr().String()
 
 	ap, err := netip.ParseAddrPort(peer)

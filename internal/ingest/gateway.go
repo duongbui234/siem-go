@@ -35,6 +35,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/platform/health"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/proxyproto"
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 )
 
@@ -42,6 +43,12 @@ const (
 	// handshakeTimeout giới hạn bắt tay TLS, để kết nối mở rồi im không giữ goroutine mãi
 	// (T-22; con số chưa đo).
 	handshakeTimeout = 10 * time.Second
+	// proxyHeaderTimeout là hạn để máy cân bằng tải đã khai gửi xong header PROXY, tính từ lúc nhận kết nối, trước cả bắt
+	// tay TLS. HAProxy gửi nó trong gói đầu tiên, nên 5 giây là rất thừa.
+	proxyHeaderTimeout = 5 * time.Second
+	// strangerLogEvery: mỗi cửa syslog ghi nhiều nhất một cảnh báo "người lạ gửi header PROXY" mỗi quãng. Ai nối được tới
+	// cổng cũng gây ra được nó, nên phải có trần (T-22); số đo vẫn đếm đủ.
+	strangerLogEvery = time.Minute
 	// stallAfter: Kafka không trả kết quả nào quá ngần này khi có bản ghi chờ thì /readyz ghi
 	// kafka "down".
 	stallAfter = 30 * time.Second
@@ -290,8 +297,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		}
 		addr := l.Addr()
 		g.boundTCP.Store(&addr)
-		// Trần riêng của cửa này, như cửa TLS và cửa HTTP: cửa nọ đầy không lấy chỗ của cửa kia.
-		plain = connlimit.Listener(l, g.syslogLimit)
+		plain = g.wrapSyslog(l, doorSyslogTCP)
 		defer func() { _ = l.Close() }()
 	}
 	var udp *net.UDPConn // nil: cửa syslog UDP không mở
@@ -351,7 +357,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		stopAccept := context.AfterFunc(ctx, func() { _ = syslog.Close() }) // Accept trả lỗi ngay khi tắt
 		defer stopAccept()
 		wg.Go(func() { g.acceptSyslog(ctx, syslog, &wg, fail, g.serve) })
-		g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, g.Addr().String())
+		g.log.InfoContext(ctx, "syslog tls listening", logging.KeyAddr, g.Addr().String(), logging.KeyProxies, len(g.trusted))
 	} else {
 		g.log.InfoContext(ctx, "syslog tls not opened: ingest.client_ca is not set")
 	}
@@ -361,7 +367,7 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		wg.Go(func() { g.acceptSyslog(ctx, plain, &wg, fail, g.servePlain) })
 		// WARN, không phải INFO: bật cửa này là bỏ mã hoá và nhận danh tính yếu, và người vận hành phải thấy (T-21).
 		g.log.WarnContext(ctx, "syslog tcp listening: not encrypted, and the sender is identified only by its declared address "+
-			"(weak identity)", logging.KeyAddr, g.TCPAddr().String())
+			"(weak identity)", logging.KeyAddr, g.TCPAddr().String(), logging.KeyProxies, len(g.trusted))
 	}
 	if udp != nil {
 		g.startUDP(ctx, udp, udpID, &wg, fail)
@@ -394,11 +400,42 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	return nil
 }
 
-// syslogListener dựng listener của cửa syslog trên l: trần kết nối nằm dưới TLS, nên kết nối đang bắt
-// tay cũng được tính. Accept của nó trả *tls.Conn như serve đòi; đóng nó thì đóng l và đánh thức
-// Accept đang chờ chỗ. Dùng trong Run và trong test của chính việc nối dây này.
+// syslogListener dựng listener của cửa syslog TLS trên l: wrapSyslog ở dưới, TLS ở trên, vì header PROXY nằm trước byte
+// đầu của bắt tay và kết nối đang bắt tay cũng phải tính vào trần. Accept của nó trả *tls.Conn như serve đòi; đóng nó thì
+// đóng l và đánh thức Accept đang chờ chỗ. Dùng trong Run và trong test của chính việc nối dây này.
 func (g *Gateway) syslogListener(l net.Listener) net.Listener {
-	return tls.NewListener(connlimit.Listener(l, g.syslogLimit), g.syslogTLS)
+	return tls.NewListener(g.wrapSyslog(l, doorSyslog), g.syslogTLS)
+}
+
+// wrapSyslog đặt hai lớp chung của hai cửa syslog lên cổng l, trước khi ai đọc byte nào: trần kết nối của riêng cửa này
+// (cửa nọ đầy không lấy chỗ của cửa kia), rồi bộ đọc header PROXY, để kết nối còn chờ header cũng chiếm một chỗ. Accept
+// của kết quả trả *proxyproto.Conn và không chờ header; serve và servePlain đọc nó. door là nhãn door của số đo.
+//
+// Không khai ingest.trusted_proxies thì vẫn bọc: header khi đó tới từ nơi không ai cho phép. Để nó lọt ở cửa TCP thì nó
+// thành một dòng log rác, và nếu có người khai địa chỉ của HAProxy cho một nguồn thì log của mọi máy sau nó đội tên nguồn
+// đó. Giá của lớp bọc là một phép đọc nguyên tử mỗi lần đọc socket.
+func (g *Gateway) wrapSyslog(l net.Listener, door string) net.Listener {
+	for _, reason := range []string{
+		proxyproto.ReasonStranger, proxyproto.ReasonMalformed, proxyproto.ReasonFamily, proxyproto.ReasonTooLong, proxyproto.ReasonTimeout,
+	} {
+		g.m.proxyRejected.WithLabelValues(door, reason) // có sẵn ô 0, để "chưa từng bị" khác với "không có số đo"
+	}
+	var strangerLog logGate
+	return &proxyproto.Listener{
+		Listener:      connlimit.Listener(l, g.syslogLimit),
+		Trusted:       g.trusted,
+		HeaderTimeout: proxyHeaderTimeout,
+		OnReject: func(from net.Addr, reason string) {
+			g.m.proxyRejected.WithLabelValues(door, reason).Inc()
+			if reason == proxyproto.ReasonStranger && strangerLog.passEvery(time.Now(), strangerLogEvery) {
+				g.log.Warn("proxy protocol header from an address that is not in ingest.trusted_proxies, closing connection",
+					logging.KeyAddr, from.String(), logging.KeyDoor, door)
+				return
+			}
+			g.log.Debug("proxy protocol header not accepted, closing connection",
+				logging.KeyAddr, from.String(), logging.KeyDoor, door, logging.KeyReason, reason)
+		},
+	}
 }
 
 // acceptSyslog nhận kết nối của một cửa syslog tới khi listener đóng, mỗi kết nối một goroutine chạy

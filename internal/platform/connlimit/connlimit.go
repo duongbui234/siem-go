@@ -2,6 +2,7 @@
 package connlimit
 
 import (
+	"errors"
 	"net"
 	"sync"
 )
@@ -56,4 +57,14 @@ type conn struct {
 func (c *conn) Close() error {
 	defer c.release()
 	return c.Conn.Close() //nolint:wrapcheck // người gọi so lỗi theo giá trị gốc
+}
+
+// CloseWrite đóng chiều gửi và để chiều đọc mở; chỗ vẫn bị chiếm tới Close, vì kết nối vẫn còn. Lớp dưới không biết làm
+// thì trả errors.ErrUnsupported. Phải viết ra: net.Conn không có phương thức này, nên nhúng nó là che mất CloseWrite của
+// *net.TCPConn với mọi lớp ở trên.
+func (c *conn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite() //nolint:wrapcheck // người gọi so lỗi theo giá trị gốc
+	}
+	return errors.ErrUnsupported
 }

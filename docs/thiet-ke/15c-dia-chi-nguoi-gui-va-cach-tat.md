@@ -6,6 +6,8 @@
 
 **Thay đổi 02/01/2027:** bản đầu. Ticket 03: nói rõ phần cuối trống của `X-Forwarded-For` là hỏng; ghi phần đã chạy của mục "Yêu cầu kế rơi vào `api` khác".
 
+**Thay đổi 02/01/2027 (2), khi viết ticket 04:** mục 3.3: hai cửa syslog **luôn** bọc `proxyproto`, kể cả khi không khai proxy nào (trước đó ghi "không bọc", trái với mục 6); `OnReject` nhận thêm địa chỉ bên nối tới. Mục 3.0 thêm lần chạy với siem-go thật.
+
 Đọc trước: [kế hoạch 3C](../ke-hoach/giai-doan-3c.md) mục 3C.1, 3C.3; [ADR-0029](../adr/0029-can-bang-tai-va-san-sang.md). Hai tài liệu đi cùng:
 
 - **LLD 15:** compose, HAProxy, keepalived, chứng chỉ của lab, các bài `make drill-…`.
@@ -87,7 +89,17 @@ Dòng cuối chạy thêm với `gtls` thay `ossl`, TLS 1.2, và có chứng ch�
 
 **Vì sao (suy từ kết quả, chưa đọc mã rsyslog).** rsyslog chỉ ghi, không đọc. Trước khi ghi, nó ngó socket: số byte là 0 thì biết bên kia đã đóng. `close_notify` và session ticket của TLS 1.3 đều là byte chưa ai đọc nằm trong socket, nên phép ngó thấy "còn dữ liệu" và FIN phía sau không bao giờ lộ ra. Đây là lý do mục 3.6 không dùng `tls.Conn.CloseWrite` như kế hoạch gợi ý.
 
-**Chưa thử:** siem-go thật; thiết bị nào ngoài rsyslog; HAProxy đang tự tắt; hạn 30 giây (chỉ thử 5); kết nối im hai giờ.
+**siem-go thật (ticket 04).** HAProxy 3.4.11 với cấu hình syslog của LLD 15 mục 3.5 (một máy, `inter 1s`), rsyslog 8.2612.1, tiến trình `ingest` riêng:
+
+| Câu hỏi | Kết quả |
+|---|---|
+| Chỉ có `check port`, 6 giây | Mọi số đo từ chối là 0, không kết nối syslog nào được mở, HAProxy báo máy UP |
+| rsyslog gửi 500 dòng qua 5514 | 500 bản ghi, nguồn khai theo địa chỉ của rsyslog, `peer_addr` là rsyslog |
+| rsyslog gửi 500 dòng qua 6514, có chứng chỉ client | 500 bản ghi, nguồn theo chứng chỉ, `peer_addr` là rsyslog |
+| Chính máy đã khai cho một nguồn nối thẳng và gửi header giả | Đóng, `stranger` = 1, một dòng WARN nêu địa chỉ nó, 0 bản ghi |
+| `timeout client`, `timeout server` 2 giây, `timeout tunnel` 25 giây | Im 15 giây rồi gửi: vẫn nhận. Im tiếp: đứt đúng 25 giây sau lần gửi đó |
+
+**Chưa thử:** đóng êm với siem-go thật (ticket 13); thiết bị nào ngoài rsyslog; HAProxy đang tự tắt; hạn 30 giây (chỉ thử 5); kết nối im hai giờ.
 
 ### 3.1 Cấu hình
 
@@ -207,7 +219,7 @@ type Listener struct {
 	net.Listener
 	Trusted       []netip.Prefix // phải gửi header; nơi khác không được gửi
 	HeaderTimeout time.Duration  // 5 giây, tính từ lúc Accept
-	OnReject      func(reason string) // gọi đúng một lần cho một kết nối bị đóng vì header; không được chặn
+	OnReject      func(from net.Addr, reason string) // gọi đúng một lần cho một kết nối bị đóng vì header; không được chặn
 }
 
 func (l *Listener) Accept() (net.Conn, error) // luôn trả *Conn
@@ -224,7 +236,9 @@ func (c *Conn) CloseWrite() error // chuyển xuống lớp dưới; không có 
 func readHeader(r io.Reader) (addr netip.AddrPort, local bool, err error)
 ```
 
-`Trusted` rỗng thì cửa **không bọc**: đường chạy y hệt hôm nay.
+`from` là địa chỉ thật của bên nối tới, để dòng WARN nêu được nó.
+
+`Trusted` rỗng thì hai cửa syslog **vẫn bọc**, và mọi header đều là từ nơi chưa khai. Không bọc thì người quên khai proxy không thấy dòng nào nói ra; tệ hơn, ở cửa TCP trang nguồn mời họ khai địa chỉ của HAProxy, và khai rồi thì log của mọi máy sau nó đội tên một nguồn, với header thành một dòng rác ở đầu. Giá của lớp bọc: khoảng 1 ns mỗi lần đọc socket, không cấp phát (`BenchmarkConn_ReadDirect`). Kết nối thẳng không đổi gì khác.
 
 **Từ địa chỉ đã khai:**
 
@@ -236,7 +250,7 @@ func readHeader(r io.Reader) (addr netip.AddrPort, local bool, err error)
 | 15–16 | Độ dài `len`, 16 + `len` ≤ 4.096 | `too_long` |
 | Khối địa chỉ | `len` ≥ 12 hay ≥ 36 | `malformed` |
 | Phần còn lại | TLV: đọc rồi bỏ | |
-| Hết 5 giây, hay đứt | | `timeout`, `malformed`. Cổng đang tắt thì đóng mà không đếm |
+| Hết 5 giây, hay đứt | | `timeout`, `malformed`. Cổng đang tắt thì đóng mà không đếm. Hạn đọc của người gọi tới trước 5 giây thì cũng là `timeout` |
 
 LOCAL thì bỏ qua cả khối địa chỉ và giữ địa chỉ thật. Địa chỉ IPv4 gói trong IPv6 được `Unmap`, để khớp dải đã khai.
 
@@ -554,7 +568,7 @@ Một giá trị đổi cách ghi: `PeerAddr` của lô HTTP qua proxy là `ip:0
 
 | Chuyện | Điều gì xảy ra |
 |---|---|
-| Quên khai `ingest.trusted_proxies` mà HAProxy gửi header | Mọi kết nối syslog qua nó bị đóng, `reason="stranger"`, WARN nêu địa chỉ HAProxy. HTTP vẫn nhận, nhưng log ghi địa chỉ HAProxy |
+| Quên khai `ingest.trusted_proxies` mà HAProxy gửi header | Mọi kết nối syslog qua nó bị đóng. Cửa TLS: `reason="stranger"`, WARN nêu địa chỉ HAProxy. Cửa TCP: địa chỉ HAProxy chưa khai cho nguồn nào nên bị đóng trước khi đọc, và hiện ở trang nguồn là địa chỉ lạ; lỡ khai nó cho một nguồn thì thành `stranger`. HTTP vẫn nhận, nhưng log ghi địa chỉ HAProxy |
 | Khai mà HAProxy thiếu `send-proxy-v2` | Syslog bị đóng, `malformed`. Không bao giờ lấy nhầm địa chỉ HAProxy làm danh tính |
 | HAProxy bị chiếm | Khai được địa chỉ tuỳ ý cho **syslog TCP thường** (danh tính yếu, T-35) và cho log HTTP. Không giả được nguồn TLS: chứng chỉ do `ingest` kiểm. Token HTTP thì đọc được (G3C-1, TD-142) |
 | PostgreSQL chết | Vòng quét không đóng ai. Kết nối gửi tiếp vẫn nhận theo bản chụp cũ, như hôm nay. Lúc tắt: dòng nhịp sống tự hết hạn, việc ghi nốt số đếm mất 2 giây |
@@ -640,6 +654,10 @@ Log:
 | `TestConn_KeepsCallerDeadline` | Hạn đọc người gọi đặt trước và trong lúc chờ header đều được giữ | 04 |
 | `TestConn_PartialSignature` | Giống một phần rồi khác; giống một phần rồi EOF: không mất byte nào | 04 |
 | `FuzzReadHeader` | Mục 3.3 | 04 |
+| `TestListener_BadHeaderClosed` | Mỗi dòng của bảng mục 3.3 một ca: đóng ngay, đếm một lần, đúng lý do | 04 |
+| `TestConn_ReadHeaderCancelled` | Tắt lúc đang chờ header: thôi chờ ngay, không đếm | 04 |
+| `TestSyslog_StrangerProxyHeader_T30` | Không khai proxy nào: vẫn đóng, đếm đủ, WARN một dòng mỗi phút | 04 |
+| `TestSyslogTLS_PeerFromProxyHeader_T30` | Header trước bắt tay thật; nguồn vẫn từ chứng chỉ | 04 |
 | `TestSyslogTCP_IdentityFromProxyHeader_INV03` | Nguồn khai theo địa chỉ nhận đúng; header hỏng thì 0 bản ghi | 04 |
 | `TestSyslog_PerSourceLimit` | Trần hạ còn 2: cái thứ ba của nguồn A đóng, nguồn B vẫn vào; đóng một cái thì A vào lại được | 10 |
 | `TestSyslog_IdleConnClosedOnRevoke_INV09` | Cả hai cửa; không gửi byte nào; đóng trong 10 giây | 10 |

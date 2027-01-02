@@ -18,3 +18,7 @@
 - [ ] `FuzzReadHeader`: byte bất kỳ không làm panic, không đọc quá 4 KiB
 - [ ] Nguồn syslog TCP khai theo địa chỉ vẫn được nhận đúng khi đi qua HAProxy. Danh tính lấy từ header của HAProxy đã khai, không bao giờ từ nội dung log
 - [ ] Kết nối im vẫn sống khi các hạn khác của HAProxy đã qua (`timeout tunnel` 2 giờ)
+
+## Comments
+
+02/01/2027: mã xong, thử với một HAProxy 3.4 và rsyslog thật: 500 bản ghi TCP, 500 TLS, đúng nguồn và địa chỉ. Kết nối im thử với hạn thu nhỏ (client và server 2 giây, tunnel 25 giây): im 15 giây vẫn sống, đứt ở giây 25. Còn lại: hai cửa syslog trong `deploy/lab/lb/haproxy.cfg`, chờ ghép cùng ticket 05.

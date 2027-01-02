@@ -84,6 +84,7 @@ const (
 	KeyFeed        = "feed"      // tên danh sách tải; không bao giờ URL hay khoá của nó
 	KeyRelease     = "release"   // bản của kho luật đi kèm
 	KeySkipped     = "skipped"   // số mục bị bỏ qua, như luật không dịch được
+	KeyDoor        = "door"      // cửa nhận log, cùng giá trị với nhãn door của metric
 )
 
 const redacted = "[redacted]"

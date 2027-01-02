@@ -399,12 +399,15 @@ type logGate struct {
 }
 
 // pass trả true khi lúc now được ghi một dòng, và khoá cửa tới now + udpLogEvery.
-func (l *logGate) pass(now time.Time) bool {
+func (l *logGate) pass(now time.Time) bool { return l.passEvery(now, udpLogEvery) }
+
+// passEvery là pass với quãng do người gọi chọn.
+func (l *logGate) passEvery(now time.Time, every time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now.Before(l.next) {
 		return false
 	}
-	l.next = now.Add(udpLogEvery)
+	l.next = now.Add(every)
 	return true
 }

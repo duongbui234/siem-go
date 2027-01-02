@@ -20,6 +20,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/platform/kafkax"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
+	"github.com/duongbui234/siem-go/internal/platform/proxyproto"
 )
 
 // Lý do từ chối kết nối ở lớp TLS, nhãn reason của siem_ingest_rejected_total. Danh tính bị từ chối
@@ -38,20 +39,23 @@ const (
 	doorSyslogTCP = "syslog_tcp"
 )
 
-// serve xử lý một kết nối của cửa syslog TLS: bắt tay, tra chứng chỉ, rồi đọc bằng readStream, tra lại
+// serve xử lý một kết nối của cửa syslog TLS: đọc header PROXY, bắt tay, tra chứng chỉ, rồi đọc bằng readStream, tra lại
 // chứng chỉ ở mỗi bản ghi. Chặn tới khi kết nối đóng hoặc ctx bị huỷ; mỗi kết nối chạy trong goroutine
 // riêng. fail dừng cả cổng (onPublished dùng).
 func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCauseFunc) {
 	defer func() { _ = raw.Close() }() // đóng lỗi chỉ xảy ra khi kết nối đã hỏng, không còn gì để làm
 	g.m.connections.Inc()
 	defer g.m.connections.Dec()
-	peer := raw.RemoteAddr().String()
 
 	tc, ok := raw.(*tls.Conn)
 	if !ok {
-		g.log.ErrorContext(ctx, "listener returned non-tls connection", logging.KeyAddr, peer)
+		g.log.ErrorContext(ctx, "listener returned non-tls connection", logging.KeyAddr, raw.RemoteAddr().String())
 		return
 	}
+	if readProxyHeader(ctx, tc.NetConn()) != nil {
+		return // đã đóng và đã đếm ở wrapSyslog
+	}
+	peer := raw.RemoteAddr().String()
 	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	err := tc.HandshakeContext(hctx)
 	cancel()
@@ -104,6 +108,17 @@ func (g *Gateway) serve(ctx context.Context, raw net.Conn, fail context.CancelCa
 			return false
 		},
 	}, fail)
+}
+
+// readProxyHeader đọc header PROXY ở đầu c, kết nối mà wrapSyslog trả, trước khi ai hỏi địa chỉ của nó: RemoteAddr cũng tự
+// đọc, nhưng lần chờ đó không huỷ được khi đang tắt. Kết nối không tới từ máy cân bằng tải đã khai thì trả nil ngay. Chặn
+// tối đa proxyHeaderTimeout; lỗi thì c đã đóng.
+func readProxyHeader(ctx context.Context, c net.Conn) error {
+	p, ok := c.(*proxyproto.Conn)
+	if !ok {
+		return nil // cửa không có lớp đọc header: RemoteAddr là địa chỉ thật của kết nối, không ai khai hộ được
+	}
+	return p.ReadHeader(ctx)
 }
 
 // stream là một kết nối syslog đã có danh tính, chờ được đọc.
@@ -206,9 +221,11 @@ func (g *Gateway) rejectIdentity(ctx context.Context, log *slog.Logger, sum [32]
 
 // metrics là các số đo của hai cửa; số đo của hàng đợi ở gói publish.
 type metrics struct {
-	connections   prometheus.Gauge
-	rejected      *prometheus.CounterVec
-	authRejected  *prometheus.CounterVec
+	connections  prometheus.Gauge
+	rejected     *prometheus.CounterVec
+	authRejected *prometheus.CounterVec
+	// proxyRejected đếm kết nối syslog bị đóng vì header PROXY, theo cửa và hằng proxyproto.Reason….
+	proxyRejected *prometheus.CounterVec
 	truncated     *prometheus.CounterVec
 	framingErrors prometheus.Counter
 	requests      *prometheus.CounterVec
@@ -255,6 +272,11 @@ func newMetrics() metrics {
 			Name: "siem_ingest_auth_rejected_total",
 			Help: "Senders whose identity was not accepted, by door and reason.",
 		}, []string{"door", "reason"}),
+		proxyRejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "siem_ingest_proxy_rejected_total",
+			Help: "Syslog connections closed because of a PROXY protocol header, by door and reason; stranger means the sender " +
+				"is not in ingest.trusted_proxies.",
+		}, []string{"door", "reason"}),
 		truncated: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "siem_ingest_truncated_records_total",
 			Help: "Records truncated to the size limit of one record.",
@@ -289,7 +311,7 @@ func newMetrics() metrics {
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone, m.forwardedInvalid, m.udpPackets} {
+	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.proxyRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone, m.forwardedInvalid, m.udpPackets} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

@@ -50,6 +50,8 @@ Listener này được bọc **dưới** TLS:
 func (g *Gateway) syslogListener(l net.Listener) net.Listener {
 	return tls.NewListener(connlimit.Listener(l, g.syslogLimit), g.syslogTLS)
 }
+// Từ ticket 04 của giai đoạn 3C có thêm một lớp ở giữa, trong wrapSyslog: bộ đọc header PROXY.
+// Phần dưới đây vẫn đúng; bài 04 của giai đoạn 3C giải thích lớp mới.
 // l                          net.Listener, trả *net.TCPConn
 // connlimit.Listener(l, …)   trả *connlimit.conn bọc *net.TCPConn
 // tls.NewListener(…)         trả *tls.Conn bọc *connlimit.conn   ← serve đòi đúng kiểu này

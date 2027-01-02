@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -365,6 +366,51 @@ func TestIngest_SlowBodyOverTLS_T22(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Người lạ gửi header PROXY vào một cửa syslog thật nhiều lần: lần nào cũng đếm, nhưng log WARN chỉ một dòng mỗi phút cho
+// mỗi cửa (T-22), có địa chỉ của nó và không có byte nào của header. Không khai proxy nào thì cũng vậy (T-30).
+func TestSyslog_StrangerProxyHeader_T30(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer // chỉ goroutine của bài ghi: wrapSyslog báo ngay trong lời gọi Read
+		g := &Gateway{log: slog.New(slog.NewTextHandler(&logs, nil)), m: newMetrics(), syslogLimit: 100}
+		reg := prometheus.NewRegistry()
+		if err := g.m.register(reg); err != nil {
+			t.Fatal(err)
+		}
+		inner := newPipeListener()
+		l := g.wrapSyslog(inner, doorSyslogTCP)
+		const header = "\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c\xc0\x00\x02\x07\xac\x1f\x56\x15\x9c\x41\x19\x72"
+		for range 2 {
+			for range 3 {
+				go func() {
+					c, err := inner.dial()
+					if err != nil {
+						return
+					}
+					_, _ = c.Write([]byte(header)) // hỏng giữa chừng: cửa đóng sau 12 byte
+				}()
+				c, err := l.Accept()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := c.Read(make([]byte, 64)); n != 0 || err == nil {
+					t.Errorf("Read = %d, %v, muốn 0 byte và lỗi", n, err)
+				}
+			}
+			time.Sleep(strangerLogEvery)
+		}
+		if n := counter(t, reg, "siem_ingest_proxy_rejected_total", doorSyslogTCP, "stranger"); n != 6 {
+			t.Errorf("siem_ingest_proxy_rejected_total = %v, muốn 6", n)
+		}
+		if n := strings.Count(logs.String(), "level=WARN"); n != 2 || strings.Contains(logs.String(), "QUIT") {
+			t.Errorf("%d dòng WARN, muốn 2 (hai phút) và không có byte của header:\n%s", n, logs.String())
+		}
+		if !strings.Contains(logs.String(), "addr=") || !strings.Contains(logs.String(), "door=syslog_tcp") {
+			t.Errorf("WARN thiếu địa chỉ hay cửa:\n%s", logs.String())
+		}
+	})
 }
 
 // Trần của cửa syslog tính cả kết nối đang bắt tay, và không kết nối dở hay việc tắt nào giữ chỗ mãi

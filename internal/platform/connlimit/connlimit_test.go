@@ -48,6 +48,61 @@ func (l *pipeListener) dial() (net.Conn, error) {
 	}
 }
 
+// halfCloser là kết nối nhớ số lần CloseWrite được gọi.
+type halfCloser struct {
+	net.Conn
+	calls int
+}
+
+// CloseWrite đếm một lần gọi.
+func (c *halfCloser) CloseWrite() error {
+	c.calls++
+	return nil
+}
+
+// CloseWrite đi qua lớp trần kết nối xuống tới socket, và không trả chỗ: kết nối vẫn còn đó tới Close. Lớp dưới không có
+// CloseWrite thì người gọi nhận ErrUnsupported chứ không tưởng là đã đóng.
+func TestConn_CloseWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		inner := &pipeListener{conns: make(chan net.Conn, 2), closed: make(chan struct{})}
+		l := connlimit.Listener(inner, 1)
+		server, client := net.Pipe()
+		defer func() { _ = client.Close() }()
+		under := &halfCloser{Conn: server}
+		inner.conns <- under
+		inner.conns <- server
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		half, ok := c.(interface{ CloseWrite() error })
+		if !ok {
+			t.Fatal("kết nối của connlimit không có CloseWrite")
+		}
+		if err := half.CloseWrite(); err != nil || under.calls != 1 {
+			t.Errorf("CloseWrite = %v, socket được gọi %d lần, muốn một", err, under.calls)
+		}
+		next := make(chan net.Conn, 1)
+		go func() {
+			c, err := l.Accept()
+			if err == nil {
+				next <- c
+			}
+		}()
+		synctest.Wait()
+		if len(next) != 0 {
+			t.Error("CloseWrite đã trả chỗ")
+		}
+		_ = c.Close()
+		plain := <-next
+		if err := plain.(interface{ CloseWrite() error }).CloseWrite(); !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("CloseWrite khi lớp dưới không có = %v, muốn ErrUnsupported", err)
+		}
+		_ = plain.Close()
+	})
+}
+
 // Quá trần kết nối thì kết nối kế tiếp chờ, không bị từ chối; đóng một kết nối thì nó vào; đóng listener đánh thức
 // Accept đang chờ chỗ (T-22).
 func TestLimitListener_T22(t *testing.T) {

@@ -29,7 +29,9 @@ docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' <c
 - Giữ nguyên `Host`. Đổi nó thì đăng nhập và mọi form trên web bị từ chối.
 - Chỉ một tầng proxy. Hai tầng nối nhau thì siem-go thấy địa chỉ của tầng ngoài, không thấy người gửi.
 
-Địa chỉ này không bao giờ là danh tính: nguồn log vẫn lấy từ token, người dùng vẫn từ phiên hay khoá API.
+**Syslog TLS và TCP:** cùng khoá `ingest.trusted_proxies`, nhưng địa chỉ đi bằng header PROXY v2 chứ không phải HTTP. HAProxy: `mode tcp`, thêm `send-proxy-v2` vào mỗi dòng `server`, và kiểm sức khoẻ ở cổng quản trị (`check port 9464`), không kiểm thẳng cổng syslog. Đã khai máy nào thì máy đó **phải** gửi header; quên `send-proxy-v2` thì mọi kết nối syslog qua nó bị đóng. Máy chưa khai mà gửi header cũng bị đóng. Cả hai được đếm ở `siem_ingest_proxy_rejected_total`. Syslog UDP không đi qua máy cân bằng tải.
+
+Ở HTTP và syslog TLS, địa chỉ này không bao giờ là danh tính: nguồn log lấy từ token hay chứng chỉ, người dùng lấy từ phiên hay khoá API. Riêng nguồn syslog TCP khai theo địa chỉ thì nó **là** danh tính, nên ai chiếm được HAProxy là giả được các nguồn đó.
 
 ## Kiểm
 

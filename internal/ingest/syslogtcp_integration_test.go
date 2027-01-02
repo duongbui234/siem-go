@@ -3,10 +3,13 @@
 package ingest_test
 
 import (
+	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +155,116 @@ func TestSyslogTCP_AddressRemoved_INV09(t *testing.T) {
 			consume(t, topic, 1)
 		})
 	}
+}
+
+// proxyHeader dựng header PROXY v2 mà HAProxy gửi cho một kết nối TCP/IPv4 từ from, với họ địa chỉ family (0x11 là TCP).
+func proxyHeader(t *testing.T, from string, family byte) []byte {
+	t.Helper()
+	ap := netip.MustParseAddrPort(from)
+	h := append([]byte("\r\n\r\n\x00\r\nQUIT\n\x21"), family, 0, 12)
+	h = append(h, ap.Addr().AsSlice()...)
+	h = append(h, 127, 0, 0, 1)
+	h = binary.BigEndian.AppendUint16(h, ap.Port())
+	return binary.BigEndian.AppendUint16(h, 5514)
+}
+
+// Sau máy cân bằng tải đã khai, danh tính ở cửa TCP là địa chỉ trong header của nó: nguồn khai địa chỉ thật của thiết bị
+// nhận đúng bản ghi, dù nội dung tự khai là máy khác (INV-03). Header thiếu, hỏng, LOCAL, hay từ nơi chưa khai thì không
+// bản ghi nào được nhận, kể cả khi địa chỉ trong header là của một nguồn (T-30, T-35).
+func TestSyslogTCP_IdentityFromProxyHeader_INV03(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	gw := startGateway(t, testkit.NewPKI(t), options{topic: topic, syslogTCP: true, noClientCA: true, trusted: []string{"127.0.0.9"}})
+	gw.dir.setAddr("192.0.2.7", answer{source: "web-01", verdict: identity.Known})
+	gw.dir.setAddr("127.0.0.4", answer{source: "db-01", verdict: identity.Known}) // nối thẳng, không qua proxy
+	line := octet(syslog("db-01", 0, 0))
+
+	good := gw.dialTCP(t, "127.0.0.9")
+	send(t, good, slices.Concat(proxyHeader(t, "192.0.2.7:40001", 0x11), line))
+	gw.waitAcked(t, "web-01", 1, 30*time.Second)
+	direct := gw.dialTCP(t, "127.0.0.4")
+	send(t, direct, octet(syslog("web-01", 1, 0)))
+	gw.waitAcked(t, "db-01", 1, 30*time.Second)
+
+	refused := []struct {
+		name, from string
+		data       []byte
+		metric     string
+		labels     map[string]string
+	}{
+		{"proxy không gửi header", "127.0.0.9", line, "siem_ingest_proxy_rejected_total", map[string]string{"door": "syslog_tcp", "reason": "malformed"}},
+		{"header UDP", "127.0.0.9", slices.Concat(proxyHeader(t, "192.0.2.7:40001", 0x12), line), "siem_ingest_proxy_rejected_total", map[string]string{"door": "syslog_tcp", "reason": "family"}},
+		{
+			"địa chỉ trong header chưa khai", "127.0.0.9", slices.Concat(proxyHeader(t, "192.0.2.8:40001", 0x11), line),
+			"siem_ingest_auth_rejected_total",
+			map[string]string{"door": "syslog_tcp", "reason": "unknown"},
+		},
+		{"nguồn đã khai giả làm proxy", "127.0.0.4", slices.Concat(proxyHeader(t, "192.0.2.7:40001", 0x11), line), "siem_ingest_proxy_rejected_total", map[string]string{"door": "syslog_tcp", "reason": "stranger"}},
+	}
+	for _, tt := range refused {
+		conn := gw.dialTCP(t, tt.from)
+		_, _ = conn.Write(tt.data) // có thể hỏng vì kết nối đã bị đóng
+		wantPlainClosed(t, conn)
+		waitFor(t, tt.name+": đếm", func() bool { return gw.metric(t, tt.metric, tt.labels) == 1 })
+	}
+	// LOCAL mang địa chỉ của chính proxy, và không nguồn nào khai địa chỉ đó.
+	local := gw.dialTCP(t, "127.0.0.9")
+	_, _ = local.Write(slices.Concat([]byte("\r\n\r\n\x00\r\nQUIT\n\x20\x00\x00\x00"), line))
+	wantPlainClosed(t, local)
+
+	var senders []string
+	for _, s := range gw.TakeUndeclared() {
+		senders = append(senders, s.Address.String())
+	}
+	slices.Sort(senders)
+	if want := []string{"127.0.0.9", "192.0.2.8"}; !slices.Equal(senders, want) {
+		t.Errorf("địa chỉ lạ được nhớ = %v, muốn %v", senders, want)
+	}
+	got := map[string]string{}
+	for _, kr := range consume(t, topic, 2) {
+		rec := decode(t, kr)
+		got[rec.GetSourceId()] = rec.GetPeerAddr()
+	}
+	if got["web-01"] != "192.0.2.7:40001" || !strings.HasPrefix(got["db-01"], "127.0.0.4:") || len(got) != 2 {
+		t.Errorf("nguồn và địa chỉ của bản ghi = %v", got)
+	}
+}
+
+// Cửa TLS qua máy cân bằng tải: header nằm trước bắt tay, bản ghi mang địa chỉ trong header, còn nguồn vẫn chỉ từ chứng
+// chỉ client (INV-03, T-30). Proxy đã khai mà không gửi header thì bắt tay không bao giờ bắt đầu.
+func TestSyslogTLS_PeerFromProxyHeader_T30(t *testing.T) {
+	t.Parallel()
+	topic := testkit.Topic(t, 1)
+	pki := testkit.NewPKI(t)
+	web := pki.Client(t, "web-01", time.Now().Add(time.Hour))
+	gw := startGateway(t, pki, options{topic: topic, trusted: []string{"127.0.0.9"}}, source{id: "web-01", cert: web})
+	// open nối từ địa chỉ của proxy, gửi header nếu có, rồi bắt tay.
+	open := func(header []byte) (*tls.Conn, error) {
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 9)}, Timeout: 10 * time.Second}
+		raw, err := d.DialContext(t.Context(), "tcp", gw.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		send(t, raw, header)
+		tc := tls.Client(raw, gw.clientTLS(t, &web))
+		return tc, tc.HandshakeContext(t.Context())
+	}
+	conn, err := open(proxyHeader(t, "192.0.2.7:40001", 0x11))
+	if err != nil {
+		t.Fatalf("bắt tay sau header: %v", err)
+	}
+	send(t, conn, octet(syslog("db-01", 0, 0)))
+	gw.waitAcked(t, "web-01", 1, 30*time.Second)
+	if rec := decode(t, consume(t, topic, 1)[0]); rec.GetPeerAddr() != "192.0.2.7:40001" || rec.GetSourceId() != "web-01" {
+		t.Errorf("bản ghi mang địa chỉ %q, nguồn %q", rec.GetPeerAddr(), rec.GetSourceId())
+	}
+	if _, err := open(nil); err == nil {
+		t.Error("bắt tay được dù proxy không gửi header")
+	}
+	waitFor(t, "đếm header thiếu", func() bool {
+		return gw.metric(t, "siem_ingest_proxy_rejected_total", map[string]string{"door": "syslog", "reason": "malformed"}) == 1
+	})
 }
 
 // Dòng dài quá trần một bản ghi bị cắt và mang cờ truncated, dòng kế vẫn đúng: cùng bộ tách khung,
