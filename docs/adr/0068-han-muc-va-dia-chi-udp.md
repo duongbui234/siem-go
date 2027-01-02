@@ -1,6 +1,6 @@
 # ADR-0068. Hạn mức tính bằng byte và có sẵn cho mọi nguồn; syslog được trọn số ở mỗi `ingest`; UDP có địa chỉ ảo riêng
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 02/01/2027)
 - **Ngày:** 02/01/2027
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung [ADR-0029](0029-can-bang-tai-va-san-sang.md); đổi hai dòng của nó (cách chia hạn mức, và nơi lấy số máy). Phần còn lại giữ nguyên

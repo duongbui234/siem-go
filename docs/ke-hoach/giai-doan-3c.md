@@ -1,6 +1,6 @@
 # Giai đoạn 3C: Nhân bản phần Go
 
-**Trạng thái:** Grill xong hai vòng ngày 02/01/2027 (mục 9); ADR-0068 và 0069 chờ ddevtk duyệt. Soát lại theo mã 3B và thử trước phần cân bằng tải ngày 02/01/2027 ([số đo 02/01/2027](../nghien-cuu/2027-01-02-do-truoc-giai-doan-3c.md)). Chưa có mã.
+**Trạng thái:** Grill xong hai vòng ngày 02/01/2027 (mục 9); ddevtk duyệt ADR-0068 và 0069 cùng ngày. [Spec và 27 ticket](../../.scratch/giai-doan-3c/spec.md) đã viết. Soát lại theo mã 3B và thử trước phần cân bằng tải ngày 02/01/2027 ([số đo 02/01/2027](../nghien-cuu/2027-01-02-do-truoc-giai-doan-3c.md)). Chưa có mã.
 
 **Cần xong trước:** mã của giai đoạn [2](giai-doan-2.md) và [3B](giai-doan-3b.md); bài thoát của 2, 3A, 3B chỉ chặn tag `v0.3.0` (G3C-13). **ADR:** [0022](../adr/0022-luat-tuc-thoi-doc-kafka.md), [0023](../adr/0023-ban-chup-nguon-va-token.md), [0027](../adr/0027-luat-theo-lich-nhieu-ban.md), [0029](../adr/0029-can-bang-tai-va-san-sang.md), [0030](../adr/0030-ba-mien-loi-hai-kieu-cai.md), [0068](../adr/0068-han-muc-va-dia-chi-udp.md), [0069](../adr/0069-hai-phien-ban-chay-lan.md). **Tag khi xong:** `v0.3.0`, tag chung của cả giai đoạn 3.
 
@@ -134,7 +134,7 @@ flowchart LR
 | HTTP 8444, web và API 8086 | L7: giải TLS, chia **từng yêu cầu**, mã hoá lại tới tiến trình (câu G3C-1) | `X-Forwarded-For`, HAProxy ghi đè giá trị người gửi tự đặt |
 | Syslog TLS 6514, TCP 5514 | L4: chuyển thẳng, `send-proxy-v2` | PROXY protocol v2 |
 | Syslog UDP 5514 | Không qua HAProxy: một địa chỉ ảo riêng, nằm ở một `ingest` đang dùng được ([ADR-0068](../adr/0068-han-muc-va-dia-chi-udp.md)) | Địa chỉ gói tin |
-| HTTP có mTLS | L4 ở một cổng riêng, chỉ mở khi có người khai | PROXY protocol v2 |
+| HTTP có mTLS | **Chưa làm ở 3C:** `ingest` chưa có cửa này, HTTP chỉ nhận token (TD-142). Khi có thì L4 ở một cổng riêng | PROXY protocol v2 |
 
 HAProxy hỏi `GET /readyz` ở cổng 9464: `inter 2s fall 3 rise 2`. Trang 503 của chính HAProxy cũng kèm `Retry-After`.
 
@@ -155,7 +155,7 @@ type Listener struct {
 }
 ```
 
-Lớp bọc này chỉ dùng cho cửa syslog và cổng mTLS; cửa HTTP thường đọc `X-Forwarded-For`. Header nằm **trước** TLS, vì HAProxy không giải mã. Luật đọc, theo [đặc tả PROXY protocol](https://www.haproxy.org/download/3.2/doc/proxy-protocol.txt):
+Lớp bọc này chỉ dùng cho cửa syslog; cửa HTTP thường đọc `X-Forwarded-For`. Header nằm **trước** TLS, vì HAProxy không giải mã. Luật đọc, theo [đặc tả PROXY protocol](https://www.haproxy.org/download/3.2/doc/proxy-protocol.txt):
 
 | Kết nối | Có header | Kết quả |
 |---|---|---|
@@ -215,7 +215,7 @@ ingest-1 (gói app nối dây)
 
 ```sql
 CREATE TABLE siem.instances (
-  instance_id uuid PRIMARY KEY,            -- sinh lúc tiến trình khởi động
+  instance_id uuid PRIMARY KEY,            -- sinh lúc khởi động; -target=all cần một dòng mỗi target, LLD 15 chốt khoá
   target      text NOT NULL,               -- ingest, normalizer, jobs…; hạn mức chỉ đếm ingest
   last_seen   timestamptz NOT NULL         -- now() của PostgreSQL
 );
@@ -343,7 +343,7 @@ Với `matcher`, Kafka làm việc đó: quá 45 giây không có nhịp thì b�
 
 **Khi hỏng:**
 
-- `jobs` chết: luật chạy lại ở bản kia trong 35 giây. `matcher` bị giết: trễ khoảng 45 giây; tắt êm thì chuyển ngay.
+- `jobs` chết: luật chạy lại ở bản kia trong 35 giây. `matcher` bị giết: trễ khoảng 45 giây; tắt êm thì chuyển ngay, miễn là không đặt khoá `instance` (có tên thì lúc tắt nó không báo rời nhóm).
 - Giữ 45 giây, không hạ: hạ xuống thì một lần dọn rác hay một đợt CPU bận cũng gây chia lại.
 - ClickHouse chết: hai `event-sink` cùng dừng đọc, không bản nào bị loại khỏi nhóm vì chờ.
 - Một `ingest` dừng hình: HAProxy loại sau 6 giây; yêu cầu đang ở đó hết hạn 15 giây, người gửi gửi lại. Kết nối syslog ở đó đứng tới khi nó tỉnh.
@@ -471,7 +471,7 @@ Chốt ngày 02/01/2027; ddevtk chọn theo cả bảy đề nghị. G3C-13 là 
 
 | Câu | Chốt | Đã loại | Cái mất |
 |---|---|---|---|
-| **G3C-1.** HTTP chia ở tầng nào | L7: HAProxy giải TLS, chia từng yêu cầu, mã hoá lại | L4: 100 lô của một kết nối vào một máy; HAProxy không thấy 503; "0 yêu cầu lỗi" phụ thuộc người gửi | Ai chiếm được máy cân bằng tải thì đọc được token và log. Nguồn cần chặt hơn dùng mTLS, vẫn L4 |
+| **G3C-1.** HTTP chia ở tầng nào | L7: HAProxy giải TLS, chia từng yêu cầu, mã hoá lại | L4: 100 lô của một kết nối vào một máy; HAProxy không thấy 503; "0 yêu cầu lỗi" phụ thuộc người gửi | Ai chiếm được máy cân bằng tải thì đọc được token và log. Nguồn cần chặt hơn phải dùng syslog TLS, vẫn L4: cửa HTTP có mTLS chưa có (sửa 02/01/2027, TD-142) |
 | **G3C-2.** Kiểu `single` nâng cấp có gián đoạn không | Có; giữ `siemctl upgrade` như 3B.10 | Hai tiến trình sau HAProxy: thêm một thành phần và 1–2 GB RAM cho mọi người. `SO_REUSEPORT`: hai bản `all` cùng chạy, kết nối đang chờ có thể rớt | Mỗi lần nâng cấp ngừng nhận vài giây, UDP lúc đó mất. Câu ở mục 10 không dùng được cho tới khi có lệnh cài nhiều máy (5.2) |
 | **G3C-3.** Ai biết có bao nhiêu bản đang sống | Mỗi tiến trình ghi nhịp vào PostgreSQL mỗi 5 giây, hết hạn sau 15 | Nhóm Kafka giả: số đếm đứng yên khi chia lại. Khai trong cấu hình: chết một máy thì nguồn mất một phần ba hạn mức | PostgreSQL và một `ingest` chết cùng lúc thì nguồn bị nhận chậm hơn hạn mức |
 | **G3C-4.** "Bản cũ" của bài nâng rồi lùi | Tag `v0.3.0-rc.1` khi xong 3C.4, kèm một migration cài lỗi | `v0.2.0`: chưa có tag đó, và chắc chắn đỏ ở phần tắt. Commit ngay trước: luôn xanh | Hai bản khác nhau ít; bước nhảy lớn đầu tiên tới giai đoạn 4 mới thử |

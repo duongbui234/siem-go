@@ -2,6 +2,8 @@
 
 **Trạng thái:** Đã duyệt (ddevtk, 23/12/2026).
 
+**Thay đổi 02/01/2027 (giai đoạn 3C, lúc chia ticket):** thêm TD-142.
+
 **Thay đổi 31/12/2026 (giai đoạn 3B, ticket 54):** thêm TD-135 tới TD-137.
 
 **Thay đổi 31/12/2026 (giai đoạn 3B, ticket 55):** thêm TD-138.
@@ -307,3 +309,4 @@ TD-03, 05, 06, 08 chưa từng sinh ra; mã không dùng lại.
 | TD-138 | Đường "lần đầu thấy" của ticket 55 chưa được chạy trên một bản cài đang hoạt động: câu đồng hồ giả ở README của lab, ba luật đi kèm và ô hồ sơ mới chỉ được thử bằng bài trên ClickHouse của lab | Lab dùng chung với các phiên khác trong lúc làm, và một bản cài mới cần 14 ngày lịch sử | Lần dựng bản thử kế tiếp: làm bước kiểm nhanh của ticket 55 (gửi một kết nối tới địa chỉ công khai mới sau khi đặt đồng hồ giả, thấy tín hiệu) | Vừa | Mở |
 | TD-140 | Câu báo đổi định dạng (việc `format-check`) chỉ kể trang đi kèm đang đọc trường đã mất; trang người dùng tự tạo đọc trường đó không được nhắc, nên ô của nó trống mà không ai được báo | Việc chạy trong `jobs` bằng `siem_app`, tài khoản không có quyền trên `siem.dashboards`; cấp thêm quyền đọc là cho tiến trình đọc log của người ngoài thấy câu của mọi người | Khi người dùng dựa vào trang tự tạo để trực: cấp `siem_app` đọc riêng cột tóm tắt có ghi trường đang đọc | Thấp | Mở |
 | TD-141 | Trang dashboard không in câu của ô: người xem trang người khác chia sẻ muốn biết số tính từ câu nào phải bấm vào hình (chỉ cột, nước, ô nhóm), xuất tệp hay chép trang (T-101) | Khung ô dùng chung với trang đi kèm và trang hồ sơ, chưa có chỗ cho câu; ticket 59 không đòi | Khi người trực dùng số trên trang của nhau: thêm phần "câu của ô" mở ra được ở trang người dùng | Thấp | Mở |
+| TD-142 | Cửa HTTP chỉ nhận token; HTTP có mTLS mà [ADR-0023](adr/0023-ban-chup-nguon-va-token.md) và [ADR-0029](adr/0029-can-bang-tai-va-san-sang.md) nêu chưa từng được viết. Từ 3C.1, HAProxy giải TLS của cửa HTTP, nên ai chiếm được máy cân bằng tải thì đọc được token và log của mọi nguồn HTTP | Chưa nguồn nào cần; thêm cửa là thêm một đường danh tính. Nguồn cần chặt hơn dùng syslog TLS, đi thẳng tới `ingest` | Khi có nguồn HTTP không được phép để lộ cho máy cân bằng tải, hay trước khi cắt máy thật (giai đoạn 7) | Vừa | Mở |

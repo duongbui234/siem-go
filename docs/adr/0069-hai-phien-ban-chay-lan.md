@@ -1,6 +1,6 @@
 # ADR-0069. Hai phiên bản liền nhau chạy lẫn và lùi được; câu "nâng cấp không mất log" chờ tới khi có lệnh cài nhiều bản
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận (ddevtk, 02/01/2027)
 - **Ngày:** 02/01/2027
 - **Người quyết định:** ddevtk
 - **Thay thế:** không. Bổ sung [ADR-0030](0030-ba-mien-loi-hai-kieu-cai.md), bảng "Được phép nói gì"

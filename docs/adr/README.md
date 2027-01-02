@@ -1,5 +1,7 @@
 # ADR: bản ghi quyết định kiến trúc
 
+**Thay đổi 02/01/2027 (2):** ADR-0068 và 0069 chuyển sang Chấp nhận (ddevtk).
+
 **Thay đổi 02/01/2027:** thêm ADR-0068 và 0069 (Đề xuất), từ lần grill giai đoạn 3C.
 
 **Thay đổi 31/12/2026:** ADR-0061 tới 0066 chuyển sang Chấp nhận (ddevtk).
@@ -164,8 +166,8 @@ ADR ghi **kết luận** của một quyết định kiến trúc: bối cảnh,
 | [0065](0065-ca-chua-co-lop-duoc-dat-gio-thiet-bi.md) | Ca "chưa có lớp" được đặt `time` của thiết bị, và chỉ `time` | Chấp nhận (ddevtk, 31/12/2026) | T-28; TD-106; bổ sung 0050 |
 | [0066](0066-duong-rest-viec-can-lam.md) | Đường REST `GET /v1/todo` cho trang việc cần làm | Chấp nhận (ddevtk, 31/12/2026) | 3B.10; ticket 50 |
 | [0067](0067-kenh-windows-trong-truong-da-thay.md) | Bảng trường đã thấy giữ cả kênh Windows; `GET /v1/coverage` trả thêm kênh | Chấp nhận (ddevtk, 30/12/2026) | TD-110, T-86; bổ sung 0059 |
-| [0068](0068-han-muc-va-dia-chi-udp.md) | Hạn mức tính bằng byte, có sẵn 2 MB/giây; syslog được trọn số ở mỗi `ingest`; UDP có địa chỉ ảo riêng | Đề xuất | T-03, INV-10, 15; TD-33, 37; bổ sung 0029, 0042 |
-| [0069](0069-hai-phien-ban-chay-lan.md) | Hai phiên bản liền nhau chạy lẫn và lùi được; câu "nâng cấp không mất log" chờ tới 5.2 | Đề xuất | NFR-26, F-17; bổ sung 0030 |
+| [0068](0068-han-muc-va-dia-chi-udp.md) | Hạn mức tính bằng byte, có sẵn 2 MB/giây; syslog được trọn số ở mỗi `ingest`; UDP có địa chỉ ảo riêng | Chấp nhận (ddevtk, 02/01/2027) | T-03, INV-10, 15; TD-33, 37; bổ sung 0029, 0042 |
+| [0069](0069-hai-phien-ban-chay-lan.md) | Hai phiên bản liền nhau chạy lẫn và lùi được; câu "nâng cấp không mất log" chờ tới 5.2 | Chấp nhận (ddevtk, 02/01/2027) | NFR-26, F-17; bổ sung 0030 |
 
 ADR-0001, 0002, 0005, 0008, 0016, 0017, 0019 giữ hiệu lực bên cạnh ADR-0020 đến 0035. ADR-0002 và 0005 có nhắc tenant; phần đó hết nghĩa vì mỗi bản cài chỉ có một tổ chức. ADR-0008 (gói nội dung có chữ ký) lùi sau bản 1.0. ADR-0017 có nhắc spool; đọc là "bộ tính bằng Go" (ADR-0031).
 
