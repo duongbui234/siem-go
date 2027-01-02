@@ -33,7 +33,7 @@ jobs:
         run: |
           echo "## Lab nhiều bản trên máy CI" >> "$GITHUB_STEP_SUMMARY"
           start=$SECONDS
-          make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+          make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres seaweedfs"
           echo "- Dựng lab: $((SECONDS - start)) giây" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Dựng image
