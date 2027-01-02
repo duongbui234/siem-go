@@ -1,0 +1,61 @@
+# Đo lab nhiều bản trên máy CI miễn phí: thời gian, RAM, đĩa (phép thử 6 của giai đoạn 3C). Chỉ chạy tay. Số đo này quyết
+# việc `rolling` có chạy ở mỗi lần push được không (ADR-0069, G3C-12); việc đó có rồi thì tệp này bị xoá.
+name: multi-fit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: đo lab nhiều bản
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Đọc toolchain từ go.mod
+        id: toolchain
+        run: echo "version=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache-dependency-path: go.sum
+
+      - name: Dựng lab
+        run: |
+          echo "## Lab nhiều bản trên máy CI" >> "$GITHUB_STEP_SUMMARY"
+          start=$SECONDS
+          make lab-up LAB_SERVICES="kafka-1 kafka-2 kafka-3 clickhouse postgres"
+          echo "- Dựng lab: $((SECONDS - start)) giây" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dựng image
+        run: |
+          start=$SECONDS
+          make image
+          echo "- Dựng image: $((SECONDS - start)) giây" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dựng lab nhiều bản
+        run: |
+          start=$SECONDS
+          make lab-multi-up MULTI_IMAGE=siem-go:local
+          echo "- Dựng 13 tiến trình: $((SECONDS - start)) giây" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Thay 13 tiến trình, hai vòng, 200 EPS
+        shell: bash # có pipefail: script hỏng thì bước hỏng, dù đầu ra đi qua tee
+        run: |
+          RATE=200 scripts/multi-fit.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+
+      - name: Trạng thái container và log khi hỏng
+        if: failure()
+        run: |
+          docker ps --all
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=siem-go-multi); do docker logs --tail 30 "$c"; done
