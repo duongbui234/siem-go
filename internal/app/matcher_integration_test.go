@@ -22,6 +22,7 @@ import (
 	eventv1 "github.com/duongbui234/siem-go/gen/siem/event/v1"
 	ingestv1 "github.com/duongbui234/siem-go/gen/siem/ingest/v1"
 	"github.com/duongbui234/siem-go/internal/app"
+	"github.com/duongbui234/siem-go/internal/contract"
 	"github.com/duongbui234/siem-go/internal/detect"
 	"github.com/duongbui234/siem-go/internal/lookup"
 	"github.com/duongbui234/siem-go/internal/lookup/lookuptest"
@@ -54,6 +55,16 @@ type runningMatcher struct {
 	signals  []*alertv1.Signal // mọi tín hiệu đã đọc, theo thứ tự
 	poll     func(wait time.Duration)
 	logs     *logBuffer
+}
+
+// recordKind trả loại của một bản ghi trong topic alert, đọc từ header như bộ đọc của jobs; rỗng khi thiếu header.
+func recordKind(r *kafkax.Record) string {
+	for _, h := range r.Headers {
+		if h.Key == contract.AlertKindHeader {
+			return string(h.Value)
+		}
+	}
+	return ""
 }
 
 // waitFor đọc tín hiệu tới khi done trả true, gọi again (nil được) giữa hai lần đọc. Hỏng bài sau 30 giây, kèm what.
@@ -157,6 +168,12 @@ func startMatcher(t *testing.T, prepare func(m *runningMatcher)) *runningMatcher
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		defer cancel()
 		for _, r := range consumer.PollFetches(ctx).Records() {
+			// Topic alert còn mang bản tin sức khoẻ của luật: máy đang nặng tải thì bộ ngắt có thể báo giữa bài. Đọc nó như một
+			// tín hiệu là đỏ oan với lỗi giải mã.
+			if kind := recordKind(r); kind != contract.AlertKindSignal {
+				t.Logf("bỏ qua một bản ghi %q của topic alert, luật %s", kind, r.Key)
+				continue
+			}
 			sig := &alertv1.Signal{}
 			if err := proto.Unmarshal(r.Value, sig); err != nil {
 				t.Fatal(err)
