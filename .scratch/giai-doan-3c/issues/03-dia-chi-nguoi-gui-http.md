@@ -1,6 +1,6 @@
 # 03: Địa chỉ người gửi thật ở cửa HTTP, API và web
 
-**Status:** ready-for-agent
+**Status:** in-progress
 **Loại:** feat
 **Khu vực:** ingest, api, web, auth, config
 **Thiết kế:** mục 3C.1 của [kế hoạch 3C](../../../docs/ke-hoach/giai-doan-3c.md); T-30

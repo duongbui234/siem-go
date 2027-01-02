@@ -199,6 +199,8 @@ type options struct {
 	syslogUDP   bool // mở cửa syslog UDP ở 127.0.0.1:0
 	// udpBuffer đổi bộ đệm nhận xin cho cổng UDP; 0: giữ mặc định.
 	udpBuffer int
+	// trusted là ingest.trusted_proxies; nil: không tin ai.
+	trusted []string
 	// reader là nhóm phải đọc xong ingest.raw; rỗng: "normalizer", chưa chốt gì ở topic của bài.
 	reader string
 }
@@ -224,6 +226,7 @@ func startGateway(t *testing.T, pki *testkit.PKI, o options, sources ...source) 
 	cfg := config.Ingest{
 		HTTPAddr: httpAddr, SyslogTLSAddr: "127.0.0.1:0", TLSCert: server.CertFile, TLSKey: server.KeyFile, ClientCA: pki.CAFile,
 		QueueBytes: o.queueBytes, TotalQueueBytes: o.totalBytes, GatewayID: "gw-test",
+		TrustedProxies: o.trusted,
 	}
 	if o.syslogTCP {
 		cfg.SyslogTCPAddr = "127.0.0.1:0"
@@ -1161,6 +1164,35 @@ func TestIngest_HTTPReachesKafka_INV01(t *testing.T) {
 	}
 	if got := gw.acked("bastion"); got != 10_002 {
 		t.Errorf("bộ đếm đã nhận = %d, muốn 10002", got)
+	}
+}
+
+// TestIngest_TrustedProxies_T30: ingest.trusted_proxies đi từ cấu hình tới cửa HTTPS thật. Bài đóng vai máy cân bằng
+// tải ở 127.0.0.1. Khai địa chỉ đó thì bản ghi trong ingest.raw mang địa chỉ ghi ở phần cuối của X-Forwarded-For; không
+// khai thì cùng yêu cầu đó mang địa chỉ của chính kết nối, như trước khi có khoá này.
+func TestIngest_TrustedProxies_T30(t *testing.T) {
+	t.Parallel()
+	const token = "sgo_token-cua-bai-proxy" //nolint:gosec // G101: token bịa của bài thử
+	pki := testkit.NewPKI(t)
+	for name, tt := range map[string]struct {
+		trusted []string
+		want    string
+	}{
+		"khai":       {trusted: []string{"127.0.0.1"}, want: "192.0.2.7:0"},
+		"không khai": {want: "127.0.0.1:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			topic := testkit.Topic(t, 1)
+			gw := startGateway(t, pki, options{topic: topic, trusted: tt.trusted})
+			gw.dir.addToken(token, "bastion")
+			if code, body := gw.postIngest(t, token, "b-1", []byte("một\n"), "X-Forwarded-For", "9.9.9.9, 192.0.2.7"); code != http.StatusOK {
+				t.Fatalf("%d %s", code, body)
+			}
+			if peer := decode(t, consume(t, topic, 1)[0]).GetPeerAddr(); !strings.HasPrefix(peer, tt.want) {
+				t.Errorf("peer_addr = %q, muốn mở đầu bằng %q", peer, tt.want)
+			}
+		})
 	}
 }
 

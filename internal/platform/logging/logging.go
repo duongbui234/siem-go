@@ -56,6 +56,7 @@ const (
 	KeyBytes       = "bytes"          // một cỡ tính bằng byte, ví dụ bộ đệm nhận thật
 	KeyBatch       = "batch"          // mã lô của một yêu cầu POST /ingest, do nguồn đặt hoặc siem-go sinh
 	KeyTLS         = "tls"            // cổng đang nghe có chạy TLS không
+	KeyProxies     = "proxies"        // số máy cân bằng tải đã khai ở trusted_proxies của cổng đang nghe
 	KeyNotAfter    = "not_after"      // hạn của chứng chỉ máy chủ đang dùng
 	KeyRoute       = "route"          // mẫu đường REST đã khớp, từ bảng đường
 	KeyActor       = "actor"          // người gọi đã nhận ra, như cột actor của kiểm toán; rỗng khi chưa đăng nhập

@@ -24,6 +24,7 @@ import (
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 
+	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/egress"
 	"github.com/duongbui234/siem-go/internal/platform/install"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
@@ -245,6 +246,11 @@ type Ingest struct {
 	// dùng chung số được với cửa TCP thường. UDP chịu mất gói, và địa chỉ gửi chỉ đúng khi ingest nghe thẳng trên mạng
 	// của máy chủ (mạng container ánh xạ cổng thì đổi địa chỉ gửi).
 	SyslogUDPAddr string `koanf:"syslog_udp_addr"`
+	// TrustedProxies là địa chỉ của từng máy cân bằng tải đứng trước ingest (T-30, LLD 15c mục 3.1); rỗng, mặc định, là
+	// không tin ai. Chỉ máy trong danh sách được nói hộ địa chỉ người gửi: bằng X-Forwarded-For ở cửa HTTP, bằng header
+	// PROXY ở hai cửa syslog. Khai địa chỉ của chính máy hay container HAProxy, đừng khai gateway của mạng Docker: kết
+	// nối vào cổng đã publish có thể mang địa chỉ gateway, và khai nó là tin mọi máy bên ngoài.
+	TrustedProxies []string `koanf:"trusted_proxies"`
 }
 
 // API cấu hình target api. PostgresDSN và install.key bắt buộc khi chạy target này: thiếu thì target báo lỗi ở New,
@@ -269,6 +275,10 @@ type API struct {
 	ClickHouseUser string `koanf:"clickhouse_user"`
 	// ClickHousePassword không có mặc định. Trống thì target api không khởi động.
 	ClickHousePassword logging.Secret `koanf:"clickhouse_password"`
+	// TrustedProxies là địa chỉ của từng máy cân bằng tải đứng trước api, cùng nghĩa và cùng lời dặn với
+	// ingest.trusted_proxies. Khai thiếu thì mọi người dùng mang chung địa chỉ của máy cân bằng tải, nên một người gõ sai
+	// mật khẩu nhiều lần làm cả tổ chức phải chờ.
+	TrustedProxies []string `koanf:"trusted_proxies"`
 }
 
 // OIDC cấu hình đăng nhập qua một nhà cung cấp danh tính (LLD 10 mục 3.5). Chỉ khai được bằng tệp: ai đổi được mục này
@@ -564,12 +574,14 @@ var envKeys = map[string]string{ //nolint:gosec // G101: tên biến môi trư�
 	"SIEM_INGEST_GATEWAY_ID":        "ingest.gateway_id",
 	"SIEM_INGEST_SYSLOG_TCP_ADDR":   "ingest.syslog_tcp_addr",
 	"SIEM_INGEST_SYSLOG_UDP_ADDR":   "ingest.syslog_udp_addr",
+	"SIEM_INGEST_TRUSTED_PROXIES":   "ingest.trusted_proxies",
 
-	"SIEM_API_LISTEN_ADDR":  "api.listen_addr",
-	"SIEM_API_TLS_CERT":     "api.tls_cert",
-	"SIEM_API_TLS_KEY":      "api.tls_key",
-	"SIEM_API_TOKEN":        "api.token",
-	"SIEM_API_POSTGRES_DSN": "api.postgres_dsn",
+	"SIEM_API_LISTEN_ADDR":     "api.listen_addr",
+	"SIEM_API_TLS_CERT":        "api.tls_cert",
+	"SIEM_API_TLS_KEY":         "api.tls_key",
+	"SIEM_API_TOKEN":           "api.token",
+	"SIEM_API_POSTGRES_DSN":    "api.postgres_dsn",
+	"SIEM_API_TRUSTED_PROXIES": "api.trusted_proxies",
 
 	"SIEM_API_CLICKHOUSE_USER":     "api.clickhouse_user",
 	"SIEM_API_CLICKHOUSE_PASSWORD": "api.clickhouse_password",
@@ -618,8 +630,12 @@ var envKeys = map[string]string{ //nolint:gosec // G101: tên biến môi trư�
 	"SIEM_RECOVERY_VERIFY_FILES":       "recovery.verify_files",
 }
 
-// listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy.
-var listKeys = map[string]bool{"kafka.brokers": true, "clickhouse.addr": true, "install.accept_ids": true, "egress.allow": true}
+// listKeys là các khoá kiểu danh sách, trong biến môi trường ngăn bởi dấu phẩy. Giá trị nói biến đặt mà rỗng nghĩa là gì:
+// true là danh sách rỗng ("không có ngoại lệ nào"), false là một phần tử rỗng, để validate báo lỗi.
+var listKeys = map[string]bool{
+	"kafka.brokers": false, "clickhouse.addr": false,
+	"install.accept_ids": true, "egress.allow": true, "ingest.trusted_proxies": true, "api.trusted_proxies": true,
+}
 
 var defaults = map[string]any{
 	"admin.addr":       "127.0.0.1:9464",
@@ -676,15 +692,14 @@ func Load(env []string, path string) (Config, error) {
 			continue
 		}
 		fromEnv[key] = value
-		if listKeys[key] {
+		if emptyOK, isList := listKeys[key]; isList {
 			// koanf không tự tách chuỗi thành []string: không tách thì cả "a:9092,b:9092"
 			// thành một địa chỉ.
 			items := strings.Split(value, ",")
 			for i := range items {
 				items[i] = strings.TrimSpace(items[i])
 			}
-			// Biến đặt mà rỗng ở hai khoá này nghĩa là "không có ngoại lệ nào", không phải một ngoại lệ rỗng.
-			if (key == "install.accept_ids" || key == "egress.allow") && value == "" {
+			if emptyOK && value == "" {
 				items = nil
 			}
 			fromEnv[key] = items
@@ -749,6 +764,12 @@ func (c Config) validate() error {
 	errs := slices.Concat(c.Install.validate(), c.Archive.validate(), c.Recovery.validate(), c.OIDC.validate(), c.Enrich.GeoIP.validate(), c.publicSecrets())
 	if _, err := egress.ParseAllow(c.Egress.Allow); err != nil {
 		errs = append(errs, fmt.Errorf("egress.allow: %w", err))
+	}
+	if _, err := clientaddr.ParseProxies(c.Ingest.TrustedProxies); err != nil {
+		errs = append(errs, fmt.Errorf("ingest.trusted_proxies: %w", err))
+	}
+	if _, err := clientaddr.ParseProxies(c.API.TrustedProxies); err != nil {
+		errs = append(errs, fmt.Errorf("api.trusted_proxies: %w", err))
 	}
 	if c.Probe.Token != "" && c.Probe.URL == "" {
 		errs = append(errs, errors.New("probe.url (SIEM_PROBE_URL): must be set together with probe.token"))

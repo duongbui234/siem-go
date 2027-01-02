@@ -4,7 +4,7 @@
 
 **Thuộc giai đoạn:** [giai đoạn 3C](../ke-hoach/giai-doan-3c.md), đợt 1: phần mã của 3C.1, trọn 3C.3. **Spec:** [.scratch/giai-doan-3c/spec.md](../../.scratch/giai-doan-3c/spec.md). **Ticket:** 03, 04, 10, 12, 13, và phần `loggen` của 14, trong [.scratch/giai-doan-3c/issues/](../../.scratch/giai-doan-3c/issues/).
 
-**Thay đổi 02/01/2027:** bản đầu.
+**Thay đổi 02/01/2027:** bản đầu. Ticket 03: nói rõ phần cuối trống của `X-Forwarded-For` là hỏng; ghi phần đã chạy của mục "Yêu cầu kế rơi vào `api` khác".
 
 Đọc trước: [kế hoạch 3C](../ke-hoach/giai-doan-3c.md) mục 3C.1, 3C.3; [ADR-0029](../adr/0029-can-bang-tai-va-san-sang.md). Hai tài liệu đi cùng:
 
@@ -156,6 +156,7 @@ next(w, r2)
 
 - **Chỉ lấy phần tử cuối.** Đó là thứ duy nhất do proxy đã khai ghi. Mọi phần trước nó là lời client. HAProxy của LLD 15 ghi đè header, nên bình thường chỉ có một phần tử; lấy phần cuối để cấu hình HAProxy lỡ sai vẫn an toàn.
 - **Header thiếu hay hỏng từ proxy đã khai:** giữ địa chỉ proxy, `Invalid` tăng, log WARN nhiều nhất một dòng mỗi phút. Không từ chối yêu cầu: danh tính nguồn là token, không phải địa chỉ, và từ chối thì một dòng cấu hình HAProxy sai làm ngừng nhận log. **Cái mất:** lúc đó mọi người dùng web mang chung một địa chỉ, nên bộ chặn dò mật khẩu chặn chung.
+- **Phần cuối trống là hỏng.** `9.9.9.9,` hay một dòng cuối trống không được lùi về phần tử trước: phần đó là lời client.
 - **Chuỗi hai proxy** thì chỉ thấy proxy trong. Chưa ai cần.
 - Thay `RemoteAddr` thay vì cất vào context: mọi chỗ đang đọc nó tự đúng, và không có chỗ thứ hai để quên.
 
@@ -174,7 +175,7 @@ Nối dây: `newHTTPServer` ở `ingest` bọc ngoài `recoverPanic`; `api.Servi
 
 `PeerAddr` chỉ nằm trong `RawRecord` của `ingest.raw`. Nó không vào kho sự kiện và không vào `event_id`. Bài thử "sự kiện mang đúng địa chỉ" của ticket 03, 04 kiểm ở `RawRecord` và ở log của `ingest`.
 
-**Yêu cầu kế rơi vào `api` khác.** Đã đọc mã từng đường; chưa chạy, `TestE2E_AnyAPIInstance` là bài chạy.
+**Yêu cầu kế rơi vào `api` khác.** `TestE2E_AnyAPIInstance` chạy hai `api` thật trong tiến trình test, TLS ở cả hai chặng, sau một proxy nhỏ của bài (02/01/2027): đăng ký và đăng nhập hai bước, con trỏ trang, câu tìm, tiến độ, huỷ. Lượt OIDC sang `api` khác mới chỉ đọc mã; đường qua HAProxy thật chạy ở lab nhiều bản.
 
 | Thứ | Nằm ở | Sang `api` khác |
 |---|---|---|
@@ -629,6 +630,9 @@ Log:
 | `TestHandler_LastHopOnly` | Nhiều dòng, nhiều phần tử, có cổng, IPv6, hỏng, thiếu; danh sách rỗng thì request không bị sao chép | 03 |
 | `TestIngest_ForwardedForFromStranger_T30` | Từ nơi chưa khai: header bị bỏ qua | 03 |
 | `TestLogin_LimiterSeesClientBehindProxy_T30` | Hai client sau một proxy: người này bị chặn, người kia đăng nhập được | 03 |
+| `FuzzLastHop_T30` | Phần trước phần tử cuối không bao giờ đổi kết quả | 03 |
+| `TestHandler_WarnsOncePerMinute_T17` | `synctest`: đếm đủ, một WARN mỗi phút, không chép nội dung header | 03 |
+| `TestIngest_TrustedProxies_T30` | Khoá cấu hình tới cửa HTTPS thật rồi vào `RawRecord`; không khai thì như trước | 03 |
 | `TestE2E_AnyAPIInstance` | Hai `api`, mỗi yêu cầu sang bản kia: đăng nhập hai bước, đặt câu, xem tiến độ, huỷ | 03 |
 | `TestListener_TrustedHeader`, `TestListener_LocalCommand` | IPv4, IPv6, có TLV; byte sau header còn nguyên | 04 |
 | `TestListener_SlowHeaderDoesNotBlockAccept` | `synctest`: kết nối thứ hai được phục vụ ngay; cái đầu đóng ở giây 5 | 04 |

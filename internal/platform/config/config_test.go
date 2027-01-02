@@ -288,6 +288,8 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{name: "địa chỉ kho đối tượng có scheme", env: []string{"SIEM_ARCHIVE_ENDPOINT=https://kho.test"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "địa chỉ kho đối tượng có đường dẫn", env: []string{"SIEM_ARCHIVE_ENDPOINT=kho.test/s3"}, wantKeys: []string{"archive.endpoint"}},
 		{name: "khoá bản cài sai dạng", env: []string{"SIEM_INSTALL_KEY=ngan"}, wantKeys: []string{"install.key"}},
+		{name: "tin cả một dải ở ingest", env: []string{"SIEM_INGEST_TRUSTED_PROXIES=172.31.86.11,172.31.86.0/24"}, wantKeys: []string{"ingest.trusted_proxies"}},
+		{name: "tin một tên máy ở api", env: []string{"SIEM_API_TRUSTED_PROXIES=lb-1"}, wantKeys: []string{"api.trusted_proxies"}},
 		{name: "mở cả mạng nội bộ", env: []string{"SIEM_EGRESS_ALLOW=10.0.0.0/8"}, wantKeys: []string{"egress.allow"}},
 		{name: "token sự kiện thử mà không có địa chỉ", env: []string{"SIEM_PROBE_TOKEN=t"}, wantKeys: []string{"probe.url"}},
 		{name: "trần âm", env: []string{"SIEM_ARCHIVE_MAX_BYTES=-1", "SIEM_RECOVERY_MAX_BYTES=-1"}, wantKeys: []string{"archive.max_bytes", "recovery.max_bytes"}},
@@ -584,6 +586,35 @@ func TestListen_NonLoopbackNeedsTLS_T21(t *testing.T) {
 				t.Errorf("Load: %v", err)
 			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
 				t.Errorf("Load = %v, muốn lỗi nêu %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestLoad_TrustedProxies kiểm ba cách khai của trusted_proxies: không khai và biến rỗng đều là không tin ai (kiểu một máy
+// giữ hành vi cũ), danh sách ngăn bởi dấu phẩy thì tách từng địa chỉ, và hai khoá không lẫn vào nhau.
+func TestLoad_TrustedProxies(t *testing.T) {
+	tests := []struct {
+		name            string
+		env             []string
+		wantIn, wantAPI []string
+	}{
+		{name: "không khai"},
+		{name: "biến rỗng", env: []string{"SIEM_INGEST_TRUSTED_PROXIES=", "SIEM_API_TRUSTED_PROXIES="}},
+		{name: "chỉ ingest", env: []string{"SIEM_INGEST_TRUSTED_PROXIES=172.31.86.11, 172.31.86.12/32"}, wantIn: []string{"172.31.86.11", "172.31.86.12/32"}},
+		{name: "chỉ api", env: []string{"SIEM_API_TRUSTED_PROXIES=172.31.86.11"}, wantAPI: []string{"172.31.86.11"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := config.Load(tt.env, "")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if !slices.Equal(c.Ingest.TrustedProxies, tt.wantIn) {
+				t.Errorf("Ingest.TrustedProxies = %q, want %q", c.Ingest.TrustedProxies, tt.wantIn)
+			}
+			if !slices.Equal(c.API.TrustedProxies, tt.wantAPI) {
+				t.Errorf("API.TrustedProxies = %q, want %q", c.API.TrustedProxies, tt.wantAPI)
 			}
 		})
 	}

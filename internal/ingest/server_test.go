@@ -9,6 +9,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -17,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/testkit"
 	"github.com/duongbui234/siem-go/internal/platform/tlsconf"
 )
@@ -82,7 +86,7 @@ func serveDoor(t *testing.T, d *door) (l *pipeListener, stop func()) {
 
 // server dựng máy chủ của d như Gateway.Run làm.
 func (d *door) server() *http.Server {
-	return newHTTPServer(d.httpDoor, d.log, d.m.rejected.WithLabelValues(reasonHandshake))
+	return newHTTPServer(d.httpDoor, clientaddr.Config{}, d.log, d.m.rejected.WithLabelValues(reasonHandshake))
 }
 
 // send mở một kết nối và ghi raw lên đó.
@@ -128,6 +132,60 @@ const (
 	slowOTLP = "POST /v1/logs HTTP/1.1\r\nHost: siem\r\nAuthorization: Bearer " + bastionToken +
 		"\r\nContent-Type: application/x-protobuf\r\nContent-Length: 100\r\n\r\nabc"
 )
+
+// TestIngest_ForwardedForFromStranger_T30: đi qua đúng máy chủ mà Gateway.Run dựng, địa chỉ trong bản ghi và trong log
+// chỉ đổi khi yêu cầu tới từ máy cân bằng tải đã khai, và khi đó chỉ theo phần do nó viết. Người lạ gửi cùng header đó,
+// hay không khai proxy nào, thì địa chỉ là của kết nối. Nguồn luôn là của token (INV-03).
+func TestIngest_ForwardedForFromStranger_T30(t *testing.T) {
+	t.Parallel()
+	const proxy, stranger = "172.31.86.11:39518", "172.31.86.99:40000"
+	lb := []netip.Prefix{netip.MustParsePrefix("172.31.86.11/32")}
+	tests := []struct {
+		name    string
+		trusted []netip.Prefix
+		peer    string
+		sent    []string
+		want    string
+		invalid float64
+	}{
+		{name: "nơi chưa khai", trusted: lb, peer: stranger, sent: []string{"192.0.2.7"}, want: stranger},
+		{name: "không khai proxy nào", peer: proxy, sent: []string{"192.0.2.7"}, want: proxy},
+		{name: "qua proxy", trusted: lb, peer: proxy, sent: []string{"192.0.2.7"}, want: "192.0.2.7:0"},
+		{name: "qua proxy, người gửi tự đặt header", trusted: lb, peer: proxy, sent: []string{"9.9.9.9", "192.0.2.7"}, want: "192.0.2.7:0"},
+		{name: "proxy quên đặt header: vẫn nhận log", trusted: lb, peer: proxy, want: proxy, invalid: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newDoor(t, publish.Limits{})
+			d.kafka.auto = true
+			clients := clientaddr.Config{Trusted: tt.trusted, Invalid: d.m.forwardedInvalid, Log: d.log}
+			srv := newHTTPServer(d.httpDoor, clients, d.log, d.m.rejected.WithLabelValues(reasonHandshake))
+
+			r := call{header: keyed("b-1"), body: "một\n"}.request(t.Context())
+			r.RemoteAddr = tt.peer
+			for _, v := range tt.sent {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			w := httptest.NewRecorder()
+			srv.Handler.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("trả %d %s", w.Code, w.Body)
+			}
+
+			recs := d.kafka.sent(t)
+			if len(recs) != 1 || recs[0].GetPeerAddr() != tt.want || recs[0].GetSourceId() != "bastion" {
+				t.Errorf("bản ghi %v, muốn một bản của bastion mang peer_addr %q", recs, tt.want)
+			}
+			if logs := d.logs.String(); !strings.Contains(logs, `"addr":"`+tt.want+`"`) || strings.Contains(logs, "9.9.9.9") {
+				t.Errorf("log phải mang địa chỉ %q:\n%s", tt.want, logs)
+			}
+			if got := counter(t, d.reg, "siem_ingest_forwarded_invalid_total"); got != tt.invalid {
+				t.Errorf("số đo header hỏng = %v, muốn %v", got, tt.invalid)
+			}
+		})
+	}
+}
 
 // Client nhỏ giọt bị cắt: header sau 5 giây, không câu trả lời; thân sau 30 giây, 408 và chỗ đã
 // giữ được trả (T-22). Ở cửa HEC và OTLP cùng ca đó là 503, vì bên gửi bỏ lô khi gặp 408: exporter

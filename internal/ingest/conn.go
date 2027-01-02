@@ -215,6 +215,8 @@ type metrics struct {
 	seconds       prometheus.Histogram
 	withoutKey    *prometheus.CounterVec
 	clientGone    prometheus.Counter
+	// forwardedInvalid đếm yêu cầu HTTP từ máy cân bằng tải đã khai mà không nói được địa chỉ người gửi.
+	forwardedInvalid prometheus.Counter
 	// plainConnections là số kết nối đang mở của cửa syslog TCP thường, đếm riêng với cửa TLS.
 	plainConnections prometheus.Gauge
 	// batches đếm lô HTTP theo nguồn cho trang nguồn; không phải metric: app lấy ra và ghi vào PostgreSQL.
@@ -278,12 +280,16 @@ func newMetrics() metrics {
 			Name: "siem_ingest_client_gone_total",
 			Help: "HTTP clients that left while their batch waited for Kafka.",
 		}),
+		forwardedInvalid: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "siem_ingest_forwarded_invalid_total",
+			Help: "HTTP ingest requests from a trusted proxy whose X-Forwarded-For was missing or unreadable; they carry the address of the proxy.",
+		}),
 	}
 }
 
 // register đăng ký mọi số đo vào reg; trùng tên là lỗi.
 func (m metrics) register(reg prometheus.Registerer) error {
-	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone, m.udpPackets} {
+	for _, c := range []prometheus.Collector{m.connections, m.plainConnections, m.rejected, m.authRejected, m.truncated, m.framingErrors, m.requests, m.seconds, m.withoutKey, m.clientGone, m.forwardedInvalid, m.udpPackets} {
 		if err := reg.Register(c); err != nil {
 			return fmt.Errorf("register ingest metric: %w", err)
 		}

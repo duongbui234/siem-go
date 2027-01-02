@@ -26,6 +26,7 @@ import (
 	"github.com/duongbui234/siem-go/internal/coverage"
 	"github.com/duongbui234/siem-go/internal/dashboard"
 	"github.com/duongbui234/siem-go/internal/detect"
+	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/errclass"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -77,6 +78,9 @@ type Config struct {
 	// TLSCert, TLSKey là tệp PEM của chứng chỉ và khoá; cả hai trống thì cổng chạy HTTP. Đọc một lần trong New: hỏng là
 	// target không khởi động.
 	TLSCert, TLSKey string
+	// TrustedProxies là api.trusted_proxies: địa chỉ của từng máy cân bằng tải được khai hộ địa chỉ người dùng (T-30).
+	// Rỗng là không tin ai. Đọc trong New: một mục sai là target không khởi động.
+	TrustedProxies []string
 	// InstallKey là khoá của bản cài (SIEM_INSTALL_KEY). Bắt buộc: khoá ký con trỏ phân trang dẫn xuất từ nó, nên bản
 	// api nào cũng đọc được con trỏ của bản kia.
 	InstallKey logging.Secret
@@ -201,6 +205,8 @@ type Service struct {
 	certs *tlsconf.Watcher
 	// reportCerts là Config.Certs; nil thì không ghi tình trạng chứng chỉ.
 	reportCerts func(ctx context.Context, db *pgxpool.Pool, status func() []tlsconf.PortStatus)
+	// clients nói máy cân bằng tải nào được khai hộ địa chỉ người dùng; Run bọc handler bằng nó.
+	clients clientaddr.Config
 	// maxConns là trần số kết nối cùng lúc của cổng; New đặt maxConnections, chỉ test hạ nó trước khi gọi Run.
 	maxConns int
 	// verified bật khi verify đã thấy đúng bản cài và đủ bảng; REST trả 503 tới lúc đó.
@@ -228,6 +234,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		if profiles, err = dashboard.LoadProfiles(cfg.Profiles, "profiles"); err != nil {
 			return nil, err
 		}
+	}
+	trusted, err := clientaddr.ParseProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("api.trusted_proxies: %w", err)
 	}
 	cursorKey, err := secretbox.Derive(cfg.InstallKey, cursorPurpose)
 	if err != nil {
@@ -275,7 +285,11 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, reg prometheus.Regis
 		Buckets: prometheus.DefBuckets,
 	}, []string{"code", "route"})
 	streams := prometheus.NewGauge(prometheus.GaugeOpts{Name: "siem_sse_streams", Help: "Search progress streams this process holds open."})
-	collectors := []prometheus.Collector{seconds, streams, audit.Collector()}
+	s.clients = clientaddr.Config{Trusted: trusted, Log: log, Invalid: prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "siem_api_forwarded_invalid_total",
+		Help: "Web and REST requests from a trusted proxy whose X-Forwarded-For was missing or unreadable; they carry the address of the proxy.",
+	})}
+	collectors := []prometheus.Collector{seconds, streams, s.clients.Invalid, audit.Collector()}
 	if certs != nil {
 		collectors = append(collectors, certs.NotAfterMetric(tlsconf.PortWeb))
 	}
@@ -500,7 +514,7 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		l = tls.NewListener(l, s.tls)
 	}
 	srv := &http.Server{
-		Handler:           s.handler,
+		Handler:           clientaddr.Handler(s.clients, s.handler), // ngoài cùng: log, kiểm toán và bộ chặn thấy cùng địa chỉ
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -548,7 +562,8 @@ func (s *Service) Run(ctx context.Context, p *health.Probe) error {
 		}
 		served <- err
 	}()
-	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String(), logging.KeyTLS, s.tls != nil)
+	s.log.InfoContext(ctx, "api listening", logging.KeyAddr, addr.String(), logging.KeyTLS, s.tls != nil,
+		logging.KeyProxies, len(s.clients.Trusted))
 	p.SetReady(true)
 
 	// Câu tìm chỉ được nhận sau khi kho đã kiểm đạt. searched đóng khi mọi câu đang chạy đã về hàng chờ.

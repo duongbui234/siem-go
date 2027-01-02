@@ -14,6 +14,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/logging"
 )
 
@@ -34,13 +35,14 @@ const (
 )
 
 // newHTTPServer dựng máy chủ của cổng HTTP với mọi hạn ở trên, chỉ nói HTTP/1. TLS nằm ở listener
-// của người gọi; bắt tay chịu hạn readHeaderTimeout. handshake đếm kết nối bắt tay hỏng.
-func newHTTPServer(h http.Handler, log *slog.Logger, handshake prometheus.Counter) *http.Server {
+// của người gọi; bắt tay chịu hạn readHeaderTimeout. handshake đếm kết nối bắt tay hỏng. clients nói máy cân bằng tải
+// nào được khai hộ địa chỉ người gửi (T-30): lớp đó nằm ngoài cùng, nên mọi thứ bên trong thấy địa chỉ đã thay.
+func newHTTPServer(h http.Handler, clients clientaddr.Config, log *slog.Logger, handshake prometheus.Counter) *http.Server {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	return &http.Server{
 		Protocols:         protocols,
-		Handler:           recoverPanic(h, log),
+		Handler:           clientaddr.Handler(clients, recoverPanic(h, log)),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -97,7 +99,7 @@ func serveHTTP(ctx context.Context, srv *http.Server, l net.Listener, log *slog.
 	return nil
 }
 
-// recoverPanic là lớp ngoài cùng: panic thành 503, vì lỗi là của siem-go và nguồn nên gửi lại. Log
+// recoverPanic là lớp ngoài cùng của phần xử lý, chỉ dưới lớp thay địa chỉ người gửi: panic thành 503, vì lỗi là của siem-go và nguồn nên gửi lại. Log
 // ghi stack, KHÔNG ghi giá trị panic: nó có thể chép nội dung log (T-17). http.ErrAbortHandler được
 // ném tiếp, đó là cách net/http cắt một kết nối.
 func recoverPanic(h http.Handler, log *slog.Logger) http.Handler {

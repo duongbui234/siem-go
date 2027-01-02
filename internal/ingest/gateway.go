@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/duongbui234/siem-go/internal/ingest/identity"
 	"github.com/duongbui234/siem-go/internal/ingest/publish"
+	"github.com/duongbui234/siem-go/internal/platform/clientaddr"
 	"github.com/duongbui234/siem-go/internal/platform/config"
 	"github.com/duongbui234/siem-go/internal/platform/connlimit"
 	"github.com/duongbui234/siem-go/internal/platform/health"
@@ -79,6 +81,8 @@ type Gateway struct {
 	syslogTLS, httpTLS *tls.Config
 	// certs giữ chứng chỉ mà hai cấu hình trên hỏi ở mỗi lần bắt tay; Run đọc lại tệp của nó. nil khi không có TLS.
 	certs *tlsconf.Watcher
+	// trusted là các máy cân bằng tải được khai hộ địa chỉ người gửi (ingest.trusted_proxies, T-30); rỗng là không ai.
+	trusted []netip.Prefix
 	// syslogLimit là maxSyslogConnections; chỉ test hạ nó xuống, trước khi gọi Run.
 	syslogLimit int
 	dir         identity.Directory
@@ -114,6 +118,10 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 	}
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
+	}
+	trusted, err := clientaddr.ParseProxies(ic.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("ingest.trusted_proxies: %w", err)
 	}
 	certs, err := loadTLS(ic)
 	if err != nil {
@@ -165,6 +173,7 @@ func New(_ context.Context, ic config.Ingest, install uuid.UUID, kafka kafkax.Co
 		gatewayID: gatewayID,
 		syslogTLS: syslogTLS,
 		httpTLS:   httpTLS,
+		trusted:   trusted,
 		dir:       dir,
 		producer:  producer,
 		fill:      fill,
@@ -332,7 +341,8 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 		}
 	})
 	wg.Go(func() {
-		srv := newHTTPServer(door, g.log, g.m.rejected.WithLabelValues(reasonHandshake))
+		clients := clientaddr.Config{Trusted: g.trusted, Invalid: g.m.forwardedInvalid, Log: g.log}
+		srv := newHTTPServer(door, clients, g.log, g.m.rejected.WithLabelValues(reasonHandshake))
 		if httpErr = serveHTTP(ctx, srv, web, g.log); httpErr != nil {
 			fail(httpErr)
 		}
@@ -356,7 +366,8 @@ func (g *Gateway) Run(ctx context.Context, p *health.Probe) error {
 	if udp != nil {
 		g.startUDP(ctx, udp, udpID, &wg, fail)
 	}
-	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil)
+	g.log.InfoContext(ctx, "http ingest listening", logging.KeyAddr, httpAddr.String(), logging.KeyTLS, g.httpTLS != nil,
+		logging.KeyProxies, len(g.trusted))
 
 	<-ctx.Done()
 	wg.Wait()
